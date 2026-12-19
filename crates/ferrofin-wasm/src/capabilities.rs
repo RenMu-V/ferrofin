@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tracing::debug;
+use serde::Deserialize;
 use uuid::Uuid;
 
 use ferrofin_model::data::BaseItemKind;
@@ -107,9 +108,221 @@ pub struct EgressPolicy {
     /// `*.suffix` wildcard entries, stored as the lowercased suffix
     /// including the leading dot (`.fanart.tv`).
     pub suffixes: Vec<String>,
+    // Some(empty) denies all destinations, even with the private-IP grant.
+    origins: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    // Revoked origins remain here only to stop a stale manual chooser URL
+    // falling through to the generic server downloader. This is never egress.
+    artwork_origin_history: Vec<String>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct PrivateHttpData {
+    #[serde(default)]
+    http_origins: Vec<PrivateHttpOrigin>,
+    #[serde(default)]
+    http_credentials: std::collections::HashMap<String, PrivateHttpCredential>,
+    #[serde(default)]
+    http_origin_history: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrivateHttpOrigin {
+    origin: String,
+    #[serde(default)]
+    credential_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct PrivateHttpCredential {
+    origin: String,
+    token: String,
+}
+
+const MAX_PRIVATE_HTTP_TOKEN_BYTES: usize = 4096;
+const MAX_HTTP_POST_JSON_BODY_BYTES: usize = 1024 * 1024;
+
+fn canonical_http_origin(raw: &str, require_https: bool) -> Result<String, String> {
+    if raw.trim() != raw || raw.len() > 512 || raw.contains(['*', '@', '\\']) {
+        return Err("invalid exact HTTP origin".into());
+    }
+    let url = reqwest::Url::parse(raw).map_err(|_| "invalid HTTP origin")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || (require_https && url.scheme() != "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("expected an exact HTTP origin".into());
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
+fn valid_http_credential_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+        })
+}
+
+/// Merge admin-approved origins from `{private_data_dir}/{plugin_uuid}/private.json`
+/// with the guest's static 0.6 declaration. The credential map is read too so
+/// orphaned or cross-origin secret bindings fail closed during startup.
+pub(crate) fn merge_private_http_policy(
+    mut policy: EgressPolicy,
+    private_data_dir: Option<&Path>,
+    plugin_id: Uuid,
+) -> Result<EgressPolicy, String> {
+    let private = if let Some(directory) = private_data_dir {
+        let path = directory
+            .join(plugin_id.to_string())
+            .join("private.json");
+        match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice::<PrivateHttpData>(&bytes)
+                .map_err(|_| "invalid private HTTP origin data")?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                PrivateHttpData::default()
+            }
+            Err(_) => return Err("could not read private HTTP origin data".into()),
+        }
+    } else {
+        PrivateHttpData::default()
+    };
+    policy.merge_approved_origins(&private.http_origins)?;
+    for raw in private.http_origin_history {
+        let origin = canonical_http_origin(&raw, true)?;
+        if !policy.artwork_origin_history.contains(&origin) {
+            policy.artwork_origin_history.push(origin);
+        }
+    }
+    let mut credential_ids = std::collections::HashSet::new();
+    for (id, credential) in private.http_credentials {
+        if !valid_http_credential_id(&id)
+            || !credential_ids.insert(id.clone())
+            || credential.token.is_empty()
+            || credential.token.len() > MAX_PRIVATE_HTTP_TOKEN_BYTES
+            || !credential.token.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            return Err("invalid private HTTP credential".into());
+        }
+        let origin = canonical_http_origin(&credential.origin, true)?;
+        let url = reqwest::Url::parse(&origin).map_err(|_| "invalid private HTTP origin")?;
+        policy
+            .check_origin(&url, Some(&id))
+            .map_err(|_| "private HTTP credential is not bound to an approved origin")?;
+    }
+    Ok(policy)
 }
 
 impl EgressPolicy {
+    pub(crate) fn from_origins(
+        grants: &[crate::bindings::metadata_v2::metadata_v2::HttpOriginGrant],
+    ) -> Result<Self, String> {
+        let mut origins = std::collections::BTreeMap::new();
+        let mut credential_bindings = std::collections::HashMap::<String, String>::new();
+        for grant in grants {
+            let key = canonical_http_origin(&grant.origin, false)?;
+            if !grant.credential_ids.is_empty()
+                && reqwest::Url::parse(&key).map_or(true, |url| url.scheme() != "https")
+            {
+                return Err("credential-bearing HTTP origins must use HTTPS".into());
+            }
+            if origins.contains_key(&key) {
+                return Err("duplicate HTTP origin".into());
+            }
+            let mut seen = std::collections::HashSet::new();
+            for id in &grant.credential_ids {
+                if !valid_http_credential_id(id)
+                    || !seen.insert(id.clone())
+                    || credential_bindings
+                        .insert(id.clone(), key.clone())
+                        .is_some_and(|previous| previous != key)
+                {
+                    return Err("invalid or multiply-bound HTTP credential id".into());
+                }
+            }
+            origins.insert(key, grant.credential_ids.clone());
+        }
+        Ok(Self {
+            origins: Some(origins),
+            ..Self::default()
+        })
+    }
+
+    fn merge_approved_origins(&mut self, grants: &[PrivateHttpOrigin]) -> Result<(), String> {
+        let Some(origins) = &mut self.origins else {
+            if grants.is_empty() {
+                return Ok(());
+            }
+            return Err("admin HTTP origins apply only to the 0.6 origin policy".into());
+        };
+        let mut bindings = std::collections::HashMap::<String, String>::new();
+        for (origin, ids) in origins.iter() {
+            for id in ids {
+                bindings.insert(id.clone(), origin.clone());
+            }
+        }
+        let mut seen_origins = std::collections::HashSet::new();
+        for grant in grants {
+            let origin = canonical_http_origin(&grant.origin, true)?;
+            if !seen_origins.insert(origin.clone()) {
+                return Err("duplicate administrator-approved HTTP origin".into());
+            }
+            let mut seen_ids = std::collections::HashSet::new();
+            for id in &grant.credential_ids {
+                if !valid_http_credential_id(id)
+                    || !seen_ids.insert(id.clone())
+                    || bindings
+                        .insert(id.clone(), origin.clone())
+                        .is_some_and(|previous| previous != origin)
+                {
+                    return Err("invalid or multiply-bound administrator credential id".into());
+                }
+            }
+            let ids = origins.entry(origin).or_default();
+            for id in &grant.credential_ids {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_origin(
+        &self,
+        url: &reqwest::Url,
+        credential: Option<&str>,
+    ) -> Result<(), String> {
+        let Some(origins) = &self.origins else {
+            return Err("no HTTP origin grants".into());
+        };
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err("URL credentials are forbidden".into());
+        }
+        let allowed = origins
+            .get(&url.origin().ascii_serialization())
+            .ok_or("undeclared HTTP origin")?;
+        if credential.is_some_and(|id| !allowed.iter().any(|allowed| id == allowed)) {
+            return Err("credential not granted for this origin".into());
+        }
+        Ok(())
+    }
+
+    /// Whether a URL belongs to an origin ever approved for this plugin.
+    /// Historical origins only block generic manual-download fallback.
+    #[must_use]
+    pub fn claims_origin(&self, url: &reqwest::Url) -> bool {
+        let origin = url.origin().ascii_serialization();
+        self.origins.as_ref().is_some_and(|origins| origins.contains_key(&origin))
+            || self.artwork_origin_history.contains(&origin)
+    }
+
     /// Parses the guest's declared entries (invalid/empty entries dropped).
     #[must_use]
     pub fn parse(declared: &[String]) -> Self {
@@ -143,6 +356,32 @@ impl EgressPolicy {
     }
 }
 
+/// A deterministic response source for host integration tests. Requests have
+/// already passed the plugin's scheme, exact-origin, credential-reference,
+/// and literal-IP checks. Production `WasmPluginHost::load` never installs one.
+pub trait GuestHttpFixture: Send + Sync {
+    /// Answers one fixture request. The caller still enforces response caps
+    /// and rejects redirects on the 0.6 operations.
+    fn respond(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: Option<&[u8]>,
+    ) -> Result<GuestHttpFixtureResponse, String>;
+}
+
+/// The status, headers, and body a host integration fixture serves.
+#[derive(Debug, Clone)]
+pub struct GuestHttpFixtureResponse {
+    /// HTTP status code.
+    pub status: u16,
+    /// Response headers.
+    pub headers: Vec<(String, String)>,
+    /// Response body bytes.
+    pub body: Vec<u8>,
+}
+
 /// The guest HTTP clients, built once per plugin host and shared by every
 /// plugin and every call, so connections are pooled and no call spawns a
 /// client runtime of its own.
@@ -172,7 +411,7 @@ impl EgressPolicy {
 ///
 /// MUST be built on a blocking thread: `reqwest::blocking::Client`
 /// construction (and drop) panics inside an async runtime context.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GuestHttp {
     open: reqwest::blocking::Client,
     vetted: reqwest::blocking::Client,
@@ -180,6 +419,13 @@ pub struct GuestHttp {
     proxied: Option<reqwest::blocking::Client>,
     /// The address test both the vetted resolver and the proxied path refuse on.
     refused: fn(std::net::IpAddr) -> bool,
+    fixture: Option<Arc<dyn GuestHttpFixture>>,
+}
+
+impl std::fmt::Debug for GuestHttp {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("GuestHttp").field("has_fixture", &self.fixture.is_some()).finish_non_exhaustive()
+    }
 }
 
 impl GuestHttp {
@@ -195,6 +441,18 @@ impl GuestHttp {
             is_private_address,
             environment_proxies(|name: &str| std::env::var_os(name)),
         )
+    }
+
+    /// Builds a loopback-free fixture client for deterministic host integration
+    /// tests. The fixture replaces transport only after host-side URL policy
+    /// checks. It is never used by the production composition root.
+    pub fn with_fixture(
+        call_timeout: std::time::Duration,
+        fixture: Arc<dyn GuestHttpFixture>,
+    ) -> Result<Self, String> {
+        let mut client = Self::with_policy(call_timeout, is_private_address, None)?;
+        client.fixture = Some(fixture);
+        Ok(client)
     }
 
     /// [`new`](Self::new) with the address test the vetted client and the
@@ -237,6 +495,7 @@ impl GuestHttp {
             )?,
             proxied,
             refused,
+            fixture: None,
         })
     }
 }
@@ -342,7 +601,9 @@ pub fn http_fetch(
     // (that grant is the larger, explicit trust); everyone else may only
     // contact what their artifact declares. Deny-by-default.
     let host = url.host_str().ok_or("url has no host")?;
-    if !private_http_allowed && !egress.allows(host) {
+    if egress.origins.is_some() {
+        egress.check_origin(&url, None)?;
+    } else if !private_http_allowed && !egress.allows(host) {
         return Err(format!(
             "destination `{host}` is not in the plugin's declared egress allowlist \
              (the plugin `{plugin_name}` declares its reachable hosts in its own \
@@ -385,6 +646,24 @@ pub fn http_fetch(
         url = %url,
         "wasm plugin http-fetch"
     );
+    if let Some(fixture) = &http.fixture {
+        let response = fixture.respond(
+            method.as_str(),
+            url.as_str(),
+            &request.headers,
+            request.body.as_deref(),
+        )?;
+        if response.body.len() > body_cap_bytes {
+            return Err(format!(
+                "response body exceeds the plugin memory limit ({body_cap_bytes} bytes)"
+            ));
+        }
+        return Ok(HttpResponse {
+            status: response.status,
+            headers: response.headers,
+            body: response.body,
+        });
+    }
 
     let mut builder = client.request(method, url).timeout(call_timeout);
     for (name, value) in &request.headers {
@@ -424,6 +703,169 @@ pub fn http_fetch(
         status,
         headers,
         body,
+    })
+}
+
+// Both the guest declaration and the operator's private, per-plugin entry
+// must name the same normalized HTTPS origin. Only the host sees the token.
+fn bearer_token(data: &[u8], url: &reqwest::Url, id: &str) -> Result<String, String> {
+    let private: serde_json::Value =
+        serde_json::from_slice(data).map_err(|_| "invalid credential store")?;
+    let entry = &private["httpCredentials"][id];
+    if url.scheme() != "https"
+        || entry["origin"].as_str() != Some(url.origin().ascii_serialization().as_str())
+    {
+        return Err("credential origin mismatch".into());
+    }
+    let token = entry["token"]
+        .as_str()
+        .filter(|token| {
+            !token.is_empty()
+                && token.len() <= MAX_PRIVATE_HTTP_TOKEN_BYTES
+                && token.bytes().all(|c| c.is_ascii_graphic())
+        })
+        .ok_or("invalid bearer credential")?;
+    Ok(format!("Bearer {token}"))
+}
+
+pub(crate) fn metadata_get(
+    state: &crate::bindings::HostState,
+    url: String,
+    credential: Option<&str>,
+) -> Result<crate::bindings::metadata_v2::http::Response, String> {
+    let cx = state
+        .collaborators
+        .get()
+        .ok_or("HTTP unavailable during plugin load")?;
+    let parsed = reqwest::Url::parse(&url).map_err(|_| "invalid URL")?;
+    state.egress.check_origin(&parsed, credential)?;
+    let mut headers = vec![];
+    if let Some(id) = credential {
+        let plugin_id = state.plugin_id.parse().map_err(|_| "no plugin identity")?;
+        let data = block_on_until(
+            cx,
+            state.call_deadline,
+            cx.plugins.get_plugin_private_data(plugin_id),
+        )?
+        .map_err(|_| "credential store unavailable")?
+        .ok_or("missing credentials")?;
+        headers.push((
+            "Authorization".to_owned(),
+            bearer_token(&data, &parsed, id)?,
+        ));
+    }
+    let response = http_fetch(
+        &state.http,
+        &state.plugin_name,
+        state.memory_limit_bytes,
+        state.private_http_allowed,
+        &state.egress,
+        crate::bindings::fetch_timeout(state.http_timeout, state.call_deadline)?,
+        &HttpRequest {
+            method: "GET".into(),
+            url,
+            headers,
+            body: None,
+        },
+    )?;
+    if (300..400).contains(&response.status) {
+        return Err("HTTP redirect refused".into());
+    }
+    Ok(crate::bindings::metadata_v2::http::Response {
+        status: response.status,
+        body: response.body,
+    })
+}
+
+/// The only 0.6 POST operation. It fixes Content-Type and exposes no generic
+/// guest-controlled header channel. The same origin, DNS/private-address,
+/// timeout, response-size, and no-redirect checks as GET run in `http_fetch`.
+fn http_post_json(
+    http: &GuestHttp,
+    plugin_name: &str,
+    body_cap_bytes: usize,
+    private_http_allowed: bool,
+    egress: &EgressPolicy,
+    call_timeout: std::time::Duration,
+    url: String,
+    authorization: Option<String>,
+    body: Vec<u8>,
+) -> Result<HttpResponse, String> {
+    if body.len() > MAX_HTTP_POST_JSON_BODY_BYTES || body.len() > body_cap_bytes {
+        return Err("JSON request body exceeds the plugin limit".into());
+    }
+    let mut headers = vec![("Content-Type".to_owned(), "application/json".to_owned())];
+    if let Some(value) = authorization {
+        headers.push(("Authorization".to_owned(), value));
+    }
+    let response = http_fetch(
+        http,
+        plugin_name,
+        body_cap_bytes,
+        private_http_allowed,
+        egress,
+        call_timeout,
+        &HttpRequest {
+            method: "POST".to_owned(),
+            url,
+            headers,
+            body: Some(body),
+        },
+    )?;
+    if (300..400).contains(&response.status) {
+        return Err("HTTP redirect refused".into());
+    }
+    Ok(response)
+}
+
+pub(crate) fn metadata_post_json(
+    state: &crate::bindings::HostState,
+    url: String,
+    credential: Option<&str>,
+    body: Vec<u8>,
+) -> Result<crate::bindings::metadata_v2::http::Response, String> {
+    if body.len() > MAX_HTTP_POST_JSON_BODY_BYTES || body.len() > state.memory_limit_bytes {
+        return Err("JSON request body exceeds the plugin limit".into());
+    }
+    let body_text = std::str::from_utf8(&body).map_err(|_| "invalid JSON request body")?;
+    let json: serde_json::Value =
+        serde_json::from_str(body_text).map_err(|_| "invalid JSON request body")?;
+    if !json.is_object() {
+        return Err("JSON request body must be an object".into());
+    }
+    let cx = state
+        .collaborators
+        .get()
+        .ok_or("HTTP unavailable during plugin load")?;
+    let parsed = reqwest::Url::parse(&url).map_err(|_| "invalid URL")?;
+    state.egress.check_origin(&parsed, credential)?;
+    let authorization = if let Some(id) = credential {
+        let plugin_id = state.plugin_id.parse().map_err(|_| "no plugin identity")?;
+        let data = block_on_until(
+            cx,
+            state.call_deadline,
+            cx.plugins.get_plugin_private_data(plugin_id),
+        )?
+        .map_err(|_| "credential store unavailable")?
+        .ok_or("missing credentials")?;
+        Some(bearer_token(&data, &parsed, id)?)
+    } else {
+        None
+    };
+    let response = http_post_json(
+        &state.http,
+        &state.plugin_name,
+        state.memory_limit_bytes,
+        state.private_http_allowed,
+        &state.egress,
+        crate::bindings::fetch_timeout(state.http_timeout, state.call_deadline)?,
+        url,
+        authorization,
+        body,
+    )?;
+    Ok(crate::bindings::metadata_v2::http::Response {
+        status: response.status,
+        body: response.body,
     })
 }
 
@@ -1545,8 +1987,246 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use super::{EgressPolicy, GuestHttp, http_fetch};
+    use super::{
+        EgressPolicy, GuestHttp, http_fetch, http_post_json, merge_private_http_policy,
+    };
     use crate::bindings::types::HttpRequest;
+    use uuid::Uuid;
+
+    #[test]
+    fn exact_origins_and_private_credentials_are_independent_grants() {
+        use crate::bindings::metadata_v2::metadata_v2::HttpOriginGrant;
+        let grant = |origin: &str| HttpOriginGrant {
+            origin: origin.into(),
+            credential_ids: vec!["catalog".into()],
+        };
+        for bad in [
+            "https://*.example.org",
+            "https://u:p@example.org",
+            "https://example.org/path",
+            "https://example.org?token=foo",
+            "http://example.org",
+            "file:///",
+        ] {
+            assert!(EgressPolicy::from_origins(&[grant(bad)]).is_err(), "{bad}");
+        }
+        let policy = EgressPolicy::from_origins(&[grant("https://EXAMPLE.org:443")]).unwrap();
+        let target = reqwest::Url::parse("https://example.org/metadata").unwrap();
+        policy.check_origin(&target, Some("catalog")).unwrap();
+        assert!(policy.check_origin(&target, Some("other")).is_err());
+        let data =
+            br#"{"httpCredentials":{"catalog":{"origin":"https://example.org","token":"opaque"}}}"#;
+        assert_eq!(
+            super::bearer_token(data, &target, "catalog").unwrap(),
+            "Bearer opaque"
+        );
+        for bad in [
+            "http://example.org",
+            "https://example.org:444",
+            "https://sub.example.org",
+        ] {
+            let url = reqwest::Url::parse(bad).unwrap();
+            assert!(policy.check_origin(&url, Some("catalog")).is_err());
+            assert!(super::bearer_token(data, &url, "catalog").is_err());
+        }
+        let url = reqwest::Url::parse("https://user:pass@example.org").unwrap();
+        assert!(policy.check_origin(&url, None).is_err());
+    }
+
+    #[test]
+    fn admin_origins_join_static_origins_and_revoked_origins_only_block_fallback() {
+        use crate::bindings::metadata_v2::metadata_v2::HttpOriginGrant;
+        let plugin = Uuid::from_u128(0x1234);
+        let directory = tempfile::tempdir().unwrap();
+        let private_dir = directory.path().join(plugin.to_string());
+        std::fs::create_dir_all(&private_dir).unwrap();
+        std::fs::write(
+            private_dir.join("private.json"),
+            br#"{
+                "httpOrigins":[{"origin":"https://api.example:443","credentialIds":["metatube"]}],
+                "httpCredentials":{"metatube":{"origin":"https://api.example","token":"private-token"}},
+                "httpOriginHistory":["https://revoked.example"]
+            }"#,
+        )
+        .unwrap();
+        let static_policy = EgressPolicy::from_origins(&[HttpOriginGrant {
+            origin: "https://static.example".into(),
+            credential_ids: vec![],
+        }])
+        .unwrap();
+        let policy = merge_private_http_policy(static_policy, Some(directory.path()), plugin).unwrap();
+        policy
+            .check_origin(&reqwest::Url::parse("https://api.example/post").unwrap(), Some("metatube"))
+            .expect("approved credential binding");
+        policy
+            .check_origin(&reqwest::Url::parse("https://static.example/lookup").unwrap(), None)
+            .expect("static guest declaration remains active");
+        let revoked = reqwest::Url::parse("https://revoked.example/post").unwrap();
+        assert!(policy.claims_origin(&revoked));
+        assert!(policy.check_origin(&revoked, None).is_err(), "history is not egress");
+        assert!(policy
+            .check_origin(&reqwest::Url::parse("https://api.example:444/post").unwrap(), Some("metatube"))
+            .is_err());
+
+        std::fs::write(
+            private_dir.join("private.json"),
+            br#"{"httpOrigins":[{"origin":"https://api.example","credentialIds":["metatube"]}],
+                "httpCredentials":{"metatube":{"origin":"https://other.example","token":"private-token"}}}"#,
+        )
+        .unwrap();
+        let static_policy = EgressPolicy::from_origins(&[]).unwrap();
+        assert!(merge_private_http_policy(static_policy, Some(directory.path()), plugin).is_err());
+    }
+
+    #[test]
+    fn post_json_sets_only_host_owned_headers_and_enforces_bounds_and_origin() {
+        use crate::bindings::metadata_v2::metadata_v2::HttpOriginGrant;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let policy = EgressPolicy::from_origins(&[HttpOriginGrant {
+            origin: origin.clone(),
+            credential_ids: vec![],
+        }])
+        .unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            loop {
+                let count = stream.read(&mut chunk).unwrap();
+                if count == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..count]);
+                let text = String::from_utf8_lossy(&request);
+                let Some(header_end) = text.find("\r\n\r\n") else { continue };
+                let content_length = text[..header_end]
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or_default();
+                if request.len() >= header_end + 4 + content_length {
+                    break;
+                }
+            }
+            let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            assert!(request.starts_with("post / "), "{request}");
+            assert!(request.contains("content-type: application/json"), "{request}");
+            assert!(!request.contains("authorization:"), "{request}");
+            assert!(request.ends_with("{}"), "{request}");
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+        });
+        let client = GuestHttp::with_policy(Duration::from_secs(3), |_| false, None).unwrap();
+        let response = http_post_json(
+            &client,
+            "test",
+            1024,
+            true,
+            &policy,
+            Duration::from_secs(3),
+            origin,
+            None,
+            b"{}".to_vec(),
+        )
+        .unwrap();
+        assert_eq!(response.body, b"ok");
+        server.join().unwrap();
+
+        assert!(http_post_json(
+            &client,
+            "test",
+            1,
+            true,
+            &policy,
+            Duration::from_secs(3),
+            "http://127.0.0.1:9/".into(),
+            None,
+            b"{}".to_vec(),
+        )
+        .unwrap_err()
+        .contains("body exceeds"));
+        assert!(http_post_json(
+            &client,
+            "test",
+            1024,
+            true,
+            &policy,
+            Duration::from_secs(3),
+            "http://127.0.0.1:9/".into(),
+            None,
+            b"{}".to_vec(),
+        )
+        .unwrap_err()
+        .contains("undeclared HTTP origin"));
+    }
+
+    #[test]
+    fn no_authorization_is_forwarded_on_redirect_even_with_private_http_enabled() {
+        use crate::bindings::metadata_v2::metadata_v2::HttpOriginGrant;
+        let origin = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", origin.local_addr().unwrap());
+        let redirected = format!("http://{}", other.local_addr().unwrap());
+        let policy = EgressPolicy::from_origins(&[HttpOriginGrant {
+            origin: base.clone(),
+            credential_ids: vec![],
+        }])
+        .unwrap();
+        let location = redirected.clone();
+        let server = std::thread::spawn(move || {
+            let mut conn = origin.accept().unwrap().0;
+            let mut buf = [0; 4096];
+            let count = conn.read(&mut buf).unwrap();
+            assert!(
+                String::from_utf8_lossy(&buf[..count])
+                    .to_lowercase()
+                    .contains("authorization: bearer test")
+            );
+            write!(conn, "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let client = GuestHttp::new(Duration::from_secs(3)).unwrap();
+        let mut request = get(base);
+        request
+            .headers
+            .push(("Authorization".into(), "Bearer test".into()));
+        let response = http_fetch(
+            &client,
+            "test",
+            1024,
+            true,
+            &policy,
+            Duration::from_secs(3),
+            &request,
+        )
+        .unwrap();
+        assert_eq!(response.status, 302);
+        server.join().unwrap();
+        request.url = redirected;
+        assert!(
+            http_fetch(
+                &client,
+                "test",
+                1024,
+                true,
+                &policy,
+                Duration::from_secs(3),
+                &request
+            )
+            .unwrap_err()
+            .contains("undeclared")
+        );
+        other.set_nonblocking(true).unwrap();
+        assert_eq!(
+            other.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
 
     /// A listener on `127.0.0.1`, and a socket that holds the same port on
     /// `::1` (gl-1522; `ferrofin-providers`' `mock_http::loopback_listener`).
@@ -1624,6 +2304,54 @@ mod tests {
             headers: Vec::new(),
             body: None,
         }
+    }
+
+    struct StaticFixture;
+
+    impl super::GuestHttpFixture for StaticFixture {
+        fn respond(
+            &self,
+            method: &str,
+            url: &str,
+            _headers: &[(String, String)],
+            _body: Option<&[u8]>,
+        ) -> Result<super::GuestHttpFixtureResponse, String> {
+            assert_eq!(method, "GET");
+            assert_eq!(url, "https://fixture.invalid/v1/movies/search");
+            Ok(super::GuestHttpFixtureResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: b"ok".to_vec(),
+            })
+        }
+    }
+
+    #[test]
+    fn fixture_client_never_resolves_through_a_proxied_transport() {
+        use crate::bindings::metadata_v2::metadata_v2::HttpOriginGrant;
+        let client = GuestHttp::with_fixture(Duration::from_secs(3), Arc::new(StaticFixture))
+            .expect("fixture client");
+        assert!(
+            client.proxied.is_none(),
+            "a fixture must not select the proxied path and resolve a test hostname first"
+        );
+        let policy = EgressPolicy::from_origins(&[HttpOriginGrant {
+            origin: "https://fixture.invalid".to_owned(),
+            credential_ids: Vec::new(),
+        }])
+        .unwrap();
+        let response = http_fetch(
+            &client,
+            "test-plugin",
+            1024,
+            false,
+            &policy,
+            Duration::from_secs(3),
+            &get("https://fixture.invalid/v1/movies/search".to_owned()),
+        )
+        .expect("the fixture replaces transport after policy checks");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, b"ok");
     }
 
     /// The point of the shared vetted client: hostname fetches under the

@@ -113,6 +113,7 @@ fn tight_settings() -> WasmSettings {
         write_content_mb: 2,
         subtitle_extract_mb: 10,
         private_http_allow: Vec::new(),
+        private_data_dir: None,
         reserved_ids: Vec::new(),
         skipped_files: Vec::new(),
     }

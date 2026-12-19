@@ -1251,6 +1251,90 @@ pub trait RemoteSearchProvider: Send + Sync {
     ) -> Result<Vec<RemoteSearchResult>, ServiceError>;
 }
 
+/// Makes the extended dynamic-provider search seam participate in the same
+/// Identify order and failure handling as the built-in search providers.
+struct DynamicSearchAdapter {
+    provider: Arc<dyn ferrofin_traits::providers::DynamicMetadataProvider>,
+}
+
+#[async_trait]
+impl RemoteSearchProvider for DynamicSearchAdapter {
+    fn name(&self) -> &str {
+        self.provider.name()
+    }
+
+    fn supports(&self, item_kind: BaseItemKind) -> bool {
+        self.provider
+            .supports_metadata_kind(&format!("{item_kind:?}"))
+    }
+
+    async fn get_search_results(
+        &self,
+        request: &RemoteSearchRequest,
+    ) -> Result<Vec<RemoteSearchResult>, ServiceError> {
+        let provider_ids = request
+            .search_info
+            .provider_ids
+            .as_ref()
+            .map(|ids| {
+                ids.iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let search = ferrofin_traits::providers::DynamicMetadataSearchRequest {
+            kind: format!("{:?}", request.item_kind),
+            title: request.search_info.name.clone(),
+            original_title: None,
+            year: request.search_info.year,
+            provider_ids,
+            preferred_language: request.search_info.metadata_language.clone(),
+            limit: 100,
+        };
+        let identified = if request.item_id.is_nil() {
+            Vec::new()
+        } else {
+            self.provider
+                .identify(&ferrofin_traits::providers::DynamicMetadataLookupContext {
+                    lookup: ferrofin_traits::providers::DynamicMetadataLookup {
+                        item_id: request.item_id,
+                        kind: search.kind.clone(),
+                        name: search.title.clone().unwrap_or_default(),
+                        production_year: search.year,
+                        provider_ids: search.provider_ids.clone(),
+                        path: None,
+                    },
+                    refresh_kind: ferrofin_traits::providers::DynamicMetadataRefreshKind::Identify,
+                    preferred_language: search.preferred_language.clone(),
+                    ..Default::default()
+                })
+                .await?
+        };
+        let candidates = if identified.is_empty() {
+            self.provider.search(&search).await?
+        } else {
+            identified
+        };
+        Ok(candidates
+            .into_iter()
+            .take(100)
+            .map(|candidate| {
+                let provider_ids: indexmap::IndexMap<String, String> =
+                    candidate.provider_ids.into_iter().collect();
+                RemoteSearchResult {
+                    name: Some(candidate.title),
+                    provider_ids: (!provider_ids.is_empty()).then_some(provider_ids),
+                    production_year: candidate.year,
+                    premiere_date: candidate.premiere_date.as_deref().and_then(parse_ymd),
+                    image_url: candidate.image_url,
+                    overview: candidate.overview,
+                    ..RemoteSearchResult::default()
+                }
+            })
+            .collect())
+    }
+}
+
 /// The [`ProviderManager`]: remote search ("Identify"), remote images ("Choose
 /// Image"), item refresh (TMDB-backed — a season's also TVDB's — honouring
 /// stored/chosen provider ids),
@@ -2998,18 +3082,6 @@ impl LocalProviderManager {
         let Some(stored) = items.retrieve_item(item_id).await? else {
             return Err(ServiceError::not_found(format!("item {item_id}")));
         };
-        // `if (refreshOptions.RemoveOldMetadata &&
-        // refreshOptions.ReplaceAllImages) ImageProvider.RemoveImages(item)`
-        // (`MetadataService.cs:112-118`): before every provider, whatever the
-        // lock or the modes.
-        let removed_images = match &replay {
-            Some(replay) => replay.removed_images,
-            None => {
-                options.remove_old_metadata
-                    && options.replace_all_images
-                    && self.remove_own_images(item_id, &stored).await?
-            }
-        };
         // The item's `LockedFields`: the merge leaves them as stored.
         let locked_fields = self.stored_locked_fields(item_id).await;
         let stored_ids = if identified {
@@ -3109,6 +3181,19 @@ impl LocalProviderManager {
             images: !local_images_failed
                 && plan.remote_images != ImageFetch::None
                 && wants_fetch(gated.image_refresh_mode),
+        };
+        // `if (refreshOptions.RemoveOldMetadata &&
+        // refreshOptions.ReplaceAllImages) ImageProvider.RemoveImages(item)`
+        // Keep old files during acquisition. Successful replacements are
+        // pruned after persistence, so download failure preserves the old image.
+        let removed_images = match &replay {
+            Some(replay) => replay.removed_images,
+            None => {
+                options.remove_old_metadata
+                    && options.replace_all_images
+                    && !fetch.images
+                    && self.remove_own_images(item_id, &stored).await?
+            }
         };
         // A child is looked up by its own name and year, never the chosen
         // result's (the first divergence of the `metadata-refresh` row).
@@ -3945,7 +4030,7 @@ impl LocalProviderManager {
         )> = self
             .dynamic_image_providers
             .iter()
-            .filter(|p| p.library_gated())
+            .filter(|p| p.library_gated() && p.supports_metadata_kind(kind))
             .map(|p| (p.name(), Some(p.as_ref())))
             .collect();
         sources.extend(remote_sources.iter().map(|source| (source.name(), None)));
@@ -4034,15 +4119,18 @@ impl LocalProviderManager {
         stored: &[ItemImageInfo],
         fetch: ImageFetch,
     ) -> Result<(), ServiceError> {
-        let acquired: std::collections::HashSet<_> =
-            images.iter().map(|image| image.image_type).collect();
+        let mut acquired = std::collections::HashMap::<ImageType, usize>::new();
+        for image in images.iter() {
+            *acquired.entry(image.image_type).or_default() += 1;
+        }
         if fetch == ImageFetch::All {
-            images.extend(
-                stored
-                    .iter()
-                    .filter(|image| !acquired.contains(&image.image_type))
-                    .cloned(),
-            );
+            let mut positions = std::collections::HashMap::<ImageType, usize>::new();
+            images.extend(stored.iter().filter_map(|image| {
+                let position = positions.entry(image.image_type).or_default();
+                let keep = *position >= acquired.get(&image.image_type).copied().unwrap_or_default();
+                *position += 1;
+                keep.then(|| image.clone())
+            }));
         }
         let published = if let (Some(saver), Some(items)) = (&self.image_saver, &self.items)
             && let Some(mut owner) = items.retrieve_item(item_id).await?
@@ -4065,14 +4153,19 @@ impl LocalProviderManager {
             && let Some(root) = &self.metadata_dir
         {
             let folders = crate::local_images::internal_metadata_dirs(&root.resolve(), item_id);
-            for old in stored.iter().filter(|image| {
-                acquired.contains(&image.image_type)
-                    && !images.iter().any(|kept| kept.path == image.path)
+            let mut positions = std::collections::HashMap::<ImageType, usize>::new();
+            for old in stored {
+                let position = positions.entry(old.image_type).or_default();
+                let replaced = *position < acquired.get(&old.image_type).copied().unwrap_or_default();
+                *position += 1;
+                if replaced
+                    && !images.iter().any(|kept| kept.path == old.path)
                     && folders
                         .iter()
-                        .any(|folder| std::path::Path::new(&image.path).starts_with(folder))
-            }) {
-                let _ = std::fs::remove_file(&old.path);
+                        .any(|folder| std::path::Path::new(&old.path).starts_with(folder))
+                {
+                    let _ = std::fs::remove_file(&old.path);
+                }
             }
         }
         Ok(())
@@ -4189,10 +4282,12 @@ impl LocalProviderManager {
         images: &mut Vec<ItemImageInfo>,
     ) -> bool {
         let mut saved = false;
-        let wanted: Vec<_> = [ImageType::Primary, ImageType::Backdrop]
-            .into_iter()
-            .filter(|kind| {
-                policy.limit(*kind) > 0 && !images.iter().any(|image| image.image_type == *kind)
+        let mut declared = std::collections::HashSet::new();
+        let wanted: Vec<_> = provider.supported_image_types().into_iter()
+            .filter(|kind| declared.insert(*kind))
+            .flat_map(|kind| {
+                let count = images.iter().filter(|image| image.image_type == kind).count();
+                std::iter::repeat_n(kind, policy.limit(kind).saturating_sub(count).min(32))
             })
             .collect();
         if wanted.is_empty() {
@@ -4207,7 +4302,9 @@ impl LocalProviderManager {
             }
         };
         for (kind, bytes) in contributed {
-            if !wanted.contains(&kind) || images.iter().any(|image| image.image_type == kind) {
+            if !wanted.contains(&kind)
+                || images.iter().filter(|image| image.image_type == kind).count() >= policy.limit(kind)
+            {
                 continue;
             }
             let Some(ext) = crate::sniff_image_ext(&bytes) else {
@@ -4869,7 +4966,20 @@ impl LocalProviderManager {
                     .is_none_or(|t| source.supported_images().contains(&t))
             })
             .collect();
-        if sources.is_empty() {
+        let kind = short_kind(entity);
+        let dynamic_sources: Vec<_> = self
+            .dynamic_image_providers
+            .iter()
+            .filter(|provider| {
+                provider.supports_metadata_kind(kind)
+                    && !provider.supported_image_types().is_empty()
+                    && name_filter.is_none_or(|name| provider.name().eq_ignore_ascii_case(name))
+                    && query.image_type.is_none_or(|image_type| {
+                        provider.supported_image_types().contains(&image_type)
+                    })
+            })
+            .collect();
+        if sources.is_empty() && dynamic_sources.is_empty() {
             return Ok(Vec::new());
         }
         if !query.include_disabled_providers && entity.is_locked {
@@ -4878,7 +4988,6 @@ impl LocalProviderManager {
             return Ok(Vec::new());
         }
         let library = self.library_options_for(entity).await;
-        let kind = short_kind(entity);
         let global = self.global_metadata_options_for(kind);
         let preferred = self.preferred_metadata_language(entity).await;
         let channel = channel_gate(entity);
@@ -4965,6 +5074,92 @@ impl LocalProviderManager {
             }
             order_by_language_descending(&mut block, &preferred, ranking_fields);
             results.extend(block);
+        }
+
+        // Runtime-installed providers expose the same candidate surface to
+        // the chooser. URL download and persistence remain host-owned.
+        let dynamic_allowed =
+            |provider: &&Arc<dyn ferrofin_traits::providers::DynamicMetadataProvider>| {
+                query.include_disabled_providers
+                    || (entity.extra_type.is_none()
+                        && (!provider.library_gated()
+                            || channel.unwrap_or_else(|| {
+                                image_fetcher_enabled(
+                                    library.as_ref(),
+                                    global.as_ref(),
+                                    kind,
+                                    provider.name(),
+                                )
+                            })))
+            };
+        let item_id = Uuid::parse_str(&entity.id).ok();
+        if let Some(item_id) = item_id {
+            let lookup = ferrofin_traits::providers::DynamicMetadataLookup {
+                item_id,
+                kind: kind.to_owned(),
+                name: entity.name.clone().unwrap_or_default(),
+                production_year: entity
+                    .production_year
+                    .and_then(|year| i32::try_from(year).ok()),
+                path: entity.path.clone(),
+                provider_ids: ids.to_vec(),
+            };
+            for provider in dynamic_sources.iter().copied().filter(dynamic_allowed) {
+                let mut candidates = match provider
+                    .artwork_candidates(&lookup, &query.image_type.into_iter().collect::<Vec<_>>())
+                    .await
+                {
+                    Ok(candidates) => candidates,
+                    Err(error) => {
+                        tracing::warn!(
+                            provider = provider.name(),
+                            item_id = %item_id,
+                            %error,
+                            "dynamic artwork provider failed in the image chooser; continuing"
+                        );
+                        continue;
+                    }
+                };
+                let mut block: Vec<RemoteImageInfo> = candidates
+                    .drain(..)
+                    .take(256)
+                    .filter_map(|candidate| {
+                        let image_type = serde_json::from_value::<ImageType>(
+                            serde_json::Value::String(candidate.kind),
+                        )
+                        .ok()?;
+                        if query.image_type.is_some_and(|wanted| wanted != image_type)
+                            || !provider.supported_image_types().contains(&image_type)
+                            || candidate.download.is_none()
+                        {
+                            return None;
+                        }
+                        Some(RemoteImageInfo {
+                            provider_name: Some(provider.name().to_owned()),
+                            url: Some(candidate.url),
+                            thumbnail_url: candidate.thumbnail_url,
+                            width: candidate.width,
+                            height: candidate.height,
+                            community_rating: candidate.community_rating,
+                            vote_count: candidate.vote_count,
+                            language: candidate.language,
+                            type_: image_type,
+                            rating_type: Default::default(),
+                        })
+                    })
+                    .collect();
+                if !query.include_all_languages && !preferred.trim().is_empty() {
+                    block.retain(|image| {
+                        image.language.as_deref().is_none_or(|language| {
+                            language.trim().is_empty()
+                                || language.eq_ignore_ascii_case(&preferred)
+                                || language.eq_ignore_ascii_case("en")
+                        })
+                    });
+                }
+                order_by_language_descending(&mut block, &preferred, ranking_fields);
+                results.extend(block);
+            }
         }
         Ok(results)
     }
@@ -5955,10 +6150,75 @@ impl ProviderManager for LocalProviderManager {
                 .to_string(),
         );
         let _download = download.lock().await;
-        // `if (!contentType.StartsWith("image/")) throw` — C#
-        // `ProviderManager.SaveImage`. Without this ANY URL becomes artwork:
-        // pointing the endpoint at a JSON endpoint stored the document as the
-        // item's image and served it back as `image/jpeg`.
+        // Resolve plugin chooser offers again through their host-owned action.
+        // A stale URL on a plugin-approved origin cannot fall through to the
+        // server's generic image downloader.
+        let mut claimed_plugin_origin = self
+            .dynamic_image_providers
+            .iter()
+            .any(|provider| provider.claims_artwork_url(url));
+        let selected = if let Some(items) = &self.items {
+            if let Some(entity) = items.retrieve_item(item_id).await? {
+                let kind = short_kind(&entity);
+                let lookup = ferrofin_traits::providers::DynamicMetadataLookup {
+                    item_id,
+                    kind: kind.to_owned(),
+                    name: entity.name.clone().unwrap_or_default(),
+                    production_year: entity
+                        .production_year
+                        .and_then(|year| i32::try_from(year).ok()),
+                    path: entity.path.clone(),
+                    provider_ids: self.stored_provider_ids(item_id).await,
+                };
+                let mut selected = None;
+                for provider in &self.dynamic_image_providers {
+                    if !provider.supports_metadata_kind(kind)
+                        || !provider.supported_image_types().contains(&image_type)
+                    {
+                        continue;
+                    }
+                    let candidates = provider.artwork_candidates(&lookup, &[image_type]).await?;
+                    if let Some(candidate) = candidates.into_iter().find(|candidate| {
+                        candidate.url == url
+                            && serde_json::from_value::<ImageType>(serde_json::Value::String(
+                                candidate.kind.clone(),
+                            ))
+                            .is_ok_and(|kind| kind == image_type)
+                    }) {
+                        let operation = candidate.download.ok_or_else(|| {
+                            ServiceError::backend(
+                                "selected plugin artwork has no host download action",
+                            )
+                        })?;
+                        selected = Some(operation.download().await?);
+                        break;
+                    }
+                }
+                selected
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if selected.is_none() && claimed_plugin_origin {
+            return Err(ServiceError::backend(
+                "selected URL belongs to a plugin origin but is no longer an offered artwork candidate",
+            ));
+        }
+        if let Some(bytes) = selected {
+            let Some(ext) = crate::sniff_image_ext(&bytes) else {
+                return Err(ServiceError::backend(
+                    "selected artwork is not a supported image",
+                ));
+            };
+            let mime = mime_types::get_mime_type(&format!("image.{ext}"));
+            return self
+                .save_image(item_id, &bytes, mime, image_type, image_index)
+                .await;
+        }
+        // Built-in and explicitly supplied non-plugin URLs keep the existing
+        // image-download policy and content-type checks.
         let (bytes, mime) = crate::image_download::download_image(url)
             .await
             .map_err(|err| match err {
@@ -5976,9 +6236,6 @@ impl ProviderManager for LocalProviderManager {
                     ferrofin_util::source_url::redact_url(url)
                 )),
             })?;
-        // Reuse the local write+persist path. The mime is the RESOLVED one, so
-        // `save_image` picks the right extension and the image handler serves
-        // the right `Content-Type` — the URL suffix is not consulted.
         self.save_image(item_id, &bytes, &mime, image_type, image_index)
             .await
     }
@@ -6159,7 +6416,7 @@ impl ProviderManager for LocalProviderManager {
         };
         // `GetRemoteImageProviderInfo`: each provider's name + the image types
         // its `GetSupportedImages(item)` reports.
-        Ok(self
+        let mut providers: Vec<ImageProviderInfo> = self
             .ordered_image_sources(&entity)
             .await
             .into_iter()
@@ -6167,7 +6424,19 @@ impl ProviderManager for LocalProviderManager {
                 name: Some(source.name().to_owned()),
                 supported_images: source.supported_images().to_vec(),
             })
-            .collect())
+            .collect();
+        for provider in &self.dynamic_image_providers {
+            let supported_images = provider.supported_image_types();
+            if supported_images.is_empty() || !provider.supports_metadata_kind(short_kind(&entity))
+            {
+                continue;
+            }
+            providers.push(ImageProviderInfo {
+                name: Some(provider.name().to_owned()),
+                supported_images,
+            });
+        }
+        Ok(providers)
     }
 
     async fn save_metadata(
@@ -6298,15 +6567,23 @@ impl ProviderManager for LocalProviderManager {
         // loop below yields `[]`, exactly as Jellyfin returns when nothing
         // matches.
         let name_filter = request.search_provider_name.as_deref();
-        let mut providers: Vec<_> = self
-            .remote_search_providers
+        let dynamic_search_adapters: Vec<DynamicSearchAdapter> = self
+            .dynamic_image_providers
             .iter()
-            .filter(|p| {
-                p.supports(request.item_kind)
-                    && name_filter.is_none_or(|n| p.name().eq_ignore_ascii_case(n))
-                    && can_refresh(p.name())
+            .map(|provider| DynamicSearchAdapter {
+                provider: Arc::clone(provider),
             })
             .collect();
+        let mut providers: Vec<&dyn RemoteSearchProvider> = dynamic_search_adapters
+            .iter()
+            .map(|provider| provider as &dyn RemoteSearchProvider)
+            .collect();
+        providers.extend(self.remote_search_providers.iter().map(AsRef::as_ref));
+        providers.retain(|provider| {
+            provider.supports(request.item_kind)
+                && name_filter.is_none_or(|n| provider.name().eq_ignore_ascii_case(n))
+                && can_refresh(provider.name())
+        });
         // `.OrderBy(GetConfiguredOrder(metadataFetcherOrder, i.Name))` then
         // `.ThenBy(GetDefaultOrder)` (`GetOrCreateOrderedProviders`,
         // `ProviderManager.cs:529-539`), where
@@ -17099,6 +17376,9 @@ mod tests {
         fn library_gated(&self) -> bool {
             true
         }
+        fn supported_image_types(&self) -> Vec<ImageType> {
+            vec![ImageType::Primary]
+        }
         async fn lookup(
             &self,
             _: &ferrofin_traits::providers::DynamicMetadataLookup,
@@ -17124,6 +17404,202 @@ mod tests {
                 .collect())
         }
     }
+
+    struct FixedArtworkDownload {
+        bytes: Vec<u8>,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl ferrofin_traits::providers::DynamicArtworkDownload for FixedArtworkDownload {
+        async fn download(&self) -> Result<Vec<u8>, ServiceError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(self.bytes.clone())
+        }
+    }
+
+    struct ChooserArtwork {
+        download_calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    #[async_trait::async_trait]
+    impl ferrofin_traits::providers::DynamicMetadataProvider for ChooserArtwork {
+        fn name(&self) -> &str {
+            "ChooserArtwork"
+        }
+        fn library_gated(&self) -> bool {
+            true
+        }
+        fn supported_image_types(&self) -> Vec<ferrofin_model::entities::ImageType> {
+            vec![ferrofin_model::entities::ImageType::Primary]
+        }
+        async fn lookup(
+            &self,
+            _: &ferrofin_traits::providers::DynamicMetadataLookup,
+        ) -> Result<
+            Option<ferrofin_traits::providers::DynamicMetadataResult>,
+            ferrofin_traits::error::ServiceError,
+        > {
+            Ok(None)
+        }
+        async fn artwork_candidates(
+            &self,
+            _: &ferrofin_traits::providers::DynamicMetadataLookup,
+            _: &[ferrofin_model::entities::ImageType],
+        ) -> Result<
+            Vec<ferrofin_traits::providers::DynamicArtworkCandidate>,
+            ferrofin_traits::error::ServiceError,
+        > {
+            Ok(vec![ferrofin_traits::providers::DynamicArtworkCandidate {
+                kind: "Primary".to_owned(),
+                url: "https://art.example/poster.jpg".to_owned(),
+                download: Some(Arc::new(FixedArtworkDownload {
+                    bytes: b"\x89PNG\r\n\x1a\nselected".to_vec(),
+                    calls: Arc::clone(&self.download_calls),
+                })),
+                thumbnail_url: Some("https://art.example/thumb.jpg".to_owned()),
+                width: Some(600),
+                height: Some(900),
+                language: Some("ja".to_owned()),
+                ..Default::default()
+            }])
+        }
+
+        async fn search(
+            &self,
+            request: &ferrofin_traits::providers::DynamicMetadataSearchRequest,
+        ) -> Result<
+            Vec<ferrofin_traits::providers::DynamicMetadataSearchResult>,
+            ferrofin_traits::error::ServiceError,
+        > {
+            assert_eq!(request.title.as_deref(), Some("Artwork movie"));
+            Ok(vec![
+                ferrofin_traits::providers::DynamicMetadataSearchResult {
+                    title: "Artwork movie result".to_owned(),
+                    year: Some(2024),
+                    provider_ids: vec![("ChooserDb".to_owned(), "42".to_owned())],
+                    ..Default::default()
+                },
+            ])
+        }
+    }
+
+    #[tokio::test]
+    async fn dynamic_artwork_appears_in_the_manual_chooser_and_provider_list() {
+        use ferrofin_model::entities::ImageType;
+
+        let item_id = Uuid::new_v4();
+        let mut entity = row("MediaBrowser.Movie", "Artwork movie");
+        entity.id = item_id.to_string();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let items = Arc::new(FakeItems {
+            rows: HashMap::from([(item_id, entity)]),
+            seen: tx,
+        });
+        let manager = LocalProviderManager::default()
+            .with_remote_images(Arc::new(crate::tmdb::TmdbClient::new()), items)
+            .with_dynamic_image_providers(vec![Arc::new(ChooserArtwork {
+                download_calls: Arc::default(),
+            })]);
+
+        let providers = manager
+            .get_remote_image_provider_info(item_id)
+            .await
+            .expect("provider info");
+        assert!(providers.iter().any(|provider| {
+            provider.name.as_deref() == Some("ChooserArtwork")
+                && provider.supported_images == [ImageType::Primary]
+        }));
+        // The fixture returns a Japanese poster. The default English
+        // query hides it, and Choose Image's all-languages toggle reveals it.
+        let mut query = RemoteImageQuery::new("ChooserArtwork".to_owned());
+        assert!(
+            manager
+                .get_available_remote_images(item_id, &query)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        query.include_all_languages = true;
+        let images = manager
+            .get_available_remote_images(item_id, &query)
+            .await
+            .expect("candidate list");
+        assert_eq!(images.len(), 1);
+        assert_eq!(
+            images[0].url.as_deref(),
+            Some("https://art.example/poster.jpg")
+        );
+        assert_eq!(
+            images[0].thumbnail_url.as_deref(),
+            Some("https://art.example/thumb.jpg")
+        );
+        assert_eq!(images[0].type_, ImageType::Primary);
+    }
+
+    #[tokio::test]
+    async fn manual_plugin_image_download_runs_its_bound_processing_operation() {
+        use ferrofin_model::entities::ImageType;
+
+        let item_id = Uuid::new_v4();
+        let mut entity = row("MediaBrowser.Movie", "Artwork movie");
+        entity.id = item_id.to_string();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let items = Arc::new(FakeItems {
+            rows: HashMap::from([(item_id, entity)]),
+            seen: tx,
+        });
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let store = Arc::new(RecordingStore::default());
+        let directory = tempfile::tempdir().expect("metadata directory");
+        let manager = LocalProviderManager::default()
+            .with_image_store(Arc::clone(&store) as Arc<_>, directory.path())
+            .with_remote_images(Arc::new(crate::tmdb::TmdbClient::new()), items)
+            .with_dynamic_image_providers(vec![Arc::new(ChooserArtwork {
+                download_calls: Arc::clone(&calls),
+            })]);
+
+        manager
+            .save_image_from_url(
+                item_id,
+                "https://art.example/poster.jpg",
+                ImageType::Primary,
+                None,
+            )
+            .await
+            .expect("the plugin-owned operation, not generic URL fetching, serves the selection");
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(
+            crate::local_images::own_art_dir(directory.path(), item_id)
+                .join("poster.png")
+                .is_file()
+        );
+        assert_eq!(store.images.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn dynamic_metadata_provider_participates_in_identify_search() {
+        let manager = LocalProviderManager::default().with_dynamic_image_providers(vec![Arc::new(
+            ChooserArtwork {
+                download_calls: Arc::default(),
+            },
+        )]);
+        let results = manager
+            .remote_search(&named_request(BaseItemKind::Movie, "Artwork movie"))
+            .await
+            .expect("search");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].name.as_deref(), Some("Artwork movie result"));
+        assert_eq!(results[0].production_year, Some(2024));
+        assert_eq!(
+            results[0].search_provider_name.as_deref(),
+            Some("ChooserArtwork")
+        );
+        assert_eq!(
+            results[0].provider_ids.as_ref().expect("provider ids")["ChooserDb"],
+            "42"
+        );
+    }
+
     /// `identified_by` is an Identify → Apply's `SearchProviderName`: that
     /// provider runs first (`GetNonLocalImageProviders`).
     #[rstest::rstest]

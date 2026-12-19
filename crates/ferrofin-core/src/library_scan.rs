@@ -2137,33 +2137,61 @@ impl Drop for ProbePipeline<'_> {
 /// A dynamic (Tier-1b WASM plugin) provider's answer for `row`, as the
 /// provider's own fresh item (`new TItemType()` carrying only what it
 /// supplied), for [`RemoteFold::take`] to fold like a built-in provider's.
-/// A plugin reports no `ResultLanguage` ("a provider that doesn't report a
-/// language cannot be judged, assume it honored the request") and no
-/// credits (a null `People`). Blank strings and lists supply nothing; an
-/// end date that is not RFC 3339 is dropped.
+/// The frozen 0.5 result is projected with safe defaults for its 0.6-only
+/// fields. Blank strings and lists supply nothing; invalid dates are dropped.
 fn dynamic_answer(
     row: &BaseItemEntity,
-    result: ferrofin_traits::providers::DynamicMetadataResult,
+    result: ferrofin_traits::providers::DynamicMetadataResultV2,
 ) -> RemoteAnswer {
     let text = |value: Option<String>| value.filter(|v| !v.is_empty());
     let list = |values: &[String]| (!values.is_empty()).then(|| values.join("|"));
-    let mut answer = RemoteAnswer::for_row(row, None);
+    let mut answer = RemoteAnswer::for_row(row, result.result_language.as_deref());
     let item = &mut answer.item;
-    item.overview = text(result.overview);
-    item.production_year = result.production_year.map(i64::from);
+    item.name = text(result.title);
+    item.original_title = text(result.original_title);
+    // SortName is derived at the end of each refresh. Preserve the provider's
+    // explicit title through the host's existing ForcedSortName mechanism so
+    // `settle_sort_name` does not discard it.
+    item.forced_sort_name = text(result.sort_title);
+    item.premiere_date = result.premiere_date.as_deref().and_then(parse_ymd);
+    item.overview = text(result.base.overview);
+    item.production_year = result.base.production_year.map(i64::from);
     // The fresh item's `CommunityRating` setter runs `FiniteOrNull`.
-    item.community_rating = ferrofin_util::finite::finite_or_none(result.community_rating);
-    item.genres = list(&result.genres);
-    item.tagline = text(result.tagline);
-    item.studios = list(&result.studios);
-    item.tags = list(&result.tags);
-    item.official_rating = text(result.official_rating);
+    item.community_rating = ferrofin_util::finite::finite_or_none(result.base.community_rating);
+    item.genres = list(&result.base.genres);
+    item.tagline = text(result.base.tagline);
+    item.studios = list(&result.base.studios);
+    item.tags = list(&result.base.tags);
+    item.official_rating = text(result.base.official_rating);
     item.end_date = result
+        .base
         .end_date
         .as_deref()
         .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
         .map(|d| d.with_timezone(&chrono::Utc));
-    answer.provider_ids = result.provider_ids;
+    answer.provider_ids = result.base.provider_ids;
+    answer.people = added(
+        result
+            .people
+            .into_iter()
+            .filter(|person| !person.name.trim().is_empty())
+            .map(|person| PeopleEntity {
+                name: person.name,
+                person_type: person.person_type,
+                role: person.role,
+                // The people store passes this column to TMDb biography lookups.
+                provider_id: person
+                    .provider_ids
+                    .iter()
+                    .filter(|(provider, id)| {
+                        provider.eq_ignore_ascii_case("Tmdb")
+                            && ferrofin_providers::metadata_merge::is_valid_provider_id("Tmdb", id)
+                    })
+                    .find_map(|(_, id)| id.parse::<i64>().ok()),
+                ..PeopleEntity::default()
+            })
+            .collect(),
+    );
     answer
 }
 
@@ -12810,7 +12838,10 @@ impl LibraryScanner {
         self.dynamic_providers
             .iter()
             .enumerate()
-            .filter(|(_, p)| !p.library_gated() || policy.metadata_enabled(short, p.name()))
+            .filter(|(_, p)| {
+                p.supports_metadata_kind(short)
+                    && (!p.library_gated() || policy.metadata_enabled(short, p.name()))
+            })
             .map(|(index, p)| {
                 let name = p.library_gated().then(|| p.name());
                 (
@@ -12822,13 +12853,8 @@ impl LibraryScanner {
             .collect()
     }
 
-    /// Asks dynamic source `index` about `request`, returning its answer as a
-    /// remote provider's answer for `row` ([`dynamic_answer`]).
-    ///
-    /// A source that errors is a provider that failed, not one that found
-    /// nothing: the failure is counted (the refresh is then not recorded as
-    /// complete, so the next scan asks again — `count_request_failures`),
-    /// logged, and the fold runs on without it.
+    /// The legacy music refresh path still consumes the frozen 0.5 result
+    /// shape. Project it into the host fold with safe defaults.
     async fn ask_dynamic(
         &self,
         index: usize,
@@ -12837,14 +12863,20 @@ impl LibraryScanner {
     ) -> Option<RemoteAnswer> {
         let provider = self.dynamic_providers.get(index)?;
         match provider.lookup(request).await {
-            Ok(Some(result)) => Some(dynamic_answer(row, result)),
+            Ok(Some(base)) => Some(dynamic_answer(
+                row,
+                ferrofin_traits::providers::DynamicMetadataResultV2 {
+                    base,
+                    ..Default::default()
+                },
+            )),
             Ok(None) => None,
-            Err(err) => {
+            Err(error) => {
                 ferrofin_providers::rate_limit::note_request_failure();
                 tracing::warn!(
                     provider = provider.name(),
                     item_id = %request.item_id,
-                    %err,
+                    %error,
                     "dynamic metadata provider failed; continuing"
                 );
                 None
@@ -12865,6 +12897,8 @@ impl LibraryScanner {
         short: &str,
         known_ids: &[(String, String)],
         lookup: &ResolverGuesses,
+        policy: FetcherPolicy<'_>,
+        preferred_language: &str,
     ) -> Option<RemoteAnswer> {
         let Ok(item_id) = Uuid::parse_str(&row.id) else {
             tracing::warn!(
@@ -12881,7 +12915,43 @@ impl LibraryScanner {
             path: row.path.clone(),
             provider_ids: known_ids.to_vec(),
         };
-        self.ask_dynamic(index, &request, row).await
+        let filename = row
+            .path
+            .as_deref()
+            .and_then(|path| Path::new(path).file_name())
+            .map(|name| name.to_string_lossy().into_owned());
+        let context = ferrofin_traits::providers::DynamicMetadataLookupContext {
+            lookup: request,
+            original_title: row.original_title.clone(),
+            sort_title: row.forced_sort_name.clone(),
+            premiere_date: row.premiere_date.map(|date| date.date_naive().to_string()),
+            library_id: policy.collection_folder,
+            collection_type: None,
+            refresh_kind: if policy.identified_by.is_some() {
+                ferrofin_traits::providers::DynamicMetadataRefreshKind::Identify
+            } else {
+                ferrofin_traits::providers::DynamicMetadataRefreshKind::Scan
+            },
+            preferred_language: Some(preferred_language.to_owned()),
+            preferred_country: Some(policy.country_code()),
+            filename,
+            path: None,
+        };
+        let provider = self.dynamic_providers.get(index)?;
+        match provider.lookup_v2(&context).await {
+            Ok(Some(result)) => Some(dynamic_answer(row, result)),
+            Ok(None) => None,
+            Err(err) => {
+                ferrofin_providers::rate_limit::note_request_failure();
+                tracing::warn!(
+                    provider = provider.name(),
+                    item_id = %context.lookup.item_id,
+                    %err,
+                    "dynamic metadata provider failed; continuing"
+                );
+                None
+            }
+        }
     }
 
     /// The remote metadata pass of one item — port of
@@ -12975,8 +13045,16 @@ impl LibraryScanner {
                         .await
                 }
                 RemoteSource::Dynamic(index) => {
-                    self.fetch_dynamic_metadata(index, &row, &short, &fold.lookup, lookup)
-                        .await
+                    self.fetch_dynamic_metadata(
+                        index,
+                        &row,
+                        &short,
+                        &fold.lookup,
+                        lookup,
+                        policy,
+                        &preferred_language,
+                    )
+                    .await
                 }
             };
             if let Some(answer) = answer {
@@ -14800,7 +14878,10 @@ impl LibraryScanner {
         } = art;
         let mut cut_short = false;
         let dirs = art_cache.dirs.clone();
+        // Keep previous artwork during acquisition. With no image provider,
+        // an explicit remove-old-images request still applies immediately.
         let removed = remove_existing
+            && fetch == ImageFetch::None
             && self
                 .remove_item_images(entity, stored, dirs.as_deref())
                 .await;
@@ -14832,7 +14913,12 @@ impl LibraryScanner {
             );
             self.append_art_dir_images(entity, &mut images);
             if remote {
-                let dynamic = self.apply_dynamic_images(entity, &mut images, policy);
+                let dynamic = self.apply_dynamic_images(
+                    entity,
+                    &mut images,
+                    policy,
+                    art_cache.item_provider_ids.get(&entity.id).map_or(&[], Vec::as_slice),
+                );
                 cut_short |= cancel.unless_cancelled(dynamic).await.is_none();
             } else {
                 keep_stored_images(&mut images, stored, &self.virtual_paths);
@@ -15110,7 +15196,15 @@ impl LibraryScanner {
                 ..policy
             };
             match source {
-                Step::Plugin => self.apply_dynamic_images(entity, images, selected).await,
+                Step::Plugin => {
+                    self.apply_dynamic_images(
+                        entity,
+                        images,
+                        selected,
+                        cache.item_provider_ids.get(&entity.id).map_or(&[], Vec::as_slice),
+                    )
+                    .await;
+                }
                 Step::Remote => {
                     let types =
                         ferrofin_providers::library_options::image_types_for_fetcher(short, name);
@@ -15375,7 +15469,7 @@ impl LibraryScanner {
         }
     }
 
-    /// Dynamic (Tier-1b WASM plugin) artwork pass: for the Primary/Backdrop
+    /// Dynamic (Tier-1b WASM plugin) artwork pass for declared image
     /// slots the built-in chain left empty, ask each dynamic provider for
     /// image BYTES (the plugin host downloads candidates through the
     /// plugin's declared egress — the scanner never sees a URL) and write
@@ -15388,6 +15482,7 @@ impl LibraryScanner {
         entity: &BaseItemEntity,
         images: &mut Vec<ItemImageInfo>,
         policy: FetcherPolicy<'_>,
+        provider_ids: &[(String, String)],
     ) {
         if self.dynamic_providers.is_empty() {
             return;
@@ -15399,18 +15494,6 @@ impl LibraryScanner {
         let kind = entity.type_.rsplit('.').next().unwrap_or(&entity.type_);
         let preferences =
             ferrofin_providers::image_policy::ImageAcquisitionPolicy::new(policy.options, kind);
-        let mut wanted: Vec<ImageType> = [ImageType::Primary, ImageType::Backdrop]
-            .into_iter()
-            .filter(|kind| preferences.limit(*kind) > 0)
-            .filter(|kind| !images.iter().any(|i| i.image_type == *kind))
-            .filter(|kind| {
-                policy.replace_images
-                    || existing_art_file(&item_dir, &art_stem(entity, *kind)).is_none()
-            })
-            .collect();
-        if wanted.is_empty() {
-            return;
-        }
         // Same rule as the metadata pass: an unparseable row id never
         // reaches a guest.
         let Ok(item_id) = Uuid::parse_str(&entity.id) else {
@@ -15427,7 +15510,9 @@ impl LibraryScanner {
             name: entity.name.clone().unwrap_or_default(),
             production_year: entity.production_year.and_then(|y| i32::try_from(y).ok()),
             path: entity.path.clone(),
-            provider_ids: Vec::new(),
+            // The cache already holds this pass's settled ids. On an image-only
+            // refresh these are the stored ids. Never resolve a translated title.
+            provider_ids: provider_ids.to_vec(),
         };
         // Artwork is a NAMED-provider surface (the plan scopes it to plugins
         // that declared provider-info — everything else always returns `[]`,
@@ -15437,12 +15522,31 @@ impl LibraryScanner {
         let mut sources: Vec<_> = self
             .dynamic_providers
             .iter()
-            .filter(|p| p.library_gated() && policy.image_enabled(&lookup.kind, p.name()))
+            .filter(|p| {
+                p.library_gated()
+                    && p.supports_metadata_kind(&lookup.kind)
+                    && policy
+                        .only_image_provider
+                        .is_none_or(|name| p.name().eq_ignore_ascii_case(name))
+                    && policy.image_enabled(&lookup.kind, p.name())
+            })
             .collect();
         sources.sort_by_key(|p| policy.image_order(&lookup.kind, p.name()));
         for provider in sources {
+            let mut declared = std::collections::HashSet::new();
+            let wanted: Vec<_> = provider.supported_image_types().into_iter()
+                .filter(|kind| declared.insert(*kind))
+                .flat_map(|kind| {
+                    let count = images.iter().filter(|image| image.image_type == kind).count();
+                    let remaining = preferences.limit(kind).saturating_sub(count).min(32);
+                    (policy.replace_images || existing_art_file(&item_dir, &art_stem(entity, kind)).is_none())
+                        .then(|| std::iter::repeat_n(kind, remaining))
+                        .into_iter()
+                        .flatten()
+                })
+                .collect();
             if wanted.is_empty() {
-                return;
+                continue;
             }
             let contributed = match provider.images(&lookup, &wanted).await {
                 Ok(contributed) => contributed,
@@ -15458,7 +15562,10 @@ impl LibraryScanner {
                 }
             };
             for (kind, bytes) in contributed {
-                if !wanted.contains(&kind) {
+                if !wanted.contains(&kind)
+                    || images.iter().filter(|image| image.image_type == kind).count()
+                        >= preferences.limit(kind)
+                {
                     continue;
                 }
                 // Sniff before persisting: an undecodable blob would land as
@@ -15475,27 +15582,17 @@ impl LibraryScanner {
                     );
                     continue;
                 };
-                let stem = art_stem(entity, kind);
-                let previous = existing_art_file(&item_dir, &stem);
-                let dest = item_dir.join(format!("{stem}.{ext}"));
-                if let Err(err) =
-                    off_runtime(|| ferrofin_util::file_helper::atomic_write_media(&dest, &bytes))
-                {
-                    tracing::warn!(%err, item_id = %entity.id, "failed to write plugin artwork");
-                    continue;
+                let download = ferrofin_providers::ArtworkDownload {
+                    bytes,
+                    content_type: ferrofin_model::net::mime_types::get_mime_type(
+                        &format!("image.{ext}"),
+                    ).to_owned(),
+                    content_length: None,
+                };
+                match off_runtime(|| artwork::write_acquired_image(&item_dir, &lookup.kind, kind, &download)) {
+                    Ok(image) => images.push(image),
+                    Err(err) => tracing::warn!(%err, item_id = %entity.id, "failed to write plugin artwork"),
                 }
-                if let Some(previous) = previous.filter(|path| *path != dest) {
-                    let _ = std::fs::remove_file(previous);
-                }
-                images.push(ItemImageInfo {
-                    path: dest.to_string_lossy().into_owned(),
-                    image_type: kind,
-                    date_modified: file_date_modified(&dest),
-                    width: 0,
-                    height: 0,
-                    blur_hash: None,
-                });
-                wanted.retain(|k| *k != kind);
             }
         }
     }
@@ -21114,9 +21211,9 @@ struct ArtworkPass<'a> {
     /// Whether this refresh runs the remote image providers (and the dynamic
     /// ones), and whether they replace what the item already has.
     remote: ImageFetch,
-    /// `ItemImageProvider.RemoveImages` first: the images the item keeps in
-    /// its metadata folder are deleted before the pass, so the providers
-    /// supply them afresh (`RemoveOldMetadata` with `ReplaceAllImages`).
+    /// Whether the explicit remove-old-images action applies when no image
+    /// provider will run. During acquisition, old artwork stays until a
+    /// replacement has been written successfully.
     remove_existing: bool,
     /// The dynamic image providers (the embedded-cover extraction) may run:
     /// always, but for a locked item only on an image full refresh
@@ -25412,11 +25509,9 @@ fn settle_provider_ids(
         .cloned()
         .collect();
     let changed = stored.map_or(!merged.is_empty(), |ids| *ids != merged);
-    if !merged.is_empty() {
-        art_cache
-            .item_provider_ids
-            .insert(entity_id.to_owned(), merged.clone());
-    }
+    art_cache
+        .item_provider_ids
+        .insert(entity_id.to_owned(), merged.clone());
     SettledProviderIds {
         merged,
         drops_stored,
@@ -26644,6 +26739,8 @@ mod directory_cache_tests;
 #[cfg(test)]
 mod downloaded_art_tests;
 #[cfg(test)]
+mod dynamic_artwork_tests;
+#[cfg(test)]
 mod episode_group_tests;
 #[cfg(test)]
 mod episode_images_tests;
@@ -26663,6 +26760,127 @@ mod unread_series_tests;
 #[cfg(test)]
 mod tests {
     use ferrofin_traits::providers::{MetadataRefreshMode, MetadataRefreshOptions};
+
+    #[test]
+    fn dynamic_credits_without_valid_tmdb_ids_keep_the_person_and_role() {
+        use ferrofin_traits::providers::{DynamicMetadataPerson, DynamicMetadataResultV2};
+        for (provider, id) in [
+            ("OtherDb", "87"),
+            ("TMDB", "0"),
+            ("Tmdb", "-7"),
+            ("Tmdb", "+23"),
+            ("Tmdb", "2147483648"),
+        ] {
+            let result = DynamicMetadataResultV2 {
+                people: vec![DynamicMetadataPerson {
+                    name: "Guest".into(),
+                    role: Some("Witness".into()),
+                    person_type: Some("Actor".into()),
+                    provider_ids: vec![(provider.into(), id.into())],
+                }],
+                ..Default::default()
+            };
+            let answer = super::dynamic_answer(&Default::default(), result);
+            let people = answer.people.expect("credit without a TMDb id");
+            assert_eq!(people.len(), 1);
+            assert_eq!(people[0].provider_id, None, "{provider} {id}");
+            assert_eq!(people[0].name, "Guest");
+            assert_eq!(people[0].role.as_deref(), Some("Witness"));
+            assert_eq!(people[0].person_type.as_deref(), Some("Actor"));
+        }
+    }
+
+    #[test]
+    fn extended_dynamic_result_maps_metadata_and_credits_for_the_ordered_fold() {
+        use super::{RemoteFold, dynamic_answer};
+        use ferrofin_traits::providers::{
+            DynamicMetadataPerson, DynamicMetadataResult, DynamicMetadataResultV2,
+        };
+
+        let row = ferrofin_db::entities::base_items::BaseItemEntity {
+            id: uuid::Uuid::new_v4().to_string(),
+            type_: "MediaBrowser.Movie".to_owned(),
+            ..Default::default()
+        };
+        let extended = DynamicMetadataResultV2 {
+            base: DynamicMetadataResult {
+                overview: Some("localized plot".to_owned()),
+                provider_ids: vec![("ExampleDb".to_owned(), "movie-42".to_owned())],
+                ..Default::default()
+            },
+            title: Some("Localized title".to_owned()),
+            original_title: Some("Original title".to_owned()),
+            sort_title: Some("Localized, The".to_owned()),
+            premiere_date: Some("2024-03-02".to_owned()),
+            result_language: Some("ja-JP".to_owned()),
+            people: vec![DynamicMetadataPerson {
+                name: "Actor One".to_owned(),
+                person_type: Some("Actor".to_owned()),
+                role: Some("Lead".to_owned()),
+                provider_ids: vec![
+                    ("OtherDb".to_owned(), "81".to_owned()),
+                    ("tMdB".to_owned(), "17".to_owned()),
+                ],
+            }],
+        };
+        let answer = dynamic_answer(&row, extended);
+        assert_eq!(answer.item.name.as_deref(), Some("Localized title"));
+        assert_eq!(
+            answer.item.original_title.as_deref(),
+            Some("Original title")
+        );
+        assert_eq!(
+            answer.item.forced_sort_name.as_deref(),
+            Some("Localized, The")
+        );
+        assert_eq!(
+            answer
+                .item
+                .premiere_date
+                .as_ref()
+                .map(|date| date.date_naive().to_string())
+                .as_deref(),
+            Some("2024-03-02")
+        );
+        assert_eq!(answer.language.as_deref(), Some("ja-JP"));
+        assert_eq!(
+            answer.provider_ids,
+            [("ExampleDb".to_owned(), "movie-42".to_owned())]
+        );
+        let person = &answer.people.as_ref().expect("credits")[0];
+        assert_eq!(person.name, "Actor One");
+        assert_eq!(person.person_type.as_deref(), Some("Actor"));
+        assert_eq!(person.role.as_deref(), Some("Lead"));
+        assert_eq!(person.provider_id, Some(17));
+
+        let mut row_with_higher_ranked_title = row.clone();
+        let mut fold = RemoteFold::new(&[], "ja-jp");
+        let mut higher = super::RemoteAnswer::for_row(&row, None);
+        higher.item.name = Some("Higher-ranked title".to_owned());
+        fold.take(&mut row_with_higher_ranked_title, higher);
+        fold.take(&mut row_with_higher_ranked_title, answer);
+        super::settle_sort_name(&mut row_with_higher_ranked_title);
+        assert_eq!(
+            row_with_higher_ranked_title.name.as_deref(),
+            Some("Higher-ranked title")
+        );
+        assert_eq!(
+            row_with_higher_ranked_title.original_title.as_deref(),
+            Some("Original title")
+        );
+        assert_eq!(
+            row_with_higher_ranked_title.forced_sort_name.as_deref(),
+            Some("Localized, The")
+        );
+        assert_eq!(
+            row_with_higher_ranked_title.sort_name.as_deref(),
+            Some("localized")
+        );
+        assert_eq!(
+            row_with_higher_ranked_title.overview.as_deref(),
+            Some("localized plot")
+        );
+    }
 
     /// gl-594, `MetadataService.GetProviders`' `runAllProviders` for a row
     /// the walk does not plan (a library or the user root): the options, or
@@ -40090,6 +40308,9 @@ mod tests {
         fn library_gated(&self) -> bool {
             true
         }
+        fn supported_image_types(&self) -> Vec<ferrofin_model::entities::ImageType> {
+            vec![ferrofin_model::entities::ImageType::Primary]
+        }
         async fn lookup(
             &self,
             _: &ferrofin_traits::providers::DynamicMetadataLookup,
@@ -40274,6 +40495,7 @@ mod tests {
                     options: Some(&options),
                     ..Default::default()
                 },
+                &[],
             )
             .await;
         assert_eq!(images.len(), usize::try_from(limit).unwrap());
@@ -40309,7 +40531,7 @@ mod tests {
         };
         let mut images = Vec::new();
         scanner
-            .apply_dynamic_images(&row, &mut images, fetch(false))
+            .apply_dynamic_images(&row, &mut images, fetch(false), &[])
             .await;
         let [image] = images.as_slice() else {
             panic!("{images:?}");
@@ -40320,7 +40542,7 @@ mod tests {
 
         let mut replaced = Vec::new();
         scanner
-            .apply_dynamic_images(&row, &mut replaced, fetch(true))
+            .apply_dynamic_images(&row, &mut replaced, fetch(true), &[])
             .await;
 
         assert_eq!(replaced.len(), 1, "{replaced:?}");
@@ -43138,6 +43360,9 @@ mod tests {
                 // Named: asked by the artwork pass too.
                 true
             }
+            fn supported_image_types(&self) -> Vec<ferrofin_model::entities::ImageType> {
+                vec![ferrofin_model::entities::ImageType::Primary]
+            }
             async fn lookup(
                 &self,
                 item: &ferrofin_traits::providers::DynamicMetadataLookup,
@@ -43224,6 +43449,9 @@ mod tests {
             fn library_gated(&self) -> bool {
                 // The artwork pass only asks named (provider-info) plugins.
                 true
+            }
+            fn supported_image_types(&self) -> Vec<ferrofin_model::entities::ImageType> {
+                vec![ferrofin_model::entities::ImageType::Primary, ferrofin_model::entities::ImageType::Backdrop]
             }
             async fn lookup(
                 &self,
@@ -43368,7 +43596,7 @@ mod tests {
     /// though it runs after OMDb; in an English library OMDb's stand.
     #[test]
     fn a_plugin_answer_counts_as_one_in_the_preferred_language() {
-        use ferrofin_traits::providers::DynamicMetadataResult;
+        use ferrofin_traits::providers::{DynamicMetadataResult, DynamicMetadataResultV2};
         let row = BaseItemEntity {
             id: "movie".into(),
             type_: "MediaBrowser.Controller.Entities.Movies.Movie".into(),
@@ -43386,10 +43614,13 @@ mod tests {
             fold.take(&mut temp, omdb);
             let plugin = super::dynamic_answer(
                 &row,
-                DynamicMetadataResult {
-                    overview: Some("Plugin overview.".into()),
-                    tagline: Some("Plugin tagline.".into()),
-                    ..DynamicMetadataResult::default()
+                DynamicMetadataResultV2 {
+                    base: DynamicMetadataResult {
+                        overview: Some("Plugin overview.".into()),
+                        tagline: Some("Plugin tagline.".into()),
+                        ..DynamicMetadataResult::default()
+                    },
+                    ..DynamicMetadataResultV2::default()
                 },
             );
             fold.take(&mut temp, plugin);
@@ -43403,7 +43634,7 @@ mod tests {
     /// supplies nothing, so a later provider can still fill it.
     #[test]
     fn a_plugin_answer_with_a_non_finite_rating_supplies_none() {
-        use ferrofin_traits::providers::DynamicMetadataResult;
+        use ferrofin_traits::providers::{DynamicMetadataResult, DynamicMetadataResultV2};
         let row = BaseItemEntity {
             id: "movie".into(),
             type_: "MediaBrowser.Controller.Entities.Movies.Movie".into(),
@@ -43412,18 +43643,24 @@ mod tests {
         for rating in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let plugin = super::dynamic_answer(
                 &row,
-                DynamicMetadataResult {
-                    community_rating: Some(rating),
-                    ..DynamicMetadataResult::default()
+                DynamicMetadataResultV2 {
+                    base: DynamicMetadataResult {
+                        community_rating: Some(rating),
+                        ..DynamicMetadataResult::default()
+                    },
+                    ..DynamicMetadataResultV2::default()
                 },
             );
             assert_eq!(plugin.item.community_rating, None, "{rating}");
         }
         let plugin = super::dynamic_answer(
             &row,
-            DynamicMetadataResult {
-                community_rating: Some(6.5),
-                ..DynamicMetadataResult::default()
+            DynamicMetadataResultV2 {
+                base: DynamicMetadataResult {
+                    community_rating: Some(6.5),
+                    ..DynamicMetadataResult::default()
+                },
+                ..DynamicMetadataResultV2::default()
             },
         );
         assert_eq!(plugin.item.community_rating, Some(6.5));

@@ -2,7 +2,7 @@ use crate::{item_number, migrate_config_json, watermark_spec, CatalogMetadata, C
 
 wit_bindgen::generate!({
     path: "wit/ferrofin-plugin-v0.6.wit",
-    world: "metadata-provider-v2",
+    world: "metadata-provider-v2-config-pages",
 });
 
 use ferrofin::plugin::http;
@@ -36,7 +36,15 @@ impl Guest for JavautoOrganizer {
     }
 
     fn default_config() -> String {
-        r#"{"Enabled":true,"TranslateEnabled":true,"OpenAICredentialId":"openai","OpenAIBaseUrl":"","OpenAIModel":"gpt-4o-mini","GoogleTranslateFallback":true,"GoogleTranslateBaseUrl":"https://translate.googleapis.com/translate_a/single","MetaTubeEnabled":false,"MetaTubeBaseUrl":"","MetaTubeCredentialId":"metatube","MetaTubeProviderFilter":"","WatermarkEnabled":true,"WatermarkText":"无码","WatermarkPosition":"top-left","WatermarkOpacity":0.85,"WatermarkMarginPixels":12,"SourceConfigs":{}}"#.into()
+        r#"{"Enabled":true,"TranslateEnabled":true,"OpenAICredentialId":"openai","OpenAIBaseUrl":"","OpenAIModel":"gpt-4o-mini","GoogleTranslateFallback":true,"GoogleTranslateBaseUrl":"https://translate.googleapis.com/translate_a/single","MetaTubeEnabled":false,"MetaTubeBaseUrl":"https://metatube","MetaTubeCredentialId":"metatube","MetaTubeProviderFilter":"","WatermarkEnabled":true,"WatermarkText":"无码","WatermarkPosition":"top-left","WatermarkOpacity":0.85,"WatermarkMarginPixels":12,"SourceConfigs":{}}"#.into()
+    }
+
+    fn config_pages() -> Vec<ConfigPage> {
+        vec![ConfigPage {
+            name: "javauto-organizer.html".into(),
+            content: include_bytes!("../web/javauto-organizer.html").to_vec(),
+            enable_in_main_menu: false,
+        }]
     }
 
     fn provider_info() -> Option<ProviderInfo> {
@@ -44,18 +52,6 @@ impl Guest for JavautoOrganizer {
     }
 
     fn capabilities() -> CapabilityDeclaration {
-        let grants = [
-            ("https://javbus.com", vec!["javbus"]),
-            ("https://www.javbus.com", vec!["javbus"]),
-            ("https://javdb.com", vec!["javdb"]),
-            ("https://www.javdb.com", vec!["javdb"]),
-            ("https://r18.dev", vec!["r18dev"]),
-            ("https://api.openai.com", vec!["openai"]),
-            ("https://metatube", vec!["metatube"]),
-            ("https://pics.dmm.co.jp", Vec::new()),
-            ("https://c0.jdbstatic.com", Vec::new()),
-            ("https://translate.googleapis.com", Vec::new()),
-        ];
         CapabilityDeclaration {
             required: vec![
                 "metadata.identify.v1".into(),
@@ -65,12 +61,13 @@ impl Guest for JavautoOrganizer {
                 "artwork.processing.v1".into(),
                 "config.schema.v1".into(),
                 "config.migration.v1".into(),
+                "config.pages.v1".into(),
                 "http.origin-credentials.v1".into(),
             ],
             optional: vec!["http.post-json.v1".into()],
-            http_origins: grants.into_iter().map(|(origin, ids)| HttpOriginGrant {
-                origin: origin.into(),
-                credential_ids: ids.into_iter().map(String::from).collect(),
+            http_origins: crate::HTTP_ORIGIN_GRANTS.iter().map(|(origin, ids)| HttpOriginGrant {
+                origin: (*origin).into(),
+                credential_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             }).collect(),
         }
     }
@@ -78,7 +75,47 @@ impl Guest for JavautoOrganizer {
     fn config_schema() -> ConfigSchema {
         ConfigSchema {
             version: 2,
-            json_schema: r#"{"type":"object","additionalProperties":true,"properties":{"Enabled":{"type":"boolean"},"TranslateEnabled":{"type":"boolean"},"OpenAICredentialId":{"const":"openai"},"OpenAIModel":{"type":"string","maxLength":128},"GoogleTranslateFallback":{"type":"boolean"},"MetaTubeEnabled":{"type":"boolean"},"MetaTubeBaseUrl":{"const":"https://metatube"},"MetaTubeCredentialId":{"const":"metatube"},"MetaTubeProviderFilter":{"type":"string","maxLength":512},"WatermarkEnabled":{"type":"boolean"},"WatermarkText":{"type":"string","maxLength":64},"WatermarkPosition":{"enum":["top-left","top-right","bottom-left","bottom-right","center"]},"WatermarkOpacity":{"type":"number","minimum":0,"maximum":1},"WatermarkMarginPixels":{"type":"integer","minimum":0,"maximum":256}}}"#.into(),
+            json_schema: r#"{
+                "type":"object","additionalProperties":true,
+                "properties":{
+                    "Enabled":{"type":"boolean"},
+                    "TranslateEnabled":{"type":"boolean"},
+                    "OpenAICredentialId":{"enum":["","openai"]},
+                    "OpenAIBaseUrl":{"type":"string"},
+                    "OpenAIModel":{"type":"string","maxLength":128},
+                    "GoogleTranslateFallback":{"type":"boolean"},
+                    "GoogleTranslateBaseUrl":{"type":"string"},
+                    "MetaTubeEnabled":{"type":"boolean"},
+                    "MetaTubeBaseUrl":{"type":"string"},
+                    "MetaTubeCredentialId":{"enum":["","metatube"]},
+                    "MetaTubeProviderFilter":{"type":"string","maxLength":512},
+                    "WatermarkEnabled":{"type":"boolean"},
+                    "WatermarkText":{"type":"string","maxLength":64},
+                    "WatermarkPosition":{"enum":["top-left","top-right","bottom-left","bottom-right","center"]},
+                    "WatermarkOpacity":{"type":"number","minimum":0,"maximum":1},
+                    "WatermarkMarginPixels":{"type":"integer","minimum":0,"maximum":256},
+                    "SourceConfigs":{"type":"object","additionalProperties":true,"properties":{
+                        "javbus":{"type":"object","additionalProperties":true,"properties":{
+                            "Enabled":{"type":["boolean","null"]},
+                            "CredentialId":{"enum":["","javbus","javbus_alt",null]},
+                            "BaseUrl":{"type":["string","null"]},
+                            "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
+                        }},
+                        "javdb":{"type":"object","additionalProperties":true,"properties":{
+                            "Enabled":{"type":["boolean","null"]},
+                            "CredentialId":{"enum":["","javdb","javdb_www",null]},
+                            "BaseUrl":{"type":["string","null"]},
+                            "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
+                        }},
+                        "r18dev":{"type":"object","additionalProperties":true,"properties":{
+                            "Enabled":{"type":["boolean","null"]},
+                            "CredentialId":{"enum":["","r18dev",null]},
+                            "BaseUrl":{"type":["string","null"]},
+                            "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
+                        }}
+                    }}
+                }
+            }"#.into(),
         }
     }
 

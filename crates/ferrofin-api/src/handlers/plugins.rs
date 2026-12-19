@@ -37,12 +37,15 @@ use axum::body::Bytes;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use ferrofin_model::plugins::{PluginInfo, PluginManifest, PluginStatus};
 use ferrofin_model::updates::{PackageInfo, RepositoryInfo};
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::plugins::{PluginDescriptor, PluginImageSource};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth::RequireAdmin;
@@ -185,7 +188,11 @@ fn not_a_version(version: &str) -> Response {
 /// as `Active`/`Disabled`. TODO(gl-729): report `Restart` for a plugin whose
 /// update is staged and `Malfunctioned` for a WASM plugin the loader skipped,
 /// as upstream's `PluginManager` does.
-fn to_plugin_info(d: PluginDescriptor, restart_required: bool) -> PluginInfo {
+fn to_plugin_info(
+    d: PluginDescriptor,
+    restart_required: bool,
+    abi_info: Option<ferrofin_traits::plugins::PluginAbiInfo>,
+) -> PluginInfo {
     PluginInfo {
         name: d.name,
         version: d.version,
@@ -194,6 +201,8 @@ fn to_plugin_info(d: PluginDescriptor, restart_required: bool) -> PluginInfo {
         id: d.id,
         can_uninstall: d.can_uninstall,
         has_image: d.has_image,
+        actual_abi: abi_info.as_ref().and_then(|info| info.actual_abi.clone()),
+        abi_features: abi_info.map_or_else(Vec::new, |info| info.features),
         status: if restart_required {
             PluginStatus::Restart
         } else if d.enabled {
@@ -238,10 +247,341 @@ async fn get_plugins(
             .into_iter()
             .map(|d| {
                 let restart_required = state.plugins.restart_required(d.id);
-                to_plugin_info(d, restart_required)
+                let abi_info = state.plugins.plugin_abi_info(d.id);
+                to_plugin_info(d, restart_required, abi_info)
             })
             .collect(),
     ))
+}
+
+/// One administrator-approved exact HTTPS origin and its non-secret
+/// credential references. Tokens are never included in this response.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+struct HttpOriginView {
+    origin: String,
+    credentials: Vec<HttpCredentialView>,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+struct HttpCredentialView {
+    id: String,
+    configured: bool,
+}
+
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+struct HttpOriginsResponse {
+    origins: Vec<HttpOriginView>,
+    /// The WASM host snapshots this policy at startup. Restart the server to
+    /// rebuild it after saving changes.
+    restart_required: bool,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct HttpOriginsUpdate {
+    origins: Vec<HttpOriginInput>,
+    credentials: Vec<HttpCredentialInput>,
+    /// Credential deletion is explicit. Omitting an existing id preserves it
+    /// only when the request still includes that id and its origin binding.
+    clear_credentials: Vec<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct HttpOriginInput {
+    origin: String,
+    credential_ids: Vec<String>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct HttpCredentialInput {
+    id: String,
+    origin: String,
+    /// Omitted keeps the existing secret only for the same id and exact
+    /// normalized origin. There is no secret read-back endpoint.
+    token: Option<String>,
+}
+
+const MAX_HTTP_ORIGIN_RECORDS: usize = 64;
+const MAX_HTTP_CREDENTIAL_BYTES: usize = 4096;
+const MAX_HTTP_ORIGIN_BODY_BYTES: usize = 1024 * 1024;
+
+fn canonical_https_origin(input: &str) -> Result<String, ApiError> {
+    if input.len() > 512 || input.trim() != input || input.contains(['*', '@', '\\']) {
+        return Err(ApiError::BadRequest("invalid exact HTTPS origin".to_owned()));
+    }
+    let url = url::Url::parse(input)
+        .map_err(|_| ApiError::BadRequest("invalid exact HTTPS origin".to_owned()))?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(ApiError::BadRequest(
+            "origin must be an exact HTTPS scheme, host, and optional port".to_owned(),
+        ));
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
+fn valid_credential_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+fn private_object(bytes: Option<Vec<u8>>) -> Result<serde_json::Map<String, Value>, ApiError> {
+    let Some(bytes) = bytes else {
+        return Ok(serde_json::Map::new());
+    };
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| ServiceError::backend("plugin private data is invalid JSON"))?;
+    value
+        .as_object()
+        .cloned()
+        .ok_or_else(|| ServiceError::backend("plugin private data must be a JSON object").into())
+}
+
+fn http_credentials(
+    private: &serde_json::Map<String, Value>,
+) -> Result<serde_json::Map<String, Value>, ApiError> {
+    match private.get("httpCredentials") {
+        None => Ok(serde_json::Map::new()),
+        Some(Value::Object(entries)) => Ok(entries.clone()),
+        Some(_) => Err(ServiceError::backend("plugin HTTP credentials are invalid").into()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredHttpOrigin {
+    origin: String,
+    #[serde(default)]
+    credential_ids: Vec<String>,
+}
+
+fn http_origins_response(
+    private: &serde_json::Map<String, Value>,
+) -> Result<HttpOriginsResponse, ApiError> {
+    let credentials = http_credentials(private)?;
+    let records: Vec<StoredHttpOrigin> = match private.get("httpOrigins") {
+        None => Vec::new(),
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|_| ServiceError::backend("plugin HTTP origin grants are invalid"))?,
+    };
+    if records.len() > MAX_HTTP_ORIGIN_RECORDS {
+        return Err(ServiceError::backend("too many plugin HTTP origin grants").into());
+    }
+    let mut seen_origins = std::collections::HashSet::new();
+    let mut seen_credentials = std::collections::HashSet::new();
+    let mut origins = Vec::with_capacity(records.len());
+    for record in records {
+        let origin = canonical_https_origin(&record.origin)
+            .map_err(|_| ServiceError::backend("stored plugin HTTP origin is invalid"))?;
+        if !seen_origins.insert(origin.clone()) {
+            return Err(ServiceError::backend("duplicate stored plugin HTTP origin").into());
+        }
+        let mut credential_views = Vec::with_capacity(record.credential_ids.len());
+        for id in record.credential_ids {
+            if !valid_credential_id(&id) || !seen_credentials.insert(id.clone()) {
+                return Err(ServiceError::backend("stored plugin HTTP credential binding is invalid").into());
+            }
+            let configured = credentials
+                .get(&id)
+                .and_then(Value::as_object)
+                .is_some_and(|entry| {
+                    entry.get("origin").and_then(Value::as_str) == Some(origin.as_str())
+                        && entry
+                            .get("token")
+                            .and_then(Value::as_str)
+                            .is_some_and(|token| !token.is_empty())
+                });
+            credential_views.push(HttpCredentialView { id, configured });
+        }
+        origins.push(HttpOriginView { origin, credentials: credential_views });
+    }
+    Ok(HttpOriginsResponse { origins, restart_required: true })
+}
+
+/// `GET /Plugins/{pluginId}/HttpOrigins` — administrator-visible grants with
+/// credential references only. A token is never returned.
+#[utoipa::path(
+    get,
+    path = "/Plugins/{pluginId}/HttpOrigins",
+    params(("pluginId" = String, Path, description = "Plugin id")),
+    responses(
+        (status = 200, description = "Approved HTTP origins returned", body = HttpOriginsResponse),
+        (status = 403, description = "Administrator access required"),
+        (status = 404, description = "Plugin not found")
+    ),
+    tag = "ferrofin"
+)]
+async fn get_plugin_http_origins(
+    State(state): State<AppState>,
+    RequireAdmin(auth): RequireAdmin,
+    Path(DotnetGuid(plugin_id)): Path<DotnetGuid>,
+) -> Result<Json<HttpOriginsResponse>, ApiError> {
+    require_admin(&state, &auth).await?;
+    let private = private_object(state.plugins.get_plugin_private_data(plugin_id).await?)?;
+    Ok(Json(http_origins_response(&private)?))
+}
+
+/// `PUT /Plugins/{pluginId}/HttpOrigins` replaces the approved origin list.
+/// A missing token preserves only an existing credential with the same id and
+/// exact origin. `ClearCredentials` explicitly removes stored credentials.
+/// Saved policy changes require a server restart to rebuild the WASM host.
+#[utoipa::path(
+    put,
+    path = "/Plugins/{pluginId}/HttpOrigins",
+    params(("pluginId" = String, Path, description = "Plugin id")),
+    request_body = HttpOriginsUpdate,
+    responses(
+        (status = 200, description = "HTTP origin grants saved; restart required", body = HttpOriginsResponse),
+        (status = 400, description = "Invalid origin grant or credential binding"),
+        (status = 403, description = "Administrator access required"),
+        (status = 404, description = "Plugin not found")
+    ),
+    tag = "ferrofin"
+)]
+async fn put_plugin_http_origins(
+    State(state): State<AppState>,
+    RequireAdmin(auth): RequireAdmin,
+    Path(DotnetGuid(plugin_id)): Path<DotnetGuid>,
+    body: Bytes,
+) -> Result<Json<HttpOriginsResponse>, ApiError> {
+    require_admin(&state, &auth).await?;
+    if body.len() > MAX_HTTP_ORIGIN_BODY_BYTES {
+        return Err(ApiError::BadRequest("HTTP origin update is too large".to_owned()));
+    }
+    let update: HttpOriginsUpdate = serde_json::from_slice(&body)
+        .map_err(|_| ApiError::BadRequest("invalid HTTP origin update JSON".to_owned()))?;
+    if update.origins.len() > MAX_HTTP_ORIGIN_RECORDS
+        || update.credentials.len() > MAX_HTTP_ORIGIN_RECORDS * 2
+        || update.clear_credentials.len() > MAX_HTTP_ORIGIN_RECORDS * 2
+        || update.origins.iter().any(|origin| origin.credential_ids.len() > MAX_HTTP_ORIGIN_RECORDS * 2)
+    {
+        return Err(ApiError::BadRequest("too many HTTP origin or credential records".to_owned()));
+    }
+
+    let mut origins = Vec::with_capacity(update.origins.len());
+    let mut origin_set = std::collections::HashSet::new();
+    let mut credential_bindings = std::collections::HashMap::<String, String>::new();
+    for record in update.origins {
+        let origin = canonical_https_origin(&record.origin)?;
+        if !origin_set.insert(origin.clone()) {
+            return Err(ApiError::BadRequest("duplicate normalized HTTP origin".to_owned()));
+        }
+        let mut ids = Vec::with_capacity(record.credential_ids.len());
+        for id in record.credential_ids {
+            if !valid_credential_id(&id) || ids.contains(&id) {
+                return Err(ApiError::BadRequest("invalid or duplicate credential id".to_owned()));
+            }
+            if credential_bindings.insert(id.clone(), origin.clone()).is_some() {
+                return Err(ApiError::BadRequest("credential id may bind to one origin only".to_owned()));
+            }
+            ids.push(id);
+        }
+        origins.push(serde_json::json!({"origin": origin, "credentialIds": ids}));
+    }
+
+    let mut clear_ids = std::collections::HashSet::new();
+    for id in &update.clear_credentials {
+        if !valid_credential_id(id) || !clear_ids.insert(id.clone()) {
+            return Err(ApiError::BadRequest("invalid or duplicate clear credential id".to_owned()));
+        }
+        if credential_bindings.contains_key(id) {
+            return Err(ApiError::BadRequest("a cleared credential cannot remain bound to an origin".to_owned()));
+        }
+    }
+
+    let mut new_credentials = serde_json::Map::new();
+    let mut requested_ids = std::collections::HashSet::new();
+    let old_private = private_object(state.plugins.get_plugin_private_data(plugin_id).await?)?;
+    let old_credentials = http_credentials(&old_private)?;
+    for entry in update.credentials {
+        if !valid_credential_id(&entry.id) || !requested_ids.insert(entry.id.clone()) {
+            return Err(ApiError::BadRequest("invalid or duplicate credential id".to_owned()));
+        }
+        let origin = canonical_https_origin(&entry.origin)?;
+        if credential_bindings.get(&entry.id) != Some(&origin) || clear_ids.contains(&entry.id) {
+            return Err(ApiError::BadRequest("credential must be bound to its approved origin".to_owned()));
+        }
+        let token = match entry.token {
+            Some(token)
+                if !token.is_empty()
+                    && token.len() <= MAX_HTTP_CREDENTIAL_BYTES
+                    && token.bytes().all(|byte| byte.is_ascii_graphic()) => token,
+            Some(_) => return Err(ApiError::BadRequest("invalid credential token; use ClearCredentials to delete it".to_owned())),
+            None => old_credentials
+                .get(&entry.id)
+                .and_then(Value::as_object)
+                .filter(|old| old.get("origin").and_then(Value::as_str) == Some(origin.as_str()))
+                .and_then(|old| old.get("token").and_then(Value::as_str))
+                .filter(|token| !token.is_empty() && token.len() <= MAX_HTTP_CREDENTIAL_BYTES)
+                .map(ToOwned::to_owned)
+                .ok_or_else(|| ApiError::BadRequest("new credentials require a token".to_owned()))?,
+        };
+        new_credentials.insert(entry.id, serde_json::json!({"origin": origin, "token": token}));
+    }
+    let bound_ids: std::collections::HashSet<String> = credential_bindings.keys().cloned().collect();
+    if requested_ids != bound_ids {
+        return Err(ApiError::BadRequest("each credential reference requires one credential record".to_owned()));
+    }
+    for id in old_credentials.keys() {
+        if !requested_ids.contains(id) && !clear_ids.contains(id) {
+            return Err(ApiError::BadRequest(format!(
+                "credential `{id}` removal requires ClearCredentials"
+            )));
+        }
+    }
+    for id in &clear_ids {
+        if !old_credentials.contains_key(id) {
+            return Err(ApiError::BadRequest("ClearCredentials references no stored credential".to_owned()));
+        }
+    }
+
+    let mut history = old_private
+        .get("httpOriginHistory")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if old_private.get("httpOriginHistory").is_some_and(|value| !value.is_array()) {
+        return Err(ServiceError::backend("stored HTTP origin history is invalid").into());
+    }
+    if let Some(old_origins) = old_private.get("httpOrigins").and_then(Value::as_array) {
+        for entry in old_origins {
+            if let Some(origin) = entry.get("origin").and_then(Value::as_str) {
+                history.push(Value::String(origin.to_owned()));
+            }
+        }
+    }
+    for origin in &origins {
+        if let Some(value) = origin.get("origin") {
+            history.push(value.clone());
+        }
+    }
+    let mut history_seen = std::collections::HashSet::new();
+    history.retain(|value| {
+        value.as_str().is_some_and(|origin| history_seen.insert(origin.to_owned()))
+    });
+    let mut private = old_private;
+    private.insert("httpOriginHistory".to_owned(), Value::Array(history));
+    private.insert("httpOrigins".to_owned(), Value::Array(origins));
+    private.insert("httpCredentials".to_owned(), Value::Object(new_credentials));
+    let bytes = serde_json::to_vec(&Value::Object(private))
+        .map_err(|_| ServiceError::backend("serialize plugin HTTP grants"))?;
+    state.plugins.set_plugin_private_data(plugin_id, bytes).await?;
+    let saved = private_object(state.plugins.get_plugin_private_data(plugin_id).await?)?;
+    Ok(Json(http_origins_response(&saved)?))
 }
 
 /// `GET /Plugins/{pluginId}/Configuration` — a plugin's stored configuration.
@@ -971,6 +1311,10 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
         .route(
             "/Plugins/{pluginId}/Configuration",
             get(get_plugin_configuration).post(update_plugin_configuration),
+        )
+        .route(
+            "/Plugins/{pluginId}/HttpOrigins",
+            get(get_plugin_http_origins).put(put_plugin_http_origins),
         )
         .route("/Plugins/{pluginId}/{version}/Enable", post(enable_plugin))
         .route(

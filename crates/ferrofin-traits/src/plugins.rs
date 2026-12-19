@@ -129,6 +129,180 @@ pub struct RegisteredPlugin {
     /// Removes what the plugin's configuration must never hold from a document
     /// posted to `POST /Plugins/{id}/Configuration`, before it is stored.
     pub config_save: Option<fn(&mut serde_json::Map<String, serde_json::Value>)>,
+    /// ABI detected from the runtime artifact. Native plugins have none.
+    pub actual_abi: Option<String>,
+    /// ABI features verified from the artifact's actual exports/imports.
+    pub abi_features: Vec<String>,
+    /// Optional versioned configuration schema for a plugin that implements
+    /// the 0.6 configuration contract.
+    pub config_schema: Option<PluginConfigSchema>,
+}
+
+/// Versioned JSON Schema and migration hook for plugin configuration.
+#[derive(Debug, Clone)]
+pub struct PluginConfigSchema {
+    /// Schema version stored beside this plugin's configuration.
+    pub version: u32,
+    /// JSON Schema document. The manager validates the common structural
+    /// subset used by plugin configuration objects.
+    pub json_schema: String,
+    /// Optional host adapter for a plugin's versioned migration export.
+    pub migrate: Option<std::sync::Arc<dyn PluginConfigMigration>>,
+}
+
+/// Runs an installed plugin's migration on its runtime thread.
+#[async_trait]
+pub trait PluginConfigMigration: Send + Sync + std::fmt::Debug {
+    /// Upgrade an in-memory copy of the stored document.
+    ///
+    /// # Errors
+    /// An unsupported version, failed guest call, or malformed result.
+    async fn migrate(&self, from_version: u32, value: &mut serde_json::Value)
+    -> Result<(), String>;
+}
+
+impl PluginConfigSchema {
+    /// Validate an object against the supported structural JSON Schema subset.
+    ///
+    /// # Errors
+    /// Reject malformed schema documents or configurations outside the schema.
+    pub fn validate(&self, value: &serde_json::Value) -> Result<(), String> {
+        let schema: serde_json::Value = serde_json::from_str(&self.json_schema)
+            .map_err(|error| format!("invalid JSON Schema document: {error}"))?;
+        if self.version == 0 || !schema.is_object() || !value.is_object() {
+            return Err("expected a positive schema version and JSON objects".to_owned());
+        }
+        validate_config_value(&schema, value, "$".to_owned())
+    }
+}
+
+fn validate_config_value(
+    schema: &serde_json::Value,
+    value: &serde_json::Value,
+    path: String,
+) -> Result<(), String> {
+    use serde_json::Value;
+    let kind_matches = |kind: &str| match kind {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+        "number" => value.is_number(),
+        "boolean" => value.is_boolean(),
+        "null" => value.is_null(),
+        _ => false,
+    };
+    if let Some(expected) = schema.get("type") {
+        let valid = match expected {
+            Value::String(kind) => kind_matches(kind),
+            Value::Array(kinds) => kinds
+                .iter()
+                .any(|kind| kind.as_str().is_some_and(kind_matches)),
+            _ => false,
+        };
+        if !valid {
+            return Err(format!("{path} has the wrong JSON type"));
+        }
+    }
+    if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
+        && !allowed.contains(value)
+    {
+        return Err(format!("{path} is not one of the allowed values"));
+    }
+
+    match value {
+        Value::Object(object) => {
+            if let Some(required) = schema.get("required").and_then(Value::as_array) {
+                for key in required.iter().filter_map(Value::as_str) {
+                    if !object.contains_key(key) {
+                        return Err(format!("{path}.{key} is required"));
+                    }
+                }
+            }
+            let properties = schema.get("properties").and_then(Value::as_object);
+            if schema.get("additionalProperties").and_then(Value::as_bool) == Some(false) {
+                if let Some(unknown) = object
+                    .keys()
+                    .find(|key| properties.is_none_or(|known| !known.contains_key(*key)))
+                {
+                    return Err(format!("{path}.{unknown} is not allowed"));
+                }
+            }
+            if let Some(properties) = properties {
+                for (key, child) in object {
+                    if let Some(child_schema) = properties.get(key) {
+                        validate_config_value(child_schema, child, format!("{path}.{key}"))?;
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            if schema
+                .get("minItems")
+                .and_then(Value::as_u64)
+                .is_some_and(|minimum| (items.len() as u64) < minimum)
+            {
+                return Err(format!("{path} has too few items"));
+            }
+            if schema
+                .get("maxItems")
+                .and_then(Value::as_u64)
+                .is_some_and(|maximum| (items.len() as u64) > maximum)
+            {
+                return Err(format!("{path} has too many items"));
+            }
+            if let Some(item_schema) = schema.get("items") {
+                for (index, item) in items.iter().enumerate() {
+                    validate_config_value(item_schema, item, format!("{path}[{index}]"))?;
+                }
+            }
+        }
+        Value::String(string) => {
+            if schema
+                .get("minLength")
+                .and_then(Value::as_u64)
+                .is_some_and(|minimum| (string.chars().count() as u64) < minimum)
+            {
+                return Err(format!("{path} is too short"));
+            }
+            if schema
+                .get("maxLength")
+                .and_then(Value::as_u64)
+                .is_some_and(|maximum| (string.chars().count() as u64) > maximum)
+            {
+                return Err(format!("{path} is too long"));
+            }
+        }
+        Value::Number(number) => {
+            if let Some(value) = number.as_f64() {
+                if schema
+                    .get("minimum")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|minimum| value < minimum)
+                {
+                    return Err(format!("{path} is below its minimum"));
+                }
+                if schema
+                    .get("maximum")
+                    .and_then(Value::as_f64)
+                    .is_some_and(|maximum| value > maximum)
+                {
+                    return Err(format!("{path} is above its maximum"));
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// ABI information exposed for a registered runtime plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PluginAbiInfo {
+    /// Detected contract version.
+    pub actual_abi: Option<String>,
+    /// Features verified for this component.
+    pub features: Vec<String>,
 }
 
 /// One dashboard page (or page resource) a plugin ships. Mirrors the C#
@@ -173,7 +347,30 @@ impl RegisteredPlugin {
             artifact: None,
             config_view: None,
             config_save: None,
+            actual_abi: None,
+            abi_features: Vec::new(),
+            config_schema: None,
         }
+    }
+
+    /// Adds the plugin's versioned configuration schema and optional
+    /// migration adapter.
+    #[must_use]
+    pub fn with_config_schema(mut self, schema: PluginConfigSchema) -> Self {
+        self.config_schema = Some(schema);
+        self
+    }
+
+    /// Records ABI metadata established by the artifact validator/loader.
+    #[must_use]
+    pub fn with_runtime_abi(
+        mut self,
+        abi: impl Into<String>,
+        features: impl IntoIterator<Item = String>,
+    ) -> Self {
+        self.actual_abi = Some(abi.into());
+        self.abi_features = features.into_iter().collect();
+        self
     }
 
     /// Records the file a runtime-loaded plugin came from (see
@@ -246,6 +443,12 @@ pub trait PluginManager: Send + Sync {
 
     /// Gets a single plugin by id, if installed.
     async fn get_plugin(&self, id: Uuid) -> Result<Option<PluginDescriptor>, ServiceError>;
+
+    /// Returns the detected WASM ABI information for a plugin. Native
+    /// plugins and managers without runtime extensions return `None`.
+    fn plugin_abi_info(&self, _id: Uuid) -> Option<PluginAbiInfo> {
+        None
+    }
 
     /// Enables the plugin with the given id (persisted across restarts).
     async fn enable_plugin(&self, id: Uuid) -> Result<(), ServiceError>;
@@ -453,6 +656,13 @@ pub trait PluginArtifactValidator: Send + Sync {
     /// used for the manifest `targetAbi` gate and error messages.
     fn supported_abi(&self) -> &str;
 
+    /// Whether the manifest ABI and required feature declarations can be
+    /// handled by this host. The default keeps existing validators on exact
+    /// ABI matching and rejects undeclared feature extensions.
+    fn supports_manifest(&self, abi: Option<&str>, required_features: &[String]) -> bool {
+        abi == Some(self.supported_abi()) && required_features.is_empty()
+    }
+
     /// Checks that `bytes` is a loadable component of the supported world
     /// and returns its self-reported identity + declared egress. Runs in a
     /// throwaway sandbox with the standard limits and no capabilities armed
@@ -470,6 +680,10 @@ pub trait PluginArtifactValidator: Send + Sync {
 pub struct ValidatedArtifact {
     /// The plugin's self-reported descriptor id.
     pub id: Uuid,
+    /// ABI detected from the component's actual imports and exports.
+    pub abi: String,
+    /// Host features exposed by the detected component contract.
+    pub features: Vec<String>,
     /// The plugin's declared public-egress allowlist, verbatim — recorded
     /// at install so an upgrade that GROWS a plugin's reach is loudly
     /// visible in the server log.

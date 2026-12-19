@@ -20,14 +20,628 @@ use wasmtime_wasi::p2::bindings::clocks::monotonic_clock;
 mod generated {
     use super::bindgen;
     bindgen!({
-        path: "wit",
+        path: "wit/ferrofin-plugin.wit",
         world: "plugin",
     });
 }
 
+/// Bindings for the independently versioned metadata extension contract.
+/// Keeping a separate world prevents the 0.6 records from changing the
+/// canonical types generated for the frozen 0.5 guest world.
+#[allow(missing_docs, clippy::pedantic, clippy::all)]
+mod generated_metadata_v2 {
+    use super::bindgen;
+    bindgen!({
+        path: "wit/ferrofin-plugin-v0.6.wit",
+        world: "metadata-provider-v2",
+    });
+}
+
+/// Bindings for the UI-capable 0.6 world. It imports the same package IDs and
+/// interface definitions as `metadata-provider-v2`, so the host registers
+/// those imports once through `generated_metadata_v2` above.
+#[allow(missing_docs, clippy::pedantic, clippy::all)]
+mod generated_metadata_v2_config_pages {
+    use super::bindgen;
+    bindgen!({
+        path: "wit/ferrofin-plugin-v0.6.wit",
+        world: "metadata-provider-v2-config-pages",
+    });
+}
+
+/// Bindings for the frozen 0.6 world deployed before JSON POST and RGBA
+/// watermark overlays were added. The canonical HTTP import is a superset of
+/// this world's GET-only import, so no second linker registration is needed.
+#[allow(missing_docs, clippy::pedantic, clippy::all)]
+mod generated_metadata_v2_get_only {
+    use super::bindgen;
+    bindgen!({
+        path: "wit/compat/ferrofin-plugin-v0.6-get-only.wit",
+        world: "metadata-provider-v2",
+    });
+}
+
+mod metadata_v2_get_only;
+
 pub use generated::Plugin;
 pub use generated::ferrofin::plugin::host;
 pub use generated::ferrofin::plugin::types;
+
+/// The 0.6 metadata extension binding. Runtime dispatch is selected only
+/// after a component is inspected for this world's actual exports.
+#[allow(missing_docs)]
+pub mod metadata_v2 {
+    pub use super::generated_metadata_v2::ferrofin::plugin::{http, metadata_v2};
+
+    use super::{
+        HostState, generated_metadata_v2, generated_metadata_v2_config_pages,
+        generated_metadata_v2_get_only, metadata_v2_get_only as get_only,
+    };
+    use super::generated_metadata_v2_config_pages::ferrofin::plugin::metadata_v2 as config_pages_types;
+    use wasmtime::Store;
+    use wasmtime::component::{Component, Linker};
+
+    type BaseWorld = generated_metadata_v2::MetadataProviderV2;
+    type ConfigPagesWorld = generated_metadata_v2_config_pages::MetadataProviderV2ConfigPages;
+    type GetOnlyWorld = generated_metadata_v2_get_only::MetadataProviderV2;
+
+    enum World {
+        Base(BaseWorld),
+        ConfigPages(ConfigPagesWorld),
+        GetOnly(GetOnlyWorld),
+    }
+
+    /// The 0.6 metadata adapter over the supported world shapes.
+    pub struct MetadataProviderV2 {
+        world: World,
+    }
+
+    impl MetadataProviderV2 {
+        /// Adds the shared 0.6 imports once to a linker.
+        pub fn add_to_linker<T: 'static, U: 'static>(
+            linker: &mut wasmtime::component::Linker<T>,
+            get: fn(&mut T) -> U::Data<'_>,
+        ) -> wasmtime::Result<()>
+        where
+            U: wasmtime::component::HasData,
+            for<'a> U::Data<'a>: http::Host + metadata_v2::Host,
+        {
+            BaseWorld::add_to_linker::<T, U>(linker, get)
+        }
+
+        /// Instantiates a metadata world without a settings page. Export type
+        /// checks run against both non-UI shapes before any guest start section
+        /// executes; only the matching typed pre is instantiated, and a trap
+        /// from that initialization is returned rather than treated as an ABI
+        /// mismatch.
+        pub fn instantiate(
+            store: &mut Store<HostState>,
+            component: &Component,
+            linker: &Linker<HostState>,
+        ) -> wasmtime::Result<Self> {
+            let pre = linker.instantiate_pre(component)?;
+            match generated_metadata_v2::MetadataProviderV2Pre::new(pre.clone()) {
+                Ok(pre) => pre.instantiate(store).map(|world| Self {
+                    world: World::Base(world),
+                }),
+                Err(current_error) => {
+                    match generated_metadata_v2_get_only::MetadataProviderV2Pre::new(pre) {
+                        Ok(pre) => pre.instantiate(store).map(|world| Self {
+                            world: World::GetOnly(world),
+                        }),
+                        Err(get_only_error) => Err(wasmtime::Error::msg(format!(
+                            "component exports neither supported non-UI 0.6 metadata world; \
+                             current world: {current_error:#}; frozen GET-only world: \
+                             {get_only_error:#}"
+                        ))),
+                    }
+                }
+            }
+        }
+
+        /// Instantiates only the UI-capable world with its added `config-pages`
+        /// export. A component with this export never falls back to a non-UI
+        /// shape, regardless of whether instantiation succeeds.
+        pub fn instantiate_config_pages(
+            store: &mut Store<HostState>,
+            component: &Component,
+            linker: &Linker<HostState>,
+        ) -> wasmtime::Result<Self> {
+            ConfigPagesWorld::instantiate(store, component, linker).map(|world| Self {
+                world: World::ConfigPages(world),
+            })
+        }
+
+        /// Whether the selected world exports authored settings pages.
+        #[must_use]
+        pub fn has_config_pages(&self) -> bool {
+            matches!(&self.world, World::ConfigPages(_))
+        }
+
+        /// Reads the component descriptor.
+        pub fn call_descriptor(
+            &self,
+            store: &mut Store<HostState>,
+        ) -> wasmtime::Result<metadata_v2::PluginDescriptor> {
+            match &self.world {
+                World::Base(world) => world.call_descriptor(store),
+                World::ConfigPages(world) => world
+                    .call_descriptor(store)
+                    .map(|descriptor| metadata_v2::PluginDescriptor {
+                        id: descriptor.id,
+                        name: descriptor.name,
+                        version: descriptor.version,
+                        description: descriptor.description,
+                    }),
+                World::GetOnly(world) => world
+                    .call_descriptor(store)
+                    .map(get_only::descriptor),
+            }
+        }
+
+        /// Reads the component's default configuration JSON.
+        pub fn call_default_config(
+            &self,
+            store: &mut Store<HostState>,
+        ) -> wasmtime::Result<String> {
+            match &self.world {
+                World::Base(world) => world.call_default_config(store),
+                World::ConfigPages(world) => world.call_default_config(store),
+                World::GetOnly(world) => world.call_default_config(store),
+            }
+        }
+
+        /// Reads authored pages, normalizing generated WIT types to the host's
+        /// existing registry representation.
+        pub fn call_config_pages(
+            &self,
+            store: &mut Store<HostState>,
+        ) -> wasmtime::Result<Vec<super::types::ConfigPage>> {
+            match &self.world {
+                World::Base(_) | World::GetOnly(_) => Ok(vec![]),
+                World::ConfigPages(world) => world.call_config_pages(store).map(|pages| {
+                    pages
+                        .into_iter()
+                        .map(|page| super::types::ConfigPage {
+                            name: page.name,
+                            content: page.content,
+                            enable_in_main_menu: page.enable_in_main_menu,
+                        })
+                        .collect()
+                }),
+            }
+        }
+
+        /// Reads the feature and egress declaration.
+        pub fn call_capabilities(
+            &self,
+            store: &mut Store<HostState>,
+        ) -> wasmtime::Result<metadata_v2::CapabilityDeclaration> {
+            match &self.world {
+                World::Base(world) => world.call_capabilities(store),
+                World::ConfigPages(world) => world
+                    .call_capabilities(store)
+                    .map(capabilities_from_config_pages),
+                World::GetOnly(world) => world
+                    .call_capabilities(store)
+                    .map(get_only::capabilities),
+            }
+        }
+
+        /// Reads the JSON configuration schema.
+        pub fn call_config_schema(
+            &self,
+            store: &mut Store<HostState>,
+        ) -> wasmtime::Result<metadata_v2::ConfigSchema> {
+            match &self.world {
+                World::Base(world) => world.call_config_schema(store),
+                World::ConfigPages(world) => world
+                    .call_config_schema(store)
+                    .map(|schema| metadata_v2::ConfigSchema {
+                        version: schema.version,
+                        json_schema: schema.json_schema,
+                    }),
+                World::GetOnly(world) => world.call_config_schema(store).map(get_only::schema),
+            }
+        }
+
+        /// Reads the optional provider identity.
+        pub fn call_provider_info(
+            &self,
+            store: &mut Store<HostState>,
+        ) -> wasmtime::Result<Option<metadata_v2::ProviderInfo>> {
+            match &self.world {
+                World::Base(world) => world.call_provider_info(store),
+                World::ConfigPages(world) => world.call_provider_info(store).map(|info| {
+                    info.map(|info| metadata_v2::ProviderInfo {
+                        name: info.name,
+                        supported_kinds: info.supported_kinds,
+                    })
+                }),
+                World::GetOnly(world) => world
+                    .call_provider_info(store)
+                    .map(|info| info.map(get_only::provider_info)),
+            }
+        }
+
+        /// Runs a guest configuration migration.
+        pub fn call_migrate_config(
+            &self,
+            store: &mut Store<HostState>,
+            from_version: u32,
+            config_json: &String,
+        ) -> wasmtime::Result<Result<String, String>> {
+            match &self.world {
+                World::Base(world) => {
+                    world.call_migrate_config(store, from_version, config_json)
+                }
+                World::ConfigPages(world) => {
+                    world.call_migrate_config(store, from_version, config_json)
+                }
+                World::GetOnly(world) => {
+                    world.call_migrate_config(store, from_version, config_json)
+                }
+            }
+        }
+
+        /// Runs the metadata-v2 lookup export.
+        pub fn call_metadata_lookup_v2(
+            &self,
+            store: &mut Store<HostState>,
+            context: &metadata_v2::LookupContext,
+            config_json: &String,
+        ) -> wasmtime::Result<Result<Option<metadata_v2::MetadataResult>, String>> {
+            match &self.world {
+                World::Base(world) => world.call_metadata_lookup_v2(store, context, config_json),
+                World::ConfigPages(world) => {
+                    let context = context_to_config_pages(context);
+                    world
+                        .call_metadata_lookup_v2(store, &context, config_json)
+                        .map(|result| result.map(|value| value.map(metadata_from_config_pages)))
+                }
+                World::GetOnly(world) => {
+                    let context = get_only::context(context);
+                    world
+                        .call_metadata_lookup_v2(store, &context, config_json)
+                        .map(|result| result.map(|value| value.map(get_only::metadata)))
+                }
+            }
+        }
+
+        /// Runs the metadata identify export.
+        pub fn call_identify(
+            &self,
+            store: &mut Store<HostState>,
+            context: &metadata_v2::LookupContext,
+            config_json: &String,
+        ) -> wasmtime::Result<Result<Vec<metadata_v2::SearchResult>, String>> {
+            match &self.world {
+                World::Base(world) => world.call_identify(store, context, config_json),
+                World::ConfigPages(world) => {
+                    let context = context_to_config_pages(context);
+                    world
+                        .call_identify(store, &context, config_json)
+                        .map(|result| {
+                            result.map(|hits| {
+                                hits.into_iter().map(search_result_from_config_pages).collect()
+                            })
+                        })
+                }
+                World::GetOnly(world) => {
+                    let context = get_only::context(context);
+                    world
+                        .call_identify(store, &context, config_json)
+                        .map(|result| {
+                            result.map(|hits| {
+                                hits.into_iter().map(get_only::search_result).collect()
+                            })
+                        })
+                }
+            }
+        }
+
+        /// Runs the metadata search export.
+        pub fn call_search(
+            &self,
+            store: &mut Store<HostState>,
+            request: &metadata_v2::SearchRequest,
+            config_json: &String,
+        ) -> wasmtime::Result<Result<Vec<metadata_v2::SearchResult>, String>> {
+            match &self.world {
+                World::Base(world) => world.call_search(store, request, config_json),
+                World::ConfigPages(world) => {
+                    let request = search_request_to_config_pages(request);
+                    world
+                        .call_search(store, &request, config_json)
+                        .map(|result| {
+                            result.map(|hits| {
+                                hits.into_iter().map(search_result_from_config_pages).collect()
+                            })
+                        })
+                }
+                World::GetOnly(world) => {
+                    let request = get_only::search_request(request);
+                    world
+                        .call_search(store, &request, config_json)
+                        .map(|result| {
+                            result.map(|hits| {
+                                hits.into_iter().map(get_only::search_result).collect()
+                            })
+                        })
+                }
+            }
+        }
+
+        /// Runs the artwork-candidate export.
+        pub fn call_artwork_candidates_v2(
+            &self,
+            store: &mut Store<HostState>,
+            context: &metadata_v2::LookupContext,
+            wanted: &Vec<String>,
+            config_json: &String,
+        ) -> wasmtime::Result<Result<Vec<metadata_v2::ArtworkCandidate>, String>> {
+            match &self.world {
+                World::Base(world) => {
+                    world.call_artwork_candidates_v2(store, context, wanted, config_json)
+                }
+                World::ConfigPages(world) => {
+                    let context = context_to_config_pages(context);
+                    world
+                        .call_artwork_candidates_v2(store, &context, wanted, config_json)
+                        .map(|result| {
+                            result.map(|candidates| {
+                                candidates
+                                    .into_iter()
+                                    .map(artwork_from_config_pages)
+                                    .collect()
+                            })
+                        })
+                }
+                World::GetOnly(world) => {
+                    let context = get_only::context(context);
+                    world
+                        .call_artwork_candidates_v2(store, &context, wanted, config_json)
+                        .map(|result| {
+                            result.map(|candidates| {
+                                candidates.into_iter().map(get_only::artwork).collect()
+                            })
+                        })
+                }
+            }
+        }
+    }
+
+    fn capabilities_from_config_pages(
+        declaration: config_pages_types::CapabilityDeclaration,
+    ) -> metadata_v2::CapabilityDeclaration {
+        metadata_v2::CapabilityDeclaration {
+            required: declaration.required,
+            optional: declaration.optional,
+            http_origins: declaration
+                .http_origins
+                .into_iter()
+                .map(|grant| metadata_v2::HttpOriginGrant {
+                    origin: grant.origin,
+                    credential_ids: grant.credential_ids,
+                })
+                .collect(),
+        }
+    }
+
+    fn context_to_config_pages(
+        context: &metadata_v2::LookupContext,
+    ) -> config_pages_types::LookupContext {
+        config_pages_types::LookupContext {
+            item_id: context.item_id.clone(),
+            item_kind: context.item_kind.clone(),
+            title: context.title.clone(),
+            original_title: context.original_title.clone(),
+            sort_title: context.sort_title.clone(),
+            production_year: context.production_year,
+            premiere_date: context.premiere_date.clone(),
+            filename: context.filename.clone(),
+            path: context.path.clone(),
+            path_scope: match &context.path_scope {
+                metadata_v2::PathScope::None => config_pages_types::PathScope::None,
+                metadata_v2::PathScope::Filename => config_pages_types::PathScope::Filename,
+                metadata_v2::PathScope::ReadOnlyPath => config_pages_types::PathScope::ReadOnlyPath,
+            },
+            provider_ids: context
+                .provider_ids
+                .iter()
+                .map(|id| config_pages_types::ProviderId {
+                    provider: id.provider.clone(),
+                    id: id.id.clone(),
+                })
+                .collect(),
+            library: config_pages_types::LibraryContext {
+                library_id: context.library.library_id.clone(),
+                collection_type: context.library.collection_type.clone(),
+                refresh_kind: match &context.library.refresh_kind {
+                    metadata_v2::RefreshKind::Scan => config_pages_types::RefreshKind::Scan,
+                    metadata_v2::RefreshKind::Identify => config_pages_types::RefreshKind::Identify,
+                    metadata_v2::RefreshKind::MetadataOnly => {
+                        config_pages_types::RefreshKind::MetadataOnly
+                    }
+                    metadata_v2::RefreshKind::Backfill => {
+                        config_pages_types::RefreshKind::Backfill
+                    }
+                },
+                preferred_language: context.library.preferred_language.clone(),
+                preferred_country: context.library.preferred_country.clone(),
+            },
+        }
+    }
+
+    fn search_request_to_config_pages(
+        request: &metadata_v2::SearchRequest,
+    ) -> config_pages_types::SearchRequest {
+        config_pages_types::SearchRequest {
+            item_kind: request.item_kind.clone(),
+            title: request.title.clone(),
+            original_title: request.original_title.clone(),
+            year: request.year,
+            provider_ids: request
+                .provider_ids
+                .iter()
+                .map(|id| config_pages_types::ProviderId {
+                    provider: id.provider.clone(),
+                    id: id.id.clone(),
+                })
+                .collect(),
+            preferred_language: request.preferred_language.clone(),
+            limit: request.limit,
+        }
+    }
+
+    fn search_result_from_config_pages(
+        hit: config_pages_types::SearchResult,
+    ) -> metadata_v2::SearchResult {
+        metadata_v2::SearchResult {
+            title: hit.title,
+            original_title: hit.original_title,
+            sort_title: hit.sort_title,
+            year: hit.year,
+            premiere_date: hit.premiere_date,
+            provider_ids: hit
+                .provider_ids
+                .into_iter()
+                .map(|id| metadata_v2::ProviderId {
+                    provider: id.provider,
+                    id: id.id,
+                })
+                .collect(),
+            result_language: hit.result_language,
+            overview: hit.overview,
+            image_url: hit.image_url,
+        }
+    }
+
+    fn metadata_from_config_pages(
+        value: config_pages_types::MetadataResult,
+    ) -> metadata_v2::MetadataResult {
+        metadata_v2::MetadataResult {
+            title: value.title,
+            original_title: value.original_title,
+            sort_title: value.sort_title,
+            premiere_date: value.premiere_date,
+            result_language: value.result_language,
+            people: value
+                .people
+                .into_iter()
+                .map(|person| metadata_v2::Person {
+                    name: person.name,
+                    kind: match person.kind {
+                        config_pages_types::PersonKind::Actor => metadata_v2::PersonKind::Actor,
+                        config_pages_types::PersonKind::Director => metadata_v2::PersonKind::Director,
+                        config_pages_types::PersonKind::Writer => metadata_v2::PersonKind::Writer,
+                        config_pages_types::PersonKind::Producer => metadata_v2::PersonKind::Producer,
+                        config_pages_types::PersonKind::Composer => metadata_v2::PersonKind::Composer,
+                        config_pages_types::PersonKind::GuestStar => metadata_v2::PersonKind::GuestStar,
+                        config_pages_types::PersonKind::Other => metadata_v2::PersonKind::Other,
+                    },
+                    role: person.role,
+                    provider_ids: person
+                        .provider_ids
+                        .into_iter()
+                        .map(|id| metadata_v2::ProviderId {
+                            provider: id.provider,
+                            id: id.id,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            overview: value.overview,
+            production_year: value.production_year,
+            community_rating: value.community_rating,
+            genres: value.genres,
+            provider_ids: value
+                .provider_ids
+                .into_iter()
+                .map(|id| metadata_v2::ProviderId {
+                    provider: id.provider,
+                    id: id.id,
+                })
+                .collect(),
+            tagline: value.tagline,
+            studios: value.studios,
+            tags: value.tags,
+            official_rating: value.official_rating,
+            end_date: value.end_date,
+        }
+    }
+
+    fn artwork_from_config_pages(
+        candidate: config_pages_types::ArtworkCandidate,
+    ) -> metadata_v2::ArtworkCandidate {
+        metadata_v2::ArtworkCandidate {
+            id: candidate.id,
+            kind: match candidate.kind {
+                config_pages_types::ImageKind::Primary => metadata_v2::ImageKind::Primary,
+                config_pages_types::ImageKind::Art => metadata_v2::ImageKind::Art,
+                config_pages_types::ImageKind::Backdrop => metadata_v2::ImageKind::Backdrop,
+                config_pages_types::ImageKind::Banner => metadata_v2::ImageKind::Banner,
+                config_pages_types::ImageKind::Logo => metadata_v2::ImageKind::Logo,
+                config_pages_types::ImageKind::Thumb => metadata_v2::ImageKind::Thumb,
+                config_pages_types::ImageKind::Disc => metadata_v2::ImageKind::Disc,
+                config_pages_types::ImageKind::Box => metadata_v2::ImageKind::Box,
+                config_pages_types::ImageKind::Profile => metadata_v2::ImageKind::Profile,
+            },
+            url: candidate.url,
+            thumbnail_url: candidate.thumbnail_url,
+            width: candidate.width,
+            height: candidate.height,
+            language: candidate.language,
+            community_rating: candidate.community_rating,
+            vote_count: candidate.vote_count,
+            processing: candidate.processing.map(|plan| metadata_v2::ImageProcessingPlan {
+                max_width: plan.max_width,
+                max_height: plan.max_height,
+                fit: match plan.fit {
+                    config_pages_types::ImageFit::Contain => metadata_v2::ImageFit::Contain,
+                    config_pages_types::ImageFit::Cover => metadata_v2::ImageFit::Cover,
+                    config_pages_types::ImageFit::CenterCrop => metadata_v2::ImageFit::CenterCrop,
+                    config_pages_types::ImageFit::SmartCrop => metadata_v2::ImageFit::SmartCrop,
+                },
+                watermark: plan.watermark.map(|mark| metadata_v2::Watermark {
+                    text: mark.text,
+                    rgba_overlay: mark.rgba_overlay.map(|overlay| metadata_v2::RgbaOverlay {
+                        width: overlay.width,
+                        height: overlay.height,
+                        pixels: overlay.pixels,
+                    }),
+                    position: match mark.position {
+                        config_pages_types::WatermarkPosition::TopLeft => {
+                            metadata_v2::WatermarkPosition::TopLeft
+                        }
+                        config_pages_types::WatermarkPosition::TopRight => {
+                            metadata_v2::WatermarkPosition::TopRight
+                        }
+                        config_pages_types::WatermarkPosition::BottomLeft => {
+                            metadata_v2::WatermarkPosition::BottomLeft
+                        }
+                        config_pages_types::WatermarkPosition::BottomRight => {
+                            metadata_v2::WatermarkPosition::BottomRight
+                        }
+                        config_pages_types::WatermarkPosition::Center => {
+                            metadata_v2::WatermarkPosition::Center
+                        }
+                    },
+                    opacity: mark.opacity,
+                    margin_pixels: mark.margin_pixels,
+                }),
+            }),
+        }
+    }
+}
+
+/// The 0.6 metadata world with its independently-versioned settings-page
+/// export. Its metadata types mirror [`metadata_v2`] at the WIT boundary.
+#[allow(missing_docs)]
+pub mod metadata_v2_config_pages {
+    pub use super::generated_metadata_v2_config_pages::MetadataProviderV2ConfigPages;
+    pub use super::generated_metadata_v2_config_pages::ferrofin::plugin::metadata_v2;
+}
 
 /// The per-plugin data behind each `Store<HostState>`: the identity used to
 /// tag log lines, the latest configuration snapshot, the resource limits
@@ -211,6 +825,31 @@ impl monotonic_clock::Host for DeadlineClocksView<'_> {
 // The `types` interface carries only type definitions; its generated host
 // trait is empty but must still be implemented for the linker bound.
 impl types::Host for HostState {}
+impl metadata_v2::metadata_v2::Host for HostState {}
+
+impl metadata_v2::http::Host for HostState {
+    fn get(
+        &mut self,
+        url: String,
+        credential_id: Option<String>,
+    ) -> Result<metadata_v2::http::Response, String> {
+        crate::capabilities::metadata_get(self, url, credential_id.as_deref())
+    }
+
+    fn post_json(
+        &mut self,
+        url: String,
+        credential_id: Option<String>,
+        body_json: String,
+    ) -> Result<metadata_v2::http::Response, String> {
+        crate::capabilities::metadata_post_json(
+            self,
+            url,
+            credential_id.as_deref(),
+            body_json.into_bytes(),
+        )
+    }
+}
 
 /// The most of one guest log message written to the log, in bytes of the
 /// guest's text; the rest is cut (on a character boundary) and the cut noted,

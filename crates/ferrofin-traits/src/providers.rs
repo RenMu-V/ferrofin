@@ -529,7 +529,7 @@ fn _assert_object_safe_provider_manager(_: &dyn ProviderManager) {}
 /// info, as every remote provider of the pass is asked by it
 /// (`ItemLookupInfo`). Plain data (no entity/DTO) so the seam stays stable
 /// for out-of-tree implementations (the Tier-1b WASM plugin host).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DynamicMetadataLookup {
     /// The item's id.
     pub item_id: Uuid,
@@ -555,7 +555,7 @@ pub struct DynamicMetadataLookup {
 /// already filled stands, an empty one takes this answer's value, and the
 /// list fields that union (studios, tags) union. The pass's result is then
 /// merged onto the stored item by the refresh mode, as every provider's is.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DynamicMetadataResult {
     /// Plot/description text.
     pub overview: Option<String>,
@@ -578,6 +578,160 @@ pub struct DynamicMetadataResult {
     pub official_rating: Option<String>,
     /// End date, ISO-8601 (RFC 3339; another shape is ignored).
     pub end_date: Option<String>,
+}
+
+/// Refresh facts supplied to an extended dynamic provider. `path` is omitted
+/// by the default adapter, which discloses only the filename. Implementations
+/// that expose a path must be backed by an explicit host capability.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DynamicMetadataLookupContext {
+    /// The stable lookup data shared with 0.5 providers.
+    pub lookup: DynamicMetadataLookup,
+    /// Original-language title if known.
+    pub original_title: Option<String>,
+    /// Explicit sort title.
+    pub sort_title: Option<String>,
+    /// Known premiere date (YYYY-MM-DD).
+    pub premiere_date: Option<String>,
+    /// Owning library id, when the item belongs to a scanned library.
+    pub library_id: Option<Uuid>,
+    /// Collection type of the owning library, when known.
+    pub collection_type: Option<String>,
+    /// Refresh operation currently being performed.
+    pub refresh_kind: DynamicMetadataRefreshKind,
+    /// Resolved preferred language for this refresh.
+    pub preferred_language: Option<String>,
+    /// Resolved preferred country for this refresh.
+    pub preferred_country: Option<String>,
+    /// Filename component only. It is safe to expose without a path grant.
+    pub filename: Option<String>,
+    /// Full path, absent unless separately granted by the host.
+    pub path: Option<String>,
+}
+
+/// The kind of metadata operation the host is performing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DynamicMetadataRefreshKind {
+    /// A library scan or an item refresh.
+    #[default]
+    Scan,
+    /// An Identify operation selected a provider/result.
+    Identify,
+    /// A metadata-only refresh.
+    MetadataOnly,
+    /// A fill-missing backfill pass.
+    Backfill,
+}
+
+/// One credited person contributed by an extended dynamic provider.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DynamicMetadataPerson {
+    /// Person's display name.
+    pub name: String,
+    /// Jellyfin person type, such as `Actor`, `Director`, or `Writer`.
+    pub person_type: Option<String>,
+    /// Role or character name.
+    pub role: Option<String>,
+    /// Provider-specific person identifiers.
+    pub provider_ids: Vec<(String, String)>,
+}
+
+/// Extended metadata answer used by the 0.6 adapter. Fields left unset keep
+/// the ordinary provider-order fold and local metadata precedence.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DynamicMetadataResultV2 {
+    /// The fields shared with the frozen 0.5 contract.
+    pub base: DynamicMetadataResult,
+    /// Display title.
+    pub title: Option<String>,
+    /// Original-language title.
+    pub original_title: Option<String>,
+    /// Sort title.
+    pub sort_title: Option<String>,
+    /// Premiere/release date in ISO-8601 form.
+    pub premiere_date: Option<String>,
+    /// Language the provider answered in, as a BCP-47 tag.
+    pub result_language: Option<String>,
+    /// Cast and crew credits.
+    pub people: Vec<DynamicMetadataPerson>,
+}
+
+/// A provider's search request, shared by Identify and Search operations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DynamicMetadataSearchRequest {
+    /// Item kind, such as `Movie` or `Series`.
+    pub kind: String,
+    /// Search title.
+    pub title: Option<String>,
+    /// Original-language title.
+    pub original_title: Option<String>,
+    /// Production year.
+    pub year: Option<i32>,
+    /// Known external identifiers.
+    pub provider_ids: Vec<(String, String)>,
+    /// Preferred metadata language.
+    pub preferred_language: Option<String>,
+    /// Host-bounded result count.
+    pub limit: u32,
+}
+
+/// A candidate returned by provider Identify/Search.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DynamicMetadataSearchResult {
+    /// Display title.
+    pub title: String,
+    /// Original-language title.
+    pub original_title: Option<String>,
+    /// Sort title.
+    pub sort_title: Option<String>,
+    /// Production year.
+    pub year: Option<i32>,
+    /// Premiere date in ISO-8601 form.
+    pub premiere_date: Option<String>,
+    /// External identifiers for the result.
+    pub provider_ids: Vec<(String, String)>,
+    /// Language of the result text.
+    pub result_language: Option<String>,
+    /// Overview shown by Identify.
+    pub overview: Option<String>,
+    /// Optional preview image URL. The host still owns its download.
+    pub image_url: Option<String>,
+}
+
+/// A server-side action bound to one artwork offer. The caller supplies no
+/// destination, credentials or transformation instructions.
+#[async_trait]
+pub trait DynamicArtworkDownload: Send + Sync {
+    /// Fetch the selected image using the provider's current permissions.
+    ///
+    /// # Errors
+    /// The plugin is disabled or the exact offer failed to download or process.
+    async fn download(&self) -> Result<Vec<u8>, ServiceError>;
+}
+
+/// An artwork candidate exposed to the manual image chooser. Automatic refresh
+/// still asks for bytes through [`DynamicMetadataProvider::images`].
+#[derive(Clone, Default)]
+pub struct DynamicArtworkCandidate {
+    /// Image slot name, matching `ImageType` serde names.
+    pub kind: String,
+    /// Full-resolution image URL, used only as a preview fallback.
+    pub url: String,
+    /// Opaque, host-owned download operation. The chooser omits candidates
+    /// without one so a plugin offer can never use a generic URL download.
+    pub download: Option<std::sync::Arc<dyn DynamicArtworkDownload>>,
+    /// Optional smaller preview URL.
+    pub thumbnail_url: Option<String>,
+    /// Pixel width, when known.
+    pub width: Option<i32>,
+    /// Pixel height, when known.
+    pub height: Option<i32>,
+    /// BCP-47 language tag, when known.
+    pub language: Option<String>,
+    /// Community rating, when known.
+    pub community_rating: Option<f64>,
+    /// Vote count, when known.
+    pub vote_count: Option<i32>,
 }
 
 /// A dynamically-registered remote metadata provider — the seam Tier-1b WASM
@@ -633,6 +787,12 @@ pub trait DynamicMetadataProvider: Send + Sync {
         false
     }
 
+    /// Whether this provider handles the named item kind. An unnamed legacy
+    /// provider may keep the default and be queried for every kind.
+    fn supports_metadata_kind(&self, _kind: &str) -> bool {
+        true
+    }
+
     /// Offers metadata for one item, or `Ok(None)` when this source has
     /// nothing to contribute.
     ///
@@ -646,8 +806,64 @@ pub trait DynamicMetadataProvider: Send + Sync {
         item: &DynamicMetadataLookup,
     ) -> Result<Option<DynamicMetadataResult>, ServiceError>;
 
-    /// Downloads remote artwork for `item`, one image per wanted slot (the
-    /// implementation fetches its own candidates and returns BYTES — for
+    /// Extended lookup operation. The default projects into the frozen 0.5
+    /// method and returns safe defaults for 0.6-only fields.
+    async fn lookup_v2(
+        &self,
+        context: &DynamicMetadataLookupContext,
+    ) -> Result<Option<DynamicMetadataResultV2>, ServiceError> {
+        self.lookup(&context.lookup).await.map(|answer| {
+            answer.map(|base| DynamicMetadataResultV2 {
+                base,
+                ..DynamicMetadataResultV2::default()
+            })
+        })
+    }
+
+    /// Identify candidates for an item. Legacy providers return no candidates.
+    async fn identify(
+        &self,
+        _context: &DynamicMetadataLookupContext,
+    ) -> Result<Vec<DynamicMetadataSearchResult>, ServiceError> {
+        Ok(Vec::new())
+    }
+
+    /// Search candidates by title or external identifiers. The host clamps
+    /// `limit` before calling providers.
+    async fn search(
+        &self,
+        _request: &DynamicMetadataSearchRequest,
+    ) -> Result<Vec<DynamicMetadataSearchResult>, ServiceError> {
+        Ok(Vec::new())
+    }
+
+    /// Lists remote artwork candidates for the manual chooser. Legacy
+    /// providers remain absent from that chooser by default.
+    async fn artwork_candidates(
+        &self,
+        _item: &DynamicMetadataLookup,
+        _wanted: &[ferrofin_model::entities::ImageType],
+    ) -> Result<Vec<DynamicArtworkCandidate>, ServiceError> {
+        Ok(Vec::new())
+    }
+
+    /// Image types this provider may return for automatic acquisition and
+    /// the chooser. An empty list disables both. The host filters actual
+    /// candidates against this declaration.
+    fn supported_image_types(&self) -> Vec<ferrofin_model::entities::ImageType> {
+        Vec::new()
+    }
+
+    /// Whether `url` belongs to this provider's egress policy. The manual
+    /// chooser uses this to reject a stale plugin URL instead of falling back
+    /// to the server's generic URL downloader.
+    fn claims_artwork_url(&self, _url: &str) -> bool {
+        false
+    }
+
+    /// Downloads remote artwork for `item`, at most one image per entry in
+    /// `wanted`. Repeated types request additional slots, bounded by the
+    /// caller's library limits. The implementation returns bytes. For
     /// WASM plugins the host performs the download through the plugin's
     /// declared egress). Default: no artwork.
     async fn images(
@@ -732,7 +948,9 @@ fn _assert_object_safe_parental_rating_scorer(_: &dyn ParentalRatingScorer) {}
 
 #[cfg(test)]
 mod tests {
+    use super::DynamicMetadataProvider as _;
     use super::{ItemUpdateType, MetadataRefreshMode, MetadataRefreshOptions, RefreshPriority};
+    use async_trait::async_trait;
 
     #[test]
     fn enums_default_to_the_no_op_variant() {
@@ -782,6 +1000,71 @@ mod tests {
         assert!(
             MetadataRefreshOptions::for_item_refresh(NoRefresh, NoRefresh, false, true, false)
                 .force_save
+        );
+    }
+
+    struct LegacyDynamicProvider;
+
+    #[async_trait]
+    impl super::DynamicMetadataProvider for LegacyDynamicProvider {
+        fn name(&self) -> &str {
+            "Legacy"
+        }
+
+        async fn lookup(
+            &self,
+            _: &super::DynamicMetadataLookup,
+        ) -> Result<Option<super::DynamicMetadataResult>, super::ServiceError> {
+            Ok(Some(super::DynamicMetadataResult {
+                overview: Some("legacy overview".to_owned()),
+                ..Default::default()
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_dynamic_provider_projects_with_safe_v2_defaults() {
+        let lookup = super::DynamicMetadataLookup {
+            item_id: uuid::Uuid::new_v4(),
+            ..Default::default()
+        };
+        let context = super::DynamicMetadataLookupContext {
+            lookup,
+            filename: Some("movie.mkv".to_owned()),
+            ..Default::default()
+        };
+        let answer = LegacyDynamicProvider
+            .lookup_v2(&context)
+            .await
+            .expect("lookup")
+            .expect("answer");
+        assert_eq!(answer.base.overview.as_deref(), Some("legacy overview"));
+        assert!(answer.title.is_none());
+        assert!(answer.original_title.is_none());
+        assert!(answer.sort_title.is_none());
+        assert!(answer.premiere_date.is_none());
+        assert!(answer.result_language.is_none());
+        assert!(answer.people.is_empty());
+        assert!(
+            LegacyDynamicProvider
+                .identify(&context)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            LegacyDynamicProvider
+                .search(&super::DynamicMetadataSearchRequest::default())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            LegacyDynamicProvider
+                .artwork_candidates(&context.lookup, &[])
+                .await
+                .unwrap()
+                .is_empty()
         );
     }
 }

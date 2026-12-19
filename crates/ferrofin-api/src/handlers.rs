@@ -819,6 +819,7 @@ pub const UNLISTED_ROUTES: &[&str] = &[
     "/Items/{itemId}/Collections",
     "/MediaSegments/Provider/{providerId}",
     "/Plugins/{pluginId}/web/{*path}",
+    "/Plugins/{pluginId}/HttpOrigins",
     "/Users/{userId}/Authenticate",
     "/Users/{userId}/Configuration",
     "/Users/{userId}/FavoriteItems/{itemId}",

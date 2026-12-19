@@ -1,0 +1,227 @@
+/// Versioned extension contract for metadata providers and artwork-aware
+/// plugins. The 0.5 package remains frozen in `ferrofin-plugin.wit`.
+package ferrofin:plugin@0.6.0;
+
+interface metadata-v2 {
+    record plugin-descriptor {
+        id: string,
+        name: string,
+        version: string,
+        description: string,
+    }
+
+    record provider-info {
+        name: string,
+        supported-kinds: list<string>,
+    }
+    enum person-kind {
+        actor,
+        director,
+        writer,
+        producer,
+        composer,
+        guest-star,
+        other,
+    }
+
+    enum path-scope {
+        /// No filesystem location is disclosed.
+        none,
+        /// The final filename component only is disclosed.
+        filename,
+        /// The host may disclose a read-only media path. This does not grant
+        /// filesystem access and is available only when explicitly granted.
+        read-only-path,
+    }
+
+    enum refresh-kind {
+        scan,
+        identify,
+        metadata-only,
+        backfill,
+    }
+
+    record provider-id {
+        provider: string,
+        id: string,
+    }
+
+    record person {
+        name: string,
+        kind: person-kind,
+        role: option<string>,
+        provider-ids: list<provider-id>,
+    }
+
+    record library-context {
+        library-id: option<string>,
+        collection-type: option<string>,
+        refresh-kind: refresh-kind,
+        preferred-language: option<string>,
+        preferred-country: option<string>,
+    }
+
+    /// The host supplies identity and lookup facts. `path` is present only
+    /// when the plugin declared and received the `read-only-path` capability.
+    /// The value never authorizes guest filesystem operations.
+    record lookup-context {
+        item-id: string,
+        item-kind: string,
+        title: option<string>,
+        original-title: option<string>,
+        sort-title: option<string>,
+        production-year: option<s32>,
+        premiere-date: option<string>,
+        filename: option<string>,
+        path: option<string>,
+        path-scope: path-scope,
+        provider-ids: list<provider-id>,
+        library: library-context,
+    }
+
+    record metadata-result {
+        title: option<string>,
+        original-title: option<string>,
+        sort-title: option<string>,
+        premiere-date: option<string>,
+        result-language: option<string>,
+        people: list<person>,
+        overview: option<string>,
+        production-year: option<s32>,
+        community-rating: option<f64>,
+        genres: list<string>,
+        provider-ids: list<provider-id>,
+        tagline: option<string>,
+        studios: list<string>,
+        tags: list<string>,
+        official-rating: option<string>,
+        end-date: option<string>,
+    }
+
+    record search-request {
+        item-kind: string,
+        title: option<string>,
+        original-title: option<string>,
+        year: option<s32>,
+        provider-ids: list<provider-id>,
+        preferred-language: option<string>,
+        limit: u32,
+    }
+
+    record search-result {
+        title: string,
+        original-title: option<string>,
+        sort-title: option<string>,
+        year: option<s32>,
+        premiere-date: option<string>,
+        provider-ids: list<provider-id>,
+        result-language: option<string>,
+        overview: option<string>,
+        image-url: option<string>,
+    }
+
+    enum image-kind {
+        primary,
+        art,
+        backdrop,
+        banner,
+        logo,
+        thumb,
+        disc,
+        box,
+        profile,
+    }
+
+    enum image-fit {
+        contain,
+        cover,
+        center-crop,
+        smart-crop,
+    }
+
+    enum watermark-position {
+        top-left,
+        top-right,
+        bottom-left,
+        bottom-right,
+        center,
+    }
+
+    record watermark {
+        text: string,
+        position: watermark-position,
+        opacity: f32,
+        margin-pixels: u32,
+    }
+
+    /// A bounded processing plan interpreted by the host's image pipeline.
+    /// It cannot name files, codecs, programs, or arbitrary output paths.
+    record image-processing-plan {
+        max-width: option<u32>,
+        max-height: option<u32>,
+        fit: image-fit,
+        watermark: option<watermark>,
+    }
+
+    record artwork-candidate {
+        id: string,
+        kind: image-kind,
+        url: string,
+        thumbnail-url: option<string>,
+        width: option<u32>,
+        height: option<u32>,
+        language: option<string>,
+        community-rating: option<f64>,
+        vote-count: option<u32>,
+        processing: option<image-processing-plan>,
+    }
+
+    record config-schema {
+        version: u32,
+        json-schema: string,
+    }
+
+    record http-origin-grant {
+        /// An exact scheme + host + optional port origin. Wildcards are not
+        /// accepted for credential-bearing origins.
+        origin: string,
+        credential-ids: list<string>,
+    }
+
+    record capability-declaration {
+        required: list<string>,
+        optional: list<string>,
+        http-origins: list<http-origin-grant>,
+    }
+}
+
+/// Host-mediated HTTP. Credentials are opaque references, never guest headers.
+/// Origins are the union of the guest's static declaration and explicit
+/// administrator grants. Guest configuration cannot expand that set.
+interface http {
+    record response {
+        status: u16,
+        body: list<u8>,
+    }
+    /// GET with the exact-origin policy and optional host-owned bearer token.
+    get: func(url: string, credential-id: option<string>) -> result<response, string>;
+}
+
+/// The independent 0.6 metadata world requires all listed exports.
+/// Providers without search results or artwork return empty lists.
+world metadata-provider-v2 {
+    import http;
+    use metadata-v2.{plugin-descriptor, provider-info as provider-description, lookup-context, metadata-result, search-request,
+        search-result, artwork-candidate, config-schema as schema, capability-declaration};
+
+    export descriptor: func() -> plugin-descriptor;
+    export default-config: func() -> string;
+    export provider-info: func() -> option<provider-description>;
+    export capabilities: func() -> capability-declaration;
+    export config-schema: func() -> schema;
+    export migrate-config: func(from-version: u32, config-json: string) -> result<string, string>;
+    export identify: func(context: lookup-context, config-json: string) -> result<list<search-result>, string>;
+    export search: func(request: search-request, config-json: string) -> result<list<search-result>, string>;
+    export metadata-lookup-v2: func(context: lookup-context, config-json: string) -> result<option<metadata-result>, string>;
+    export artwork-candidates-v2: func(context: lookup-context, wanted: list<string>, config-json: string) -> result<list<artwork-candidate>, string>;
+}

@@ -22,6 +22,9 @@ tokio = { workspace = true }
 serde_json.workspace = true
 crc32fast.workspace = true
 regex.workspace = true
+serde.workspace = true
+image.workspace = true
+fontdue = "0.9"
 tracing.workspace = true
 uuid.workspace = true
 wasmtime.workspace = true
@@ -31,6 +34,11 @@ wasmtime-wasi.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 
 [dev-dependencies]
+ferrofin-api = { workspace = true, features = ["test-util"] }
+ferrofin-common.workspace = true
+axum.workspace = true
+tower = { workspace = true, features = ["util"] }
+sqlx.workspace = true
 # The concrete managers the tests run the host against; the host itself sees
 # only `ferrofin-traits`.
 ferrofin-core.workspace = true

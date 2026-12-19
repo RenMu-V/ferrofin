@@ -107,6 +107,8 @@ fn package_info_and_version_info_use_camel_case() {
         version_number: String::new(),
         changelog: Some("notes".into()),
         target_abi: Some("10.9.0.0".into()),
+        required_features: Vec::new(),
+        optional_features: Vec::new(),
         source_url: None,
         checksum: None,
         sha256: None,

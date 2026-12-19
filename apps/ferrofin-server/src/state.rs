@@ -921,6 +921,7 @@ pub async fn build_app_state(
         .with_image_timeout_secs(config.wasm_image_timeout_secs)
         .with_write_content_mb(config.wasm_write_content_mb)
         .with_subtitle_extract_mb(config.wasm_subtitle_extract_mb)
+        .with_private_data_dir(plugin_state_dir.clone())
         // A hand-dropped file must never run as a compiled-in plugin (on its
         // enabled flag, with its configuration): those ids are refused at
         // load, before any surface is wired. Extensions are reserved even

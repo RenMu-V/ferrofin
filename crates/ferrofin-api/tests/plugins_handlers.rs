@@ -5,12 +5,14 @@
 //! recorded manager call or response body. Authentication always succeeds via the
 //! `authed_state_with_plugins` helper, so a route reaches its handler.
 
-use std::sync::{Arc, Mutex};
+use std::{collections::HashMap, sync::{Arc, Mutex}};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use ferrofin_api::create_router;
-use ferrofin_api::test_support::{FixedAuth, authed_state_with_plugins};
+use ferrofin_api::test_support::{
+    FixedAuth, authed_state_with_plugins, user_authed_state_with_plugins,
+};
 use ferrofin_model::updates::{PackageInfo, RepositoryInfo};
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::plugins::{PluginDescriptor, PluginImage, PluginImageSource, PluginManager};
@@ -29,6 +31,8 @@ struct RecordingPlugins {
     repositories: Mutex<Vec<RepositoryInfo>>,
     /// Configs written by `set_plugin_configuration`, in order.
     configs_written: Mutex<Vec<(Uuid, Vec<u8>)>>,
+    /// Private plugin data, never returned by the HTTP handler.
+    private_data: Mutex<HashMap<Uuid, Vec<u8>>>,
     /// Extra plugins `list_plugins` reports, in REGISTRATION order — the
     /// ordering test needs a registry whose order is not already alphabetical.
     extra: Mutex<Vec<PluginDescriptor>>,
@@ -134,6 +138,19 @@ impl PluginManager for RecordingPlugins {
         self.configs_written.lock().unwrap().push((id, config));
         Ok(())
     }
+    async fn get_plugin_private_data(&self, id: Uuid) -> Result<Option<Vec<u8>>, ServiceError> {
+        if id != known_id() && self.extra_plugin(id).is_none() {
+            return Err(Self::not_found(id));
+        }
+        Ok(self.private_data.lock().expect("private data lock").get(&id).cloned())
+    }
+    async fn set_plugin_private_data(&self, id: Uuid, data: Vec<u8>) -> Result<(), ServiceError> {
+        if id != known_id() && self.extra_plugin(id).is_none() {
+            return Err(Self::not_found(id));
+        }
+        self.private_data.lock().expect("private data lock").insert(id, data);
+        Ok(())
+    }
     async fn plugin_image(&self, id: Uuid) -> Result<Option<PluginImage>, ServiceError> {
         Ok((id == known_id()).then(|| PluginImage {
             content_type: "image/png".to_owned(),
@@ -190,6 +207,10 @@ async fn body_string(resp: axum::response::Response) -> String {
 
 fn router(fake: Arc<RecordingPlugins>) -> axum::Router {
     create_router(authed_state_with_plugins(fake))
+}
+
+fn user_router(fake: Arc<RecordingPlugins>) -> axum::Router {
+    create_router(user_authed_state_with_plugins(fake))
 }
 
 #[tokio::test]
@@ -256,6 +277,120 @@ async fn update_configuration_validates_json() {
         .await
         .expect("resp");
     assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn http_origin_grants_are_admin_only_and_never_return_tokens() {
+    let fake = Arc::new(RecordingPlugins::default());
+    let uri = format!("/Plugins/{}/HttpOrigins", known_id());
+    let put = router(fake.clone())
+        .oneshot(authed(
+            "PUT",
+            &uri,
+            Body::from(serde_json::json!({
+                "Origins": [{"Origin": "https://API.Example:443", "CredentialIds": ["metatube"]}],
+                "Credentials": [{"Id": "metatube", "Origin": "https://api.example", "Token": "top-secret"}],
+                "ClearCredentials": []
+            }).to_string()),
+        ))
+        .await
+        .expect("PUT response");
+    assert_eq!(put.status(), StatusCode::OK);
+    let saved = body_string(put).await;
+    assert!(saved.contains("https://api.example"), "{saved}");
+    assert!(saved.contains("metatube"), "{saved}");
+    assert!(saved.contains("RestartRequired"), "{saved}");
+    assert!(!saved.contains("top-secret"), "secret leaked: {saved}");
+
+    let private: serde_json::Value = serde_json::from_slice(
+        fake.private_data.lock().expect("private data").get(&known_id()).expect("saved data"),
+    ).expect("private JSON");
+    assert_eq!(private["httpCredentials"]["metatube"]["token"], "top-secret");
+
+    // Omitting Token preserves it only because the exact id+origin binding is unchanged.
+    let preserve = router(fake.clone())
+        .oneshot(authed(
+            "PUT",
+            &uri,
+            Body::from(serde_json::json!({
+                "Origins": [{"Origin": "https://api.example", "CredentialIds": ["metatube"]}],
+                "Credentials": [{"Id": "metatube", "Origin": "https://api.example"}],
+                "ClearCredentials": []
+            }).to_string()),
+        ))
+        .await
+        .expect("preserve response");
+    assert_eq!(preserve.status(), StatusCode::OK);
+    assert!(!body_string(preserve).await.contains("top-secret"));
+    let private: serde_json::Value = serde_json::from_slice(
+        fake.private_data.lock().expect("private data").get(&known_id()).expect("saved data"),
+    ).expect("private JSON");
+    assert_eq!(private["httpCredentials"]["metatube"]["token"], "top-secret");
+
+    let get = router(fake.clone())
+        .oneshot(authed("GET", &uri, Body::empty()))
+        .await
+        .expect("GET response");
+    assert_eq!(get.status(), StatusCode::OK);
+    let visible = body_string(get).await;
+    assert!(visible.contains("Configured"), "{visible}");
+    assert!(!visible.contains("top-secret"), "secret leaked: {visible}");
+
+    let clear = router(fake.clone())
+        .oneshot(authed(
+            "PUT",
+            &uri,
+            Body::from(serde_json::json!({
+                "Origins": [{"Origin": "https://api.example", "CredentialIds": []}],
+                "Credentials": [],
+                "ClearCredentials": ["metatube"]
+            }).to_string()),
+        ))
+        .await
+        .expect("clear response");
+    assert_eq!(clear.status(), StatusCode::OK);
+    let private: serde_json::Value = serde_json::from_slice(
+        fake.private_data.lock().expect("private data").get(&known_id()).expect("saved data"),
+    ).expect("private JSON");
+    assert_eq!(private["httpCredentials"], serde_json::json!({}));
+}
+
+#[tokio::test]
+async fn http_origin_grants_reject_wildcards_http_and_unbound_credentials() {
+    for (origin, ids, credentials) in [
+        ("https://*.example.com", Vec::<&str>::new(), Vec::<serde_json::Value>::new()),
+        ("http://api.example", Vec::<&str>::new(), Vec::<serde_json::Value>::new()),
+        ("https://api.example", vec!["id"], Vec::<serde_json::Value>::new()),
+    ] {
+        let fake = Arc::new(RecordingPlugins::default());
+        let response = router(fake)
+            .oneshot(authed(
+                "PUT",
+                &format!("/Plugins/{}/HttpOrigins", known_id()),
+                Body::from(serde_json::json!({
+                    "Origins": [{"Origin": origin, "CredentialIds": ids}],
+                    "Credentials": credentials,
+                    "ClearCredentials": []
+                }).to_string()),
+            ))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{origin}");
+    }
+}
+
+#[tokio::test]
+async fn http_origin_grant_reads_and_writes_require_admin() {
+    let fake = Arc::new(RecordingPlugins::default());
+    let uri = format!("/Plugins/{}/HttpOrigins", known_id());
+    for (method, body) in [("GET", Body::empty()), ("PUT", Body::from("{}"))] {
+        let response = user_router(fake.clone())
+            .oneshot(authed(method, &uri, body))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method}");
+    }
+    assert!(fake.private_data.lock().expect("private data").is_empty());
 }
 
 /// gl-2069: `LocalPlugin.GetPluginInfo` reports `Restart` while

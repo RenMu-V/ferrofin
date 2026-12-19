@@ -10,6 +10,13 @@ interface metadata-v2 {
         description: string,
     }
 
+    /// Dashboard page bytes served by the host through its plugin page routes.
+    record config-page {
+        name: string,
+        content: list<u8>,
+        enable-in-main-menu: bool,
+    }
+
     record provider-info {
         name: string,
         supported-kinds: list<string>,
@@ -224,6 +231,26 @@ world metadata-provider-v2 {
 
     export descriptor: func() -> plugin-descriptor;
     export default-config: func() -> string;
+    export provider-info: func() -> option<provider-description>;
+    export capabilities: func() -> capability-declaration;
+    export config-schema: func() -> schema;
+    export migrate-config: func(from-version: u32, config-json: string) -> result<string, string>;
+    export identify: func(context: lookup-context, config-json: string) -> result<list<search-result>, string>;
+    export search: func(request: search-request, config-json: string) -> result<list<search-result>, string>;
+    export metadata-lookup-v2: func(context: lookup-context, config-json: string) -> result<option<metadata-result>, string>;
+    export artwork-candidates-v2: func(context: lookup-context, wanted: list<string>, config-json: string) -> result<list<artwork-candidate>, string>;
+}
+
+/// Independent metadata provider world for hosts that support configuration pages.
+/// The original metadata-provider-v2 world above remains unchanged for compatibility.
+world metadata-provider-v2-config-pages {
+    import http;
+    use metadata-v2.{plugin-descriptor, config-page, provider-info as provider-description, lookup-context, metadata-result, search-request,
+        search-result, artwork-candidate, config-schema as schema, capability-declaration};
+
+    export descriptor: func() -> plugin-descriptor;
+    export default-config: func() -> string;
+    export config-pages: func() -> list<config-page>;
     export provider-info: func() -> option<provider-description>;
     export capabilities: func() -> capability-declaration;
     export config-schema: func() -> schema;

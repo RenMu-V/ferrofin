@@ -257,9 +257,10 @@ existing ones (`crates/ferrofin-extensions/src/`):
 
 ## WASM plugins (Tier 1b)
 
-Runtime-installable plugins are **WebAssembly components** implementing the
-`ferrofin:plugin` world (`crates/ferrofin-wasm/wit/ferrofin-plugin.wit` — the single
-source of truth). Install matches Jellyfin's repository flow: an admin adds a plugin
+Runtime-installable plugins are **WebAssembly components** implementing a versioned
+`ferrofin:plugin` world. The frozen 0.5 contract lives in
+`crates/ferrofin-wasm/wit/ferrofin-plugin.wit`; the 0.6 metadata extension contract
+lives in `crates/ferrofin-wasm/wit/ferrofin-plugin-v0.6.wit`. Install matches Jellyfin's repository flow: an admin adds a plugin
 repository URL (Dashboard → Plugins → Repositories), picks the plugin from the catalog,
 and the server downloads, verifies, and stages it into `{data_dir}/plugins/`; a restart
 activates it (`SystemInfo.HasPendingRestart` flips true). Dropping the `.wasm` file into
@@ -269,8 +270,8 @@ plugin (OpenSubtitles, the in-tree providers, the built-in extensions). Install 
 share one check of what a component says about itself (its id, name, default configuration
 and provider name), so an artifact is never installed only to be skipped at boot for one of
 those.
-The repository install pipeline is deliberately strict, in order: the manifest's
-`targetAbi` must equal this server's plugin ABI; the download must be **HTTPS**
+The repository install pipeline checks each package in order. Its declared `targetAbi`
+and required features must match the component and its host adapter. The download must be **HTTPS**
 (cleartext-to-loopback allowed only when the *configured repository* is itself loopback —
 a remote manifest can't point the server at localhost), redirects re-checked per hop; the
 size is capped while streaming (`FERROFIN_MAX_PLUGIN_DOWNLOAD_MB`, default 128 MiB); the
@@ -287,7 +288,7 @@ uninstall, enable/disable, configuration
 writes, and repository changes require an **administrator** (Jellyfin's
 `RequiresElevation`) — a plugin's config JSON is handed to the guest, so a
 config write is guest input. On boot each component is compiled,
-interrogated for its identity (`descriptor`), seed config, and task list, and then
+interrogated for its identity (`descriptor`), seed config, and version-specific exports, and then
 registered through the same plugin manager as compiled-in extensions — same dashboard
 entry, same enable/disable toggle, same `/Plugins/{id}/Configuration` storage.
 The boot also removes the segment output (`{data_dir}/plugins/{id}.segments/`) of every
@@ -512,7 +513,7 @@ grab, is one of those names; it is also on Jellyfin's new-library image allowlis
 plugin by that name would start ticked where every other plugin starts unticked.
 
 The rank changes what a plugin's answer can do to the data, not what the plugin can do:
-the sandbox is the same (no filesystem, network only through `http-fetch` and the
+the sandbox is the same (no filesystem, network only through the versioned HTTP interface and
 declared egress, the memory and time limits, the capability-gated host API), and the
 scanner, not the guest, applies the answer. Rank a plugin first only if you trust its
 data over TheMovieDb's.
@@ -531,13 +532,86 @@ data over TheMovieDb's.
 > replace an English one from OMDb or TheAudioDB. A library created from the dashboard
 > now starts every plugin unticked. See `docs/UPGRADING.md`.
 
-Artwork rides the `remote-images` export: for items still missing a Primary/Backdrop
+Artwork uses `remote-images` on 0.5 and `artwork-candidates-v2` on 0.6. For items missing a Primary/Backdrop
 after the built-in chain, the host asks each **named** plugin (only those declaring
 `provider-info`) for **image candidates (URLs)** and downloads the winner itself through
 that plugin's declared egress (`FERROFIN_WASM_IMAGE_DOWNLOAD_MB` cap, default 20;
 `FERROFIN_WASM_IMAGE_TIMEOUT_SECS` timeout, default 30; redirects off, private addresses
 refused) — raw image bytes never enter guest memory, an undeclared image host is refused
 before DNS, and bytes that are not a recognizable image are dropped rather than persisted.
+
+The manual **Choose Image** flow enumerates named dynamic providers as well. It keeps
+their candidates grouped under the provider name, applies image-type and language filters,
+and lets later candidates fill a slot when an earlier automatic-download candidate fails.
+The host still downloads, validates, stores, and writes the final artwork through the
+ordinary image and metadata saver paths.
+
+### ABI versions and the 0.6 contract
+
+The `ferrofin:plugin@0.5.0` package is frozen. Its records and world stay unchanged so
+existing components and the hand-written 0.5 conformance fixture keep their Canonical ABI.
+For a metadata-only provider, bind the `metadata-provider-v2` world in
+`ferrofin-plugin-v0.6.wit` by file name. The two packages have different versions, so
+pointing a WIT generator at the entire directory is ambiguous. Use the 0.5 world for
+scheduled tasks, events, web routes and media analysis.
+
+Install validation and startup select the world from the artifact and type-check all
+required exports. The 0.6 world also rejects imports of 0.5 host capabilities. The
+repository entry's `targetAbi` must match the bound world. `requiredFeatures` and
+`optionalFeatures` are arrays of feature names on each version. Unsupported required
+features exclude a version from the WASM catalog and automatic updates. A 0.6 component
+also declares `required` and `optional` features in `capabilities`, including for
+manual installs. Unknown optional features are ignored. `GET /Plugins` reports the
+bound world and its supported features as `ActualAbi` and `AbiFeatures`.
+
+| World | Features |
+| --- | --- |
+| `ferrofin:plugin@0.5.0` | `metadata.lookup.v1`, `artwork.remote-candidates.v1`, `http.egress-host-allowlist.v1`, `config.json-default-projection.v1` |
+| `ferrofin:plugin@0.6.0` | `metadata.lookup.v2`, `metadata.identify.v1`, `metadata.search.v1`, `artwork.remote-candidates.v2`, `artwork.processing.v1`, `config.schema.v1`, `config.migration.v1`, `http.origin-credentials.v1` |
+
+The 0.6 lookup supplies at most the filename. No path grant is issued. Provider rank
+and local metadata precedence govern title, original title, sort title, premiere date,
+credits and external IDs. Result language helps the library choose localized plots and
+taglines for the saved item and its NFO. A 0.5 answer leaves the additional fields empty.
+The people store currently holds one numeric ID per person, so only the first numeric
+person identifier can be persisted. Identify uses the item context where available,
+then falls back to search when there are no matches.
+
+Automatic artwork acquisition considers up to 256 entries per call and tries up to
+32 per requested kind in order. The host decodes each candidate with an 8192-pixel
+limit per side and a 64 MiB decoder budget. It runs at most two downloads and
+transformations concurrently. A processing plan may specify dimensions from 1 to 4096.
+Contain preserves aspect ratio. Cover and center-crop trim the center to the requested
+aspect ratio before downscaling. Smart-crop samples five windows for contrast.
+The optional watermark uses up to 64 printable ASCII characters, opacity from 0 to 1
+and a margin of at most 1024 pixels. Invalid plans and failed downloads leave the slot
+open for the next candidate. Transformed output is PNG, capped at the download limit.
+The guest supplies no file names or executables.
+
+The 0.6 `http.get`, JSON-only `http.post-json`, and artwork fetches require exact
+HTTP(S) origins, even for plugins allowed to contact private addresses. Redirects are
+never followed. POST bodies must be valid JSON objects no larger than 1 MiB. A response's
+status and body are returned without following redirects. To authorize
+a bearer credential, the operator must provision the matching plugin's private file
+(`{config_dir}/plugins/{id}/private.json`, mode 0600) with an `httpCredentials`
+object keyed by credential ID. Each entry contains the normalized HTTPS `origin` and
+a `token`. The plugin must declare the same ID under that origin in `http-origins`.
+The host adds the authorization header only on a matching GET or JSON POST. The normal
+configuration API never serves the private file. Automatic artwork requests carry no
+credentials. Artwork transformations can draw bounded ASCII watermarks or composite a
+bounded, pre-rendered RGBA overlay, so plugins can supply CJK labels without host fonts.
+
+The 0.6 `config-schema` export returns a positive version and an object schema. The
+host checks types, required keys, properties, additionalProperties (boolean), enums,
+items, item counts, string lengths and numeric bounds. On the first read of an older
+saved configuration, `migrate-config` receives the original object and its version
+(zero for a missing `config-schema-version` marker). Migration runs without HTTP.
+The host validates the result before replacing the stored document. New settings
+are checked directly against the schema. The 0.5 JSON projection remains unchanged.
+
+Build and exercise both conformance guests with
+`FERROFIN_WASM_GUEST_TESTS=1 cargo test -p ferrofin-wasm --test wasm_hello_guest --test metadata_guest`.
+The toolchain in `examples/wasm-hello` includes `wasm32-wasip2`.
 
 > **Upgrade note (0.5):** per-library fetcher enforcement is new, and this release also
 > advertises five fetcher names that older Ferrofin builds did not (TheTVDB, FanArt,

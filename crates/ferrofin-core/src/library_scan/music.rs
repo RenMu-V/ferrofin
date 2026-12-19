@@ -2086,6 +2086,7 @@ impl LibraryScanner {
                         replace_images: fetch.images == ImageFetch::All,
                         ..work.policy
                     },
+                    ids,
                 )
                 .await;
             }

@@ -75,6 +75,8 @@ pub const JELLYFIN_API_VERSION: &str = "12.4.0";
         crate::handlers::plugins::get_plugins,
         crate::handlers::plugins::get_plugin_configuration,
         crate::handlers::plugins::update_plugin_configuration,
+        crate::handlers::plugins::get_plugin_http_origins,
+        crate::handlers::plugins::put_plugin_http_origins,
         crate::handlers::plugins::enable_plugin,
         crate::handlers::plugins::disable_plugin,
         crate::handlers::plugins::uninstall_plugin,

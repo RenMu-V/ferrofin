@@ -34,8 +34,8 @@ use uuid::Uuid;
 use ferrofin_traits::configuration::ServerConfigurationManager;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::plugins::{
-    PluginArtifactValidator, PluginDescriptor, PluginImage, PluginImageSource, PluginManager,
-    PluginUpdateInfo,
+    PluginAbiInfo, PluginArtifactValidator, PluginDescriptor, PluginImage, PluginImageSource,
+    PluginManager, PluginUpdateInfo,
 };
 use ferrofin_util::string_extensions::equals_ordinal_ignore_case;
 
@@ -412,6 +412,8 @@ struct PersistedState {
 pub struct FerrofinPluginManager {
     /// The compiled-in plugins (immutable after construction).
     plugins: Vec<RegisteredPlugin>,
+    /// Serialize schema migrations and saves independently for each plugin.
+    config_locks: BTreeMap<Uuid, tokio::sync::Mutex<()>>,
     /// The `plugins/` directory holding `state.json` and per-plugin config.
     plugins_dir: PathBuf,
     /// The mutable enabled/repository state, mirrored to `state.json`.
@@ -519,6 +521,11 @@ impl FerrofinPluginManager {
                 }),
         };
         Self {
+            config_locks: plugins
+                .iter()
+                .filter(|p| p.config_schema.is_some())
+                .map(|p| (p.descriptor.id, tokio::sync::Mutex::new(())))
+                .collect(),
             plugins,
             plugins_dir,
             state: Mutex::new(state),
@@ -736,6 +743,54 @@ impl FerrofinPluginManager {
     /// The path to a plugin's config file.
     fn config_path(&self, id: Uuid) -> PathBuf {
         self.plugins_dir.join(id.to_string()).join("config.json")
+    }
+
+    /// Version marker paired with a plugin's versioned configuration schema.
+    fn config_schema_version_path(&self, id: Uuid) -> PathBuf {
+        self.plugins_dir
+            .join(id.to_string())
+            .join("config-schema-version")
+    }
+
+    fn stored_version(&self, id: Uuid, current: u32) -> Result<u32, ServiceError> {
+        let version = match std::fs::read_to_string(self.config_schema_version_path(id)) {
+            Ok(value) => value
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| ServiceError::backend("invalid plugin config schema version"))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(e) => {
+                return Err(ServiceError::backend(format!(
+                    "read plugin config schema version: {e}"
+                )));
+            }
+        };
+        if version > current {
+            return Err(ServiceError::backend(
+                "plugin configuration is newer than the installed schema",
+            ));
+        }
+        Ok(version)
+    }
+
+    // Called under the plugin's lock. All guest work and validation have
+    // already succeeded. A marker write failure preserves the original file.
+    fn save_versioned(
+        &self,
+        id: Uuid,
+        config: &[u8],
+        previous: u32,
+        current: u32,
+    ) -> Result<(), ServiceError> {
+        let marker = self.config_schema_version_path(id);
+        if previous != current {
+            Self::atomic_write(&marker, current.to_string().as_bytes())?;
+        }
+        let result = Self::atomic_write(&self.config_path(id), config);
+        if result.is_err() && previous != current {
+            Self::atomic_write(&marker, previous.to_string().as_bytes())?;
+        }
+        result
     }
 
     /// The path to a plugin's private data, beside its config file: no route
@@ -1245,6 +1300,140 @@ fn filter_packages<'a>(
         .find(|p| equals_ordinal_ignore_case(&p.name, name))
 }
 
+impl FerrofinPluginManager {
+    async fn repository_packages(&self) -> Result<Vec<PackageInfo>, ServiceError> {
+        // Fetch and aggregate the enabled repositories' plugin manifests (each a
+        // JSON `PackageInfo[]`), mirroring `InstallationManager.GetAvailablePackages`.
+        // A repository that is unreachable, answers a non-2xx status or serves
+        // malformed JSON is skipped with a warning rather than failing the whole
+        // catalog. What this lists is installable via `install_package` when the
+        // installer is armed.
+        let repos: Vec<RepositoryInfo> = self
+            .configured_repositories()
+            .await?
+            .into_iter()
+            .filter(|r| r.enabled)
+            .collect();
+        let mut packages: Vec<PackageInfo> = Vec::new();
+        // The runtime-loaded plugins, whose images the catalog populates.
+        let installed: Vec<(Uuid, String)> = self
+            .live_plugins()
+            .filter(|plugin| plugin.artifact.is_some())
+            .map(|plugin| (plugin.descriptor.id, plugin.descriptor.version.clone()))
+            .collect();
+        // Manifests are small JSON documents: a total deadline plus a
+        // streamed size cap, so a hostile/hung repository can neither OOM
+        // the server nor pin the task (GET /Packages is admin-only, but the
+        // repository is remote and untrusted). Otherwise `NamedClient.Default`'s
+        // defaults, as `InstallationManager.GetPackages` has.
+        let client = ferrofin_util::http_client::builder(ferrofin_health::USER_AGENT)
+            .timeout(REPO_FETCH_TIMEOUT)
+            .build()
+            .map_err(|e| ServiceError::backend(format!("building repository client: {e}")))?;
+        for repo in repos {
+            let Some(url) = repo.url.as_deref().filter(|u| !u.is_empty()) else {
+                continue;
+            };
+            // `GetAvailablePackages` passes `repository.Name ?? "Unnamed Repo"`.
+            let repo_name = repo
+                .name
+                .clone()
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "Unnamed Repo".to_owned());
+            // An operator's URL can carry a token: its scheme and host only.
+            let source = ferrofin_util::source_url::redact_url(url);
+            let body = match client.get(url).send().await {
+                // `GetFromJsonAsync` throws on a non-2xx status, a redirect the
+                // client did not follow included, and `GetPackages` lists nothing.
+                Ok(resp) if !resp.status().is_success() => {
+                    tracing::warn!(
+                        repository = %repo_name,
+                        url = %source,
+                        status = resp.status().as_u16(),
+                        "plugin repository manifest request failed"
+                    );
+                    continue;
+                }
+                Ok(resp) => match read_capped(resp, MAX_MANIFEST_BYTES, &source).await {
+                    Ok(body) => body,
+                    Err(e) => {
+                        tracing::warn!(repository = %repo_name, url = %source, error = %e, "failed to read plugin repository manifest");
+                        continue;
+                    }
+                },
+                Err(e) => {
+                    tracing::warn!(repository = %repo_name, url = %source, error = %e.without_url(), "failed to fetch plugin repository manifest");
+                    continue;
+                }
+            };
+            let list = match serde_json::from_slice::<Vec<PackageInfo>>(&body) {
+                Ok(list) => list,
+                Err(e) => {
+                    tracing::warn!(repository = %repo_name, url = %source, error = %e, "plugin repository manifest was not valid JSON");
+                    continue;
+                }
+            };
+            for mut package in list {
+                for v in &mut package.versions {
+                    // Stamp provenance from the repository we actually fetched
+                    // from — the manifest's own repositoryName/Url claims are
+                    // attacker-controlled, and the install path's repositoryUrl
+                    // filter + loopback exemption rely on these fields being
+                    // true (Jellyfin stamps them the same way in
+                    // `InstallationManager.GetPackages`).
+                    v.repository_name.clone_from(&repo_name);
+                    url.clone_into(&mut v.repository_url);
+                    // `VersionNumber` is a computed getter in C#, so it is on the
+                    // wire for every entry; a manifest never carries the key.
+                    v.fill_version_number();
+                }
+                self.populate_image(&package, &installed, url).await;
+                // "Only show plugins that are greater than or equal to
+                // targetAbi" — the compatibility filter Ferrofin was missing,
+                // which over-listed versions built for a newer server.
+                package.versions.retain(|v| {
+                    abi_is_compatible(&self.application_version, v.target_abi.as_deref())
+                });
+                // "Don't add a package that doesn't have any compatible versions."
+                if package.versions.is_empty() {
+                    continue;
+                }
+                // "Where repositories have the same content, the details from the
+                // first is taken": a second repository listing the same plugin
+                // merges its versions into the existing entry rather than adding a
+                // duplicate package.
+                // `FilterPackages(result, package.Name, package.Id)`: the guid
+                // wins when it is non-empty, and the name branch is
+                // `OrdinalIgnoreCase`, not a `ToLower()` comparison.
+                let existing = packages.iter_mut().find(|p| {
+                    if package.id.is_nil() {
+                        equals_ordinal_ignore_case(&p.name, &package.name)
+                    } else {
+                        p.id == package.id
+                    }
+                });
+                if let Some(existing) = existing {
+                    merge_sorted_versions(&mut existing.versions, package.versions);
+                } else {
+                    packages.push(package);
+                }
+            }
+        }
+        // NOTE: the compiled-in plugins are deliberately NOT appended here.
+        // `PackageController.GetPackages` returns `GetAvailablePackages()` and
+        // nothing else — the catalogue is what is available to INSTALL from a
+        // repository, while installed plugins live at `/Plugins`. Ferrofin used
+        // to synthesize an entry per compiled-in extension so the dashboard's
+        // plugin-detail page could resolve one, but that advertised a package
+        // `install_package` then refuses ("belongs to a compiled-in extension")
+        // and was the only remaining body difference against Jellyfin on an
+        // identically-configured repository. The detail-page lookup keeps
+        // working: the synthesis moved to `find_package`, which is the only
+        // caller that needed it.
+        Ok(packages)
+    }
+}
+
 #[async_trait]
 impl PluginManager for FerrofinPluginManager {
     async fn list_plugins(&self) -> Result<Vec<PluginDescriptor>, ServiceError> {
@@ -1267,6 +1456,14 @@ impl PluginManager for FerrofinPluginManager {
         let mut d = plugin.descriptor.clone();
         d.enabled = Self::effective_enabled(&state, plugin);
         Ok(Some(d))
+    }
+
+    fn plugin_abi_info(&self, id: Uuid) -> Option<PluginAbiInfo> {
+        let plugin = self.find(id)?;
+        plugin.actual_abi.as_ref().map(|actual_abi| PluginAbiInfo {
+            actual_abi: Some(actual_abi.clone()),
+            features: plugin.abi_features.clone(),
+        })
     }
 
     async fn enable_plugin(&self, id: Uuid) -> Result<(), ServiceError> {
@@ -1424,7 +1621,6 @@ impl PluginManager for FerrofinPluginManager {
             return Ok(Vec::new());
         }
         let catalog = self.list_packages().await?;
-        let abi = validator.supported_abi();
         let installed_versions = {
             let state = self.state.lock().expect("plugin state lock poisoned");
             state.installed_digests.clone()
@@ -1450,7 +1646,9 @@ impl PluginManager for FerrofinPluginManager {
                         .iter()
                         .map(move |version| (package.name.as_str(), version))
                 })
-                .filter(|(_, v)| v.target_abi.as_deref() == Some(abi))
+                .filter(|(_, v)| {
+                    validator.supports_manifest(v.target_abi.as_deref(), &v.required_features)
+                })
                 // Releases only: a prerelease sorts above the release it
                 // precedes, and staging `1.1.0-rc1` over `1.0.0` with nobody
                 // watching is not what "keep my plugins current" means. The
@@ -1491,7 +1689,9 @@ impl PluginManager for FerrofinPluginManager {
 
         // 1. Resolve the package (guid beats name — names collide across
         //    repositories) and the version (pinned, else newest).
-        let catalog = self.list_packages().await?;
+        // Keep rejected entries for an explicit ABI diagnostic when no
+        // compatible version matches the admin's request.
+        let catalog = self.repository_packages().await?;
         // EVERY catalog entry for this identity, not just the first. Since
         // `list_packages` merges same-guid packages across repositories
         // (`MergeSortedList`) this is normally one entry carrying every
@@ -1530,7 +1730,7 @@ impl PluginManager for FerrofinPluginManager {
             .flat_map(|p| p.versions.iter())
             .filter(|v| repository_url.is_none_or(|r| v.repository_url == r))
             .filter(|v| version.is_none_or(|want| v.version == want))
-            .max_by_key(|v| version_sort_key(&v.version))
+            .max_by_key(|v| (validator.supports_manifest(v.target_abi.as_deref(), &v.required_features), version_sort_key(&v.version)))
             .ok_or_else(|| {
                 ServiceError::not_found(format!(
                     "package {name} has no matching version (version={version:?}, repository={repository_url:?})"
@@ -1548,15 +1748,11 @@ impl PluginManager for FerrofinPluginManager {
             })?;
 
         // 2. ABI gate: the manifest must target this server's plugin ABI.
-        let abi = validator.supported_abi();
-        match chosen.target_abi.as_deref() {
-            Some(target) if target == abi => {}
-            other => {
-                return Err(ServiceError::invalid_input(format!(
-                    "package {name} v{} targets ABI {:?}, this server supports {abi}",
-                    chosen.version, other
-                )));
-            }
+        if !validator.supports_manifest(chosen.target_abi.as_deref(), &chosen.required_features) {
+            return Err(ServiceError::invalid_input(format!(
+                "package {name} v{} targets ABI {:?} with unsupported ABI or required features {:?}",
+                chosen.version, chosen.target_abi, chosen.required_features
+            )));
         }
 
         // 3–4. Download (HTTPS required, size-capped) and verify integrity.
@@ -1592,6 +1788,21 @@ impl PluginManager for FerrofinPluginManager {
             return Err(ServiceError::invalid_input(format!(
                 "artifact reports plugin id {}, catalog says {} — refusing",
                 artifact.id, package.id
+            )));
+        }
+        if chosen.target_abi.as_deref() != Some(artifact.abi.as_str())
+            || chosen
+                .required_features
+                .iter()
+                .any(|feature| !artifact.features.contains(feature))
+        {
+            return Err(ServiceError::invalid_input(format!(
+                "artifact for {name} v{} declares ABI/features ({:?}, {:?}) but exports ({:?}, {:?})",
+                chosen.version,
+                chosen.target_abi,
+                chosen.required_features,
+                artifact.abi,
+                artifact.features
             )));
         }
         // Surface egress growth on upgrade: any newly-declared destination
@@ -1639,14 +1850,43 @@ impl PluginManager for FerrofinPluginManager {
         let Some(plugin) = self.find(id) else {
             return Err(ServiceError::not_found(format!("plugin {id}")));
         };
-        let config = match tokio::fs::read(self.config_path(id)).await {
-            // Overlay the stored values onto the current defaults, so a config
-            // saved by an older plugin version (missing newly-added keys) still
-            // returns every field at its default — matching how C# deserializes a
-            // partial `PluginConfiguration`.
-            Ok(bytes) => merge_config(&plugin.default_config, &bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => plugin.default_config.clone(),
+        let _guard = match self.config_locks.get(&id) {
+            Some(lock) => Some(lock.lock().await),
+            None => None,
+        };
+        let stored = match tokio::fs::read(self.config_path(id)).await {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(ServiceError::backend(format!("read plugin config: {e}"))),
+        };
+        let config = if let Some(schema) = &plugin.config_schema {
+            let previous = self.stored_version(id, schema.version)?;
+            let mut value: serde_json::Value = serde_json::from_slice(
+                stored.as_ref().unwrap_or(&plugin.default_config),
+            )
+            .map_err(|e| ServiceError::backend(format!("read plugin configuration: {e}")))?;
+            let migrating = stored.is_some() && previous < schema.version;
+            if !value.is_object() {
+                return Err(ServiceError::backend(
+                    "stored plugin configuration must be an object",
+                ));
+            }
+            if migrating && let Some(migrate) = &schema.migrate {
+                migrate.migrate(previous, &mut value).await.map_err(|e| {
+                    ServiceError::backend(format!("migrate plugin configuration: {e}"))
+                })?;
+            }
+            schema.validate(&value).map_err(ServiceError::backend)?;
+            let bytes = value.to_string().into_bytes();
+            if migrating {
+                self.save_versioned(id, &bytes, previous, schema.version)?;
+            }
+            bytes
+        } else {
+            stored.map_or_else(
+                || plugin.default_config.clone(),
+                |bytes| merge_config(&plugin.default_config, &bytes),
+            )
         };
         Ok(match plugin.config_view {
             Some(view) => with_hook(config, view),
@@ -1677,16 +1917,25 @@ impl PluginManager for FerrofinPluginManager {
             // `BasePluginConfiguration` object shape.
             serde_json::Value::Null => Ok(()),
             serde_json::Value::Object(_) => {
-                // Read again keeping each member's raw text, the spelling a
-                // number bound into a string field keeps (`bind_json`).
-                let members = serde_json::from_slice::<Members>(&config)
-                    .map_err(|e| ServiceError::backend(format!("read plugin config: {e}")))?;
-                let projected = project_config(&defaults, &members)?;
-                let projected = match plugin.config_save {
-                    Some(save) => with_hook(projected, save),
-                    None => projected,
-                };
-                Self::atomic_write(&self.config_path(id), &projected)?;
+                if let Some(schema) = &plugin.config_schema {
+                    let _guard = self.config_locks[&id].lock().await;
+                    let previous = self.stored_version(id, schema.version)?;
+                    // Validate the posted object itself before the legacy typed
+                    // projection can discard unknown keys or coerce wrong types.
+                    schema
+                        .validate(&body)
+                        .map_err(ServiceError::invalid_input)?;
+                    self.save_versioned(id, &config, previous, schema.version)?;
+                } else {
+                    let members = serde_json::from_slice::<Members>(&config)
+                        .map_err(|e| ServiceError::backend(format!("read plugin config: {e}")))?;
+                    let projected = project_config(&defaults, &members)?;
+                    let projected = match plugin.config_save {
+                        Some(save) => with_hook(projected, save),
+                        None => projected,
+                    };
+                    Self::atomic_write(&self.config_path(id), &projected)?;
+                }
                 // `UpdateConfiguration` raises `ConfigurationChanged` after the
                 // save; a consumer's failure is its own.
                 if let Some(events) = &self.events {
@@ -1762,134 +2011,20 @@ impl PluginManager for FerrofinPluginManager {
     }
 
     async fn list_packages(&self) -> Result<Vec<PackageInfo>, ServiceError> {
-        // Fetch and aggregate the enabled repositories' plugin manifests (each a
-        // JSON `PackageInfo[]`), mirroring `InstallationManager.GetAvailablePackages`.
-        // A repository that is unreachable, answers a non-2xx status or serves
-        // malformed JSON is skipped with a warning rather than failing the whole
-        // catalog. What this lists is installable via `install_package` when the
-        // installer is armed.
-        let repos: Vec<RepositoryInfo> = self
-            .configured_repositories()
-            .await?
-            .into_iter()
-            .filter(|r| r.enabled)
-            .collect();
-        let mut packages: Vec<PackageInfo> = Vec::new();
-        // The runtime-loaded plugins, whose images the catalog populates.
-        let installed: Vec<(Uuid, String)> = self
-            .live_plugins()
-            .filter(|plugin| plugin.artifact.is_some())
-            .map(|plugin| (plugin.descriptor.id, plugin.descriptor.version.clone()))
-            .collect();
-        // Manifests are small JSON documents: a total deadline plus a
-        // streamed size cap, so a hostile/hung repository can neither OOM
-        // the server nor pin the task (GET /Packages is admin-only, but the
-        // repository is remote and untrusted). Otherwise `NamedClient.Default`'s
-        // defaults, as `InstallationManager.GetPackages` has.
-        let client = ferrofin_util::http_client::builder(ferrofin_health::USER_AGENT)
-            .timeout(REPO_FETCH_TIMEOUT)
-            .build()
-            .map_err(|e| ServiceError::backend(format!("building repository client: {e}")))?;
-        for repo in repos {
-            let Some(url) = repo.url.as_deref().filter(|u| !u.is_empty()) else {
-                continue;
-            };
-            // `GetAvailablePackages` passes `repository.Name ?? "Unnamed Repo"`.
-            let repo_name = repo
-                .name
-                .clone()
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| "Unnamed Repo".to_owned());
-            // An operator's URL can carry a token: its scheme and host only.
-            let source = ferrofin_util::source_url::redact_url(url);
-            let body = match client.get(url).send().await {
-                // `GetFromJsonAsync` throws on a non-2xx status, a redirect the
-                // client did not follow included, and `GetPackages` lists nothing.
-                Ok(resp) if !resp.status().is_success() => {
-                    tracing::warn!(
-                        repository = %repo_name,
-                        url = %source,
-                        status = resp.status().as_u16(),
-                        "plugin repository manifest request failed"
-                    );
-                    continue;
-                }
-                Ok(resp) => match read_capped(resp, MAX_MANIFEST_BYTES, &source).await {
-                    Ok(body) => body,
-                    Err(e) => {
-                        tracing::warn!(repository = %repo_name, url = %source, error = %e, "failed to read plugin repository manifest");
-                        continue;
-                    }
-                },
-                Err(e) => {
-                    tracing::warn!(repository = %repo_name, url = %source, error = %e.without_url(), "failed to fetch plugin repository manifest");
-                    continue;
-                }
-            };
-            let list = match serde_json::from_slice::<Vec<PackageInfo>>(&body) {
-                Ok(list) => list,
-                Err(e) => {
-                    tracing::warn!(repository = %repo_name, url = %source, error = %e, "plugin repository manifest was not valid JSON");
-                    continue;
-                }
-            };
-            for mut package in list {
-                for v in &mut package.versions {
-                    // Stamp provenance from the repository we actually fetched
-                    // from — the manifest's own repositoryName/Url claims are
-                    // attacker-controlled, and the install path's repositoryUrl
-                    // filter + loopback exemption rely on these fields being
-                    // true (Jellyfin stamps them the same way in
-                    // `InstallationManager.GetPackages`).
-                    v.repository_name.clone_from(&repo_name);
-                    url.clone_into(&mut v.repository_url);
-                    // `VersionNumber` is a computed getter in C#, so it is on the
-                    // wire for every entry; a manifest never carries the key.
-                    v.fill_version_number();
-                }
-                self.populate_image(&package, &installed, url).await;
-                // "Only show plugins that are greater than or equal to
-                // targetAbi" — the compatibility filter Ferrofin was missing,
-                // which over-listed versions built for a newer server.
+        let mut packages = self.repository_packages().await?;
+        if let Some(validator) = &self.validator {
+            for package in &mut packages {
+                // Keep the existing Jellyfin catalogue rules for .NET
+                // entries. A WASM version must also meet its feature gate.
                 package.versions.retain(|v| {
-                    abi_is_compatible(&self.application_version, v.target_abi.as_deref())
+                    let target = v.target_abi.as_deref();
+                    (!target.is_some_and(|abi| abi.starts_with("ferrofin:plugin@"))
+                        && v.required_features.is_empty())
+                        || validator.supports_manifest(target, &v.required_features)
                 });
-                // "Don't add a package that doesn't have any compatible versions."
-                if package.versions.is_empty() {
-                    continue;
-                }
-                // "Where repositories have the same content, the details from the
-                // first is taken": a second repository listing the same plugin
-                // merges its versions into the existing entry rather than adding a
-                // duplicate package.
-                // `FilterPackages(result, package.Name, package.Id)`: the guid
-                // wins when it is non-empty, and the name branch is
-                // `OrdinalIgnoreCase`, not a `ToLower()` comparison.
-                let existing = packages.iter_mut().find(|p| {
-                    if package.id.is_nil() {
-                        equals_ordinal_ignore_case(&p.name, &package.name)
-                    } else {
-                        p.id == package.id
-                    }
-                });
-                if let Some(existing) = existing {
-                    merge_sorted_versions(&mut existing.versions, package.versions);
-                } else {
-                    packages.push(package);
-                }
             }
+            packages.retain(|p| !p.versions.is_empty());
         }
-        // NOTE: the compiled-in plugins are deliberately NOT appended here.
-        // `PackageController.GetPackages` returns `GetAvailablePackages()` and
-        // nothing else — the catalogue is what is available to INSTALL from a
-        // repository, while installed plugins live at `/Plugins`. Ferrofin used
-        // to synthesize an entry per compiled-in extension so the dashboard's
-        // plugin-detail page could resolve one, but that advertised a package
-        // `install_package` then refuses ("belongs to a compiled-in extension")
-        // and was the only remaining body difference against Jellyfin on an
-        // identically-configured repository. The detail-page lookup keeps
-        // working: the synthesis moved to `find_package`, which is the only
-        // caller that needed it.
         Ok(packages)
     }
 
@@ -2291,7 +2426,7 @@ mod tests {
     use ferrofin_model::updates::RepositoryInfo;
     use ferrofin_traits::error::ServiceError;
     use ferrofin_traits::plugins::{
-        PluginDescriptor, PluginImage, PluginImageSource, PluginManager,
+        PluginConfigSchema, PluginDescriptor, PluginImage, PluginImageSource, PluginManager,
     };
     use uuid::Uuid;
 
@@ -2320,6 +2455,100 @@ mod tests {
         // values.)
         assert_eq!(merge_config(b"[]", stored), stored);
         assert_eq!(merge_config(b"not json either", stored), stored);
+    }
+
+    #[derive(Debug)]
+    struct TestMigration;
+    #[async_trait::async_trait]
+    impl ferrofin_traits::plugins::PluginConfigMigration for TestMigration {
+        async fn migrate(
+            &self,
+            from_version: u32,
+            config: &mut serde_json::Value,
+        ) -> Result<(), String> {
+            if from_version == 1 {
+                let object = config
+                    .as_object_mut()
+                    .ok_or_else(|| "configuration must be an object".to_owned())?;
+                if let Some(old_name) = object.remove("Name") {
+                    object.insert("Title".to_owned(), old_name);
+                }
+                object.insert("MigratedFrom".to_owned(), serde_json::json!(1));
+                Ok(())
+            } else if from_version == 2 {
+                Ok(())
+            } else {
+                Err(format!("unsupported source schema version {from_version}"))
+            }
+        }
+    }
+    fn schema_test_plugin() -> RegisteredPlugin {
+        RegisteredPlugin::new(descriptor(PKG_ID, "SchemaPlugin", true), None)
+            .with_default_config(br#"{"Title":"default","Count":1}"#.to_vec())
+            .with_config_schema(PluginConfigSchema {
+                version: 2,
+                json_schema: r#"{"type":"object","required":["Title"],"additionalProperties":false,"properties":{"Title":{"type":"string","minLength":2},"Count":{"type":"integer","minimum":0},"MigratedFrom":{"type":"integer"}}}"#.to_owned(),
+                migrate: Some(std::sync::Arc::new(TestMigration)),
+            })
+    }
+
+    #[tokio::test]
+    async fn versioned_config_migrates_once_and_round_trips_with_schema_validation() {
+        let (manager, dir) = manager(vec![schema_test_plugin()]);
+        std::fs::create_dir_all(dir.path().join(PKG_ID.to_string())).unwrap();
+        std::fs::write(
+            dir.path().join(PKG_ID.to_string()).join("config.json"),
+            br#"{"Name":"legacy title","Count":3}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path()
+                .join(PKG_ID.to_string())
+                .join("config-schema-version"),
+            "1",
+        )
+        .unwrap();
+
+        let config: serde_json::Value =
+            serde_json::from_slice(&manager.get_plugin_configuration(PKG_ID).await.unwrap())
+                .unwrap();
+        assert_eq!(config["Title"], "legacy title");
+        assert_eq!(config["Count"], 3);
+        assert_eq!(config["MigratedFrom"], 1);
+        assert_eq!(
+            std::fs::read_to_string(
+                dir.path()
+                    .join(PKG_ID.to_string())
+                    .join("config-schema-version")
+            )
+            .unwrap(),
+            "2"
+        );
+
+        manager
+            .set_plugin_configuration(PKG_ID, br#"{"Title":"updated","Count":4}"#.to_vec())
+            .await
+            .unwrap();
+        let round_trip: serde_json::Value =
+            serde_json::from_slice(&manager.get_plugin_configuration(PKG_ID).await.unwrap())
+                .unwrap();
+        assert_eq!(round_trip["Title"], "updated");
+        assert_eq!(round_trip["Count"], 4);
+        assert!(
+            manager
+                .set_plugin_configuration(PKG_ID, br#"{"Title":"x","Count":-1}"#.to_vec())
+                .await
+                .is_err()
+        );
+        assert!(
+            manager
+                .set_plugin_configuration(
+                    PKG_ID,
+                    br#"{"Title":"ok","Count":0,"Unknown":true}"#.to_vec()
+                )
+                .await
+                .is_err()
+        );
     }
 
     /// `GetPluginConfiguration` answers the configuration `LoadConfiguration`
@@ -3592,6 +3821,19 @@ mod tests {
         );
     }
 
+    #[test]
+    fn manifest_feature_requirements_are_rejected_by_legacy_validators() {
+        use ferrofin_traits::plugins::PluginArtifactValidator;
+
+        let validator = StubValidator {
+            id: Ok(PKG_ID),
+            abi: TEST_ABI,
+        };
+        assert!(validator.supports_manifest(Some(TEST_ABI), &[]));
+        assert!(!validator.supports_manifest(Some(TEST_ABI), &["metadata.lookup.v2".to_owned()]));
+        assert!(!validator.supports_manifest(Some("ferrofin:plugin@0.5.0"), &[]));
+    }
+
     /// Validator stub: reports a fixed id (or an error).
     struct StubValidator {
         id: Result<Uuid, String>,
@@ -3610,6 +3852,8 @@ mod tests {
                 .clone()
                 .map(|id| ferrofin_traits::plugins::ValidatedArtifact {
                     id,
+                    abi: self.abi.to_owned(),
+                    features: Vec::new(),
                     declared_egress: vec!["api.example.com".to_owned()],
                 })
                 .map_err(ServiceError::invalid_input)

@@ -1,0 +1,356 @@
+<div id="javautoOrganizerConfig" data-role="page" class="page type-interior pluginConfigurationPage">
+  <div data-role="content"><div class="content-primary">
+    <form class="javautoOrganizerForm">
+      <h1>JavautoOrganizer</h1>
+      <div id="javautoValidationMessage" class="fieldDescription" role="alert" style="color:#c33;display:none"></div>
+      <section>
+        <h2>基础</h2>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="Enabled" type="checkbox" /><span>启用插件</span></label></div>
+      </section>
+      <section>
+        <h2>来源</h2>
+        <p class="fieldDescription">设置各来源的启用状态、凭据引用、服务地址和重试次数。留空地址使用该来源的内置 HTTPS 地址；凭据只选择主机中已声明的引用，密钥不会显示在此页面。</p>
+        <p class="fieldDescription">每个凭据引用只绑定一个规范源站，主/替代地址必须使用各自引用。如需认证，管理员须在主机私密配置中为该引用添加同源 private credential 和 token；未配置私密凭据时请选择“不使用凭据”，仍可匿名抓取。引用与当前 URL 不匹配时不会发送 token，而是匿名抓取并在此提示。</p>
+        <div class="selectContainer"><label class="selectLabel" for="SourceConfigs-javbus-CredentialId">JavBus 凭据引用</label><select is="emby-select" id="SourceConfigs-javbus-CredentialId"><option value="">不使用凭据（匿名）</option><option value="javbus">javbus — www.javbus.com（主入口）</option><option value="javbus_alt">javbus_alt — javbus.com（替代）</option></select></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-javbus-BaseUrl">JavBus 服务地址</label><input is="emby-input" id="SourceConfigs-javbus-BaseUrl" type="url" placeholder="https://www.javbus.com" /><div class="fieldDescription">留空使用 https://www.javbus.com；仅允许 https://javbus.com 或 https://www.javbus.com 下的路径，不允许端口、认证信息、查询或片段。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-javbus-Retries">JavBus 重试次数</label><input is="emby-input" id="SourceConfigs-javbus-Retries" type="number" min="0" max="3" step="1" /><div class="fieldDescription">0 到 3；留空使用默认值 1。</div></div>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="SourceConfigs-javbus-Enabled" type="checkbox" /><span>启用 JavBus</span></label></div>
+        <div class="selectContainer"><label class="selectLabel" for="SourceConfigs-javdb-CredentialId">JavDB 凭据引用</label><select is="emby-select" id="SourceConfigs-javdb-CredentialId"><option value="">不使用凭据（匿名）</option><option value="javdb">javdb — javdb.com（主入口）</option><option value="javdb_www">javdb_www — www.javdb.com（替代）</option></select></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-javdb-BaseUrl">JavDB 服务地址</label><input is="emby-input" id="SourceConfigs-javdb-BaseUrl" type="url" placeholder="https://javdb.com" /><div class="fieldDescription">留空使用 https://javdb.com；仅允许 https://javdb.com 或 https://www.javdb.com 下的路径，不允许端口、认证信息、查询或片段。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-javdb-Retries">JavDB 重试次数</label><input is="emby-input" id="SourceConfigs-javdb-Retries" type="number" min="0" max="3" step="1" /><div class="fieldDescription">0 到 3；留空使用默认值 1。</div></div>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="SourceConfigs-javdb-Enabled" type="checkbox" /><span>启用 JavDB</span></label></div>
+        <div class="selectContainer"><label class="selectLabel" for="SourceConfigs-r18dev-CredentialId">R18.dev 凭据引用</label><select is="emby-select" id="SourceConfigs-r18dev-CredentialId"><option value="">不使用凭据（匿名）</option><option value="r18dev">r18dev — r18.dev（主入口）</option></select></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-r18dev-BaseUrl">R18.dev 服务地址</label><input is="emby-input" id="SourceConfigs-r18dev-BaseUrl" type="url" placeholder="https://r18.dev" /><div class="fieldDescription">留空使用 https://r18.dev；仅允许 https://r18.dev 下的路径，不允许端口、认证信息、查询或片段。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-r18dev-Retries">R18.dev 重试次数</label><input is="emby-input" id="SourceConfigs-r18dev-Retries" type="number" min="0" max="3" step="1" /><div class="fieldDescription">0 到 3；留空使用默认值 1。</div></div>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="SourceConfigs-r18dev-Enabled" type="checkbox" /><span>启用 R18.dev</span></label></div>
+      </section>
+      <section>
+        <h2>翻译</h2>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="TranslateEnabled" type="checkbox" /><span>启用翻译</span></label></div>
+        <div class="selectContainer"><label class="selectLabel" for="OpenAICredentialId">OpenAI 凭据引用</label><select is="emby-select" id="OpenAICredentialId"><option value="">不使用 OpenAI</option><option value="openai">openai（默认）</option></select><div class="fieldDescription">仅可选择主机中配置的固定凭据引用；密钥本身不会显示在此页面。留空时跳过 OpenAI，可按下方设置使用 Google 翻译回退。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="OpenAIBaseUrl">OpenAI 服务地址</label><input is="emby-input" id="OpenAIBaseUrl" type="url" placeholder="https://api.openai.com/v1" /><div class="fieldDescription">留空使用 https://api.openai.com/v1；非空时仅支持该固定地址（尾斜杠等价），不能改用其他源站。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="OpenAIModel">OpenAI 模型</label><input is="emby-input" id="OpenAIModel" type="text" maxlength="128" /><div class="fieldDescription">留空使用 gpt-4o-mini。</div></div>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="GoogleTranslateFallback" type="checkbox" /><span>使用 Google 翻译回退</span></label></div>
+        <div class="inputContainer"><label class="inputLabel" for="GoogleTranslateBaseUrl">Google 翻译服务地址</label><input is="emby-input" id="GoogleTranslateBaseUrl" type="url" placeholder="https://translate.googleapis.com/translate_a/single" /><div class="fieldDescription">默认地址为 https://translate.googleapis.com/translate_a/single；仅允许该 HTTPS 主机下的路径和查询参数，不允许端口、认证信息或片段。留空不会请求 Google，也可使用上方复选框关闭回退。</div></div>
+      </section>
+      <section>
+        <h2>MetaTube</h2>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="MetaTubeEnabled" type="checkbox" /><span>启用 MetaTube</span></label></div>
+        <div class="inputContainer"><label class="inputLabel" for="MetaTubeBaseUrl">MetaTube 服务地址</label><input is="emby-input" id="MetaTubeBaseUrl" type="url" placeholder="https://metatube" /><div class="fieldDescription">仅支持运行层声明的 https://metatube（尾斜杠等价）；空地址会继续使用内置地址。</div></div>
+        <div class="selectContainer"><label class="selectLabel" for="MetaTubeCredentialId">MetaTube 凭据引用</label><select is="emby-select" id="MetaTubeCredentialId"><option value="">不使用凭据</option><option value="metatube">metatube（默认）</option></select><div class="fieldDescription">仅可选择主机中已声明的固定凭据引用，密钥不会显示在此页面。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="MetaTubeProviderFilter">MetaTube 来源筛选</label><input is="emby-input" id="MetaTubeProviderFilter" type="text" maxlength="512" /><div class="fieldDescription">多个来源名称以逗号分隔；运行层仅接受字母、数字、连字符和下划线，最多 64 个字符的单项。</div></div>
+      </section>
+      <section>
+        <h2>图片/水印</h2>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="WatermarkEnabled" type="checkbox" /><span>启用水印</span></label></div>
+        <div class="inputContainer"><label class="inputLabel" for="WatermarkText">水印文字</label><input is="emby-input" id="WatermarkText" type="text" maxlength="64" /><div class="fieldDescription">最多 64 个字符；留空时运行层不生成水印。</div></div>
+        <div class="selectContainer"><label class="selectLabel" for="WatermarkPosition">水印位置</label><select is="emby-select" id="WatermarkPosition"><option value="top-left">左上</option><option value="top-right">右上</option><option value="bottom-left">左下</option><option value="bottom-right">右下</option><option value="center">居中</option></select></div>
+        <div class="inputContainer"><label class="inputLabel" for="WatermarkOpacity">水印不透明度</label><input is="emby-input" id="WatermarkOpacity" type="number" min="0" max="1" step="0.05" /><div class="fieldDescription">0 到 1；留空使用默认值 0.85。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="WatermarkMarginPixels">水印边距（像素）</label><input is="emby-input" id="WatermarkMarginPixels" type="number" min="0" max="256" step="1" /><div class="fieldDescription">0 到 256；留空使用默认值 12。</div></div>
+      </section>
+      <button is="emby-button" type="submit" class="raised button-submit block"><span>保存</span></button>
+    </form>
+  </div></div>
+  <script type="text/javascript">
+  (function () {
+    var pluginId = '01cc53ec-c415-4108-bbd4-a684a9801a32';
+    var page = document.querySelector('#javautoOrganizerConfig');
+    var defaults = {
+      Enabled: true,
+      TranslateEnabled: true,
+      OpenAICredentialId: 'openai',
+      OpenAIBaseUrl: '',
+      OpenAIModel: 'gpt-4o-mini',
+      GoogleTranslateFallback: true,
+      GoogleTranslateBaseUrl: 'https://translate.googleapis.com/translate_a/single',
+      MetaTubeEnabled: false,
+      MetaTubeBaseUrl: 'https://metatube',
+      MetaTubeCredentialId: 'metatube',
+      MetaTubeProviderFilter: '',
+      WatermarkEnabled: true,
+      WatermarkText: '无码',
+      WatermarkPosition: 'top-left',
+      WatermarkOpacity: 0.85,
+      WatermarkMarginPixels: 12
+    };
+    var fieldAliases = {
+      Enabled: 'enabled',
+      TranslateEnabled: 'translate_enabled',
+      OpenAICredentialId: 'openai_credential_id',
+      OpenAIBaseUrl: 'openai_base_url',
+      OpenAIModel: 'openai_model',
+      GoogleTranslateFallback: 'google_translate_fallback',
+      GoogleTranslateBaseUrl: 'google_translate_base_url',
+      MetaTubeEnabled: 'metatube_enabled',
+      MetaTubeBaseUrl: 'metatube_base_url',
+      MetaTubeCredentialId: 'metatube_credential_id',
+      MetaTubeProviderFilter: 'metatube_provider_filter',
+      WatermarkEnabled: 'watermark_enabled',
+      WatermarkText: 'watermark_text',
+      WatermarkPosition: 'watermark_position',
+      WatermarkOpacity: 'watermark_opacity',
+      WatermarkMarginPixels: 'watermark_margin_pixels',
+      SourceConfigs: 'source_configs'
+    };
+    var scalarKeys = Object.keys(defaults);
+    var sourceDefaults = {
+      javbus: { Enabled: true, CredentialId: '', BaseUrl: 'https://www.javbus.com', Retries: 1 },
+      javdb: { Enabled: true, CredentialId: '', BaseUrl: 'https://javdb.com', Retries: 1 },
+      r18dev: { Enabled: true, CredentialId: '', BaseUrl: 'https://r18.dev', Retries: 1 }
+    };
+    var sourceCredentialIds = {
+      javbus: ['', 'javbus', 'javbus_alt'],
+      javdb: ['', 'javdb', 'javdb_www'],
+      r18dev: ['', 'r18dev']
+    };
+    var sourceCredentialOrigins = {
+      javbus: { 'https://www.javbus.com': 'javbus', 'https://javbus.com': 'javbus_alt' },
+      javdb: { 'https://javdb.com': 'javdb', 'https://www.javdb.com': 'javdb_www' },
+      r18dev: { 'https://r18.dev': 'r18dev' }
+    };
+    var sourceFields = {
+      Enabled: 'enabled',
+      CredentialId: 'credential_id',
+      BaseUrl: 'base_url',
+      Retries: 'retries'
+    };
+    var sources = Object.keys(sourceDefaults);
+    function input(key) { return page.querySelector('#' + key); }
+    function isObject(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
+    function dictionary() { return Object.create(null); }
+    function clone(value) {
+      if (Array.isArray(value)) return value.map(clone);
+      if (!isObject(value)) return value;
+      var result = dictionary();
+      Object.keys(value).forEach(function (key) { result[key] = clone(value[key]); });
+      return result;
+    }
+    function knownValue(object, primary, alias, fallback) {
+      if (isObject(object) && Object.prototype.hasOwnProperty.call(object, primary) && object[primary] != null) {
+        return object[primary];
+      }
+      if (isObject(object) && Object.prototype.hasOwnProperty.call(object, alias) && object[alias] != null) {
+        return object[alias];
+      }
+      return fallback;
+    }
+    function withoutKnownAliases(object, aliases) {
+      var result = dictionary();
+      if (!isObject(object)) return result;
+      var known = Object.keys(aliases);
+      Object.keys(object).forEach(function (key) {
+        var isAlias = known.some(function (primary) { return aliases[primary] === key; });
+        if (!Object.prototype.hasOwnProperty.call(aliases, key) && !isAlias) result[key] = clone(object[key]);
+      });
+      return result;
+    }
+    function canonicalSourceName(name) {
+      var lower = String(name).toLowerCase();
+      return Object.prototype.hasOwnProperty.call(sourceDefaults, lower) ? lower : name;
+    }
+    function mergeUnknownFields(primary, secondary) {
+      var result = clone(primary);
+      if (!isObject(primary) || !isObject(secondary)) return result;
+      Object.keys(secondary).forEach(function (key) {
+        if (!Object.prototype.hasOwnProperty.call(result, key)) result[key] = clone(secondary[key]);
+        else if (isObject(result[key]) && isObject(secondary[key])) result[key] = mergeUnknownFields(result[key], secondary[key]);
+      });
+      return result;
+    }
+    function mergedSources(config) {
+      var merged = dictionary();
+      function addMap(map) {
+        if (!isObject(map)) return;
+        Object.keys(map).forEach(function (name) {
+          var canonical = canonicalSourceName(name);
+          var entry = map[name];
+          if (!Object.prototype.hasOwnProperty.call(merged, canonical)) {
+            merged[canonical] = clone(entry);
+          } else if (isObject(merged[canonical]) && isObject(entry)) {
+            merged[canonical] = mergeUnknownFields(merged[canonical], entry);
+          }
+        });
+      }
+      addMap(isObject(config) ? config.SourceConfigs : null);
+      addMap(isObject(config) ? config.source_configs : null);
+      sources.forEach(function (name) {
+        if (!Object.prototype.hasOwnProperty.call(merged, name)) merged[name] = {};
+      });
+      Object.keys(merged).forEach(function (name) {
+        if (!isObject(merged[name])) return;
+        var existing = merged[name];
+        var normalized = withoutKnownAliases(existing, sourceFields);
+        var knownSource = Object.prototype.hasOwnProperty.call(sourceDefaults, name);
+        Object.keys(sourceFields).forEach(function (field) {
+          var hasField = Object.prototype.hasOwnProperty.call(existing, field) || Object.prototype.hasOwnProperty.call(existing, sourceFields[field]);
+          if (knownSource || hasField) normalized[field] = knownValue(existing, field, sourceFields[field], knownSource ? sourceDefaults[name][field] : null);
+        });
+        merged[name] = normalized;
+      });
+      return merged;
+    }
+    function normalizedConfig(config) {
+      var source = isObject(config) ? config : {};
+      var normalized = withoutKnownAliases(source, fieldAliases);
+      scalarKeys.forEach(function (key) {
+        normalized[key] = knownValue(source, key, fieldAliases[key], defaults[key]);
+      });
+      normalized.SourceConfigs = mergedSources(source);
+      return normalized;
+    }
+    function normalizeOpenAICredentialId(value) {
+      var credential = String(value == null ? '' : value);
+      return /^[oO][pP][eE][nN][aA][iI]$/.test(credential) ? 'openai' : credential;
+    }
+    function sourceCredentialDiagnostics(config) {
+      var messages = [];
+      sources.forEach(function (name) {
+        var source = config.SourceConfigs[name] || sourceDefaults[name];
+        var credential = String(source.CredentialId == null ? '' : source.CredentialId);
+        if (!credential) return;
+        var base = source.BaseUrl == null || String(source.BaseUrl).trim() === '' ? sourceDefaults[name].BaseUrl : source.BaseUrl;
+        var origin;
+        try { origin = new URL(String(base)).origin; } catch (error) { return; }
+        var expected = sourceCredentialOrigins[name][origin];
+        if (expected === credential) return;
+        if (expected) {
+          messages.push(name + ' 的 ' + origin + ' 应使用 ' + expected + '；当前引用不匹配，运行层将匿名抓取。需要认证时请管理员为该 id 配置同源 private credential');
+        } else {
+          messages.push(name + ' 的 ' + origin + ' 未声明凭据引用；当前引用不会发送，运行层将匿名抓取');
+        }
+      });
+      return messages.join('；');
+    }
+    function show(config) {
+      var normalized = normalizedConfig(config);
+      scalarKeys.forEach(function (key) {
+        var node = input(key);
+        var value = normalized[key];
+        if (key === 'OpenAICredentialId') value = normalizeOpenAICredentialId(value);
+        if (node.type === 'checkbox') node.checked = value !== false;
+        else node.value = value == null ? '' : value;
+      });
+      sources.forEach(function (name) {
+        var source = normalized.SourceConfigs[name] || sourceDefaults[name];
+        Object.keys(sourceFields).forEach(function (field) {
+          var node = input('SourceConfigs-' + name + '-' + field);
+          var value = source[field] == null ? sourceDefaults[name][field] : source[field];
+          if (field === 'Enabled') node.checked = value !== false;
+          else node.value = value;
+        });
+      });
+      validationMessage(sourceCredentialDiagnostics(normalized));
+    }
+    function validationMessage(message) {
+      var target = page.querySelector('#javautoValidationMessage');
+      if (!target) return;
+      target.textContent = message || '';
+      target.style.display = message ? '' : 'none';
+    }
+    function readNumber(node, fallback, minimum, maximum, integer, label) {
+      var raw = String(node.value == null ? '' : node.value).trim();
+      if (raw === '') return fallback;
+      var value = Number(raw);
+      if (!isFinite(value) || value < minimum || value > maximum || (integer && Math.floor(value) !== value)) {
+        throw new Error(label + '必须是 ' + minimum + ' 到 ' + maximum + ' 之间的' + (integer ? '整数' : '数字'));
+      }
+      return value;
+    }
+    function readSelect(node, values, label) {
+      var value = String(node.value == null ? '' : node.value).trim();
+      if (values.indexOf(value) === -1) throw new Error(label + '不是运行层支持的固定值');
+      return value;
+    }
+    function readOpenAICredentialId(node) {
+      var value = normalizeOpenAICredentialId(node.value == null ? '' : node.value);
+      if (value !== '' && value !== 'openai') throw new Error('OpenAI 凭据引用不是运行层支持的固定值');
+      return value;
+    }
+    function readOpenAIBaseUrl(node) {
+      var value = String(node.value == null ? '' : node.value).trim();
+      if (!value) return '';
+      var normalized = value.replace(/\/+$/, '');
+      if (normalized !== 'https://api.openai.com/v1') throw new Error('OpenAI 服务地址仅支持内置固定地址');
+      return normalized;
+    }
+    function readMetaTubeBaseUrl(node) {
+      var value = String(node.value == null ? '' : node.value).trim();
+      if (!value) return '';
+      var url;
+      try { url = new URL(value); } catch (error) { throw new Error('MetaTube 服务地址不是有效的绝对 URL'); }
+      if (url.href.replace(/\/+$/, '') !== 'https://metatube') throw new Error('MetaTube 服务地址仅支持 https://metatube');
+      return 'https://metatube';
+    }
+    function readGoogleTranslateBaseUrl(node) {
+      var value = String(node.value == null ? '' : node.value).trim();
+      if (!value) return '';
+      var url;
+      try { url = new URL(value); } catch (error) { throw new Error('Google 翻译服务地址不是有效的绝对 URL'); }
+      if (url.protocol !== 'https:' || url.hostname !== 'translate.googleapis.com' || url.port || url.username || url.password || value.indexOf('#') !== -1) {
+        throw new Error('Google 翻译服务地址只允许指定 HTTPS 主机的路径和查询参数');
+      }
+      return value;
+    }
+    function readSourceBaseUrl(node, name) {
+      var value = String(node.value == null ? '' : node.value).trim();
+      if (!value) return '';
+      var allowed = name === 'javbus' ? ['javbus.com', 'www.javbus.com'] : name === 'javdb' ? ['javdb.com', 'www.javdb.com'] : ['r18.dev'];
+      var url;
+      try { url = new URL(value); } catch (error) { throw new Error(name + ' 服务地址不是有效的绝对 URL'); }
+      if (url.protocol !== 'https:' || allowed.indexOf(url.hostname) === -1 || url.port || url.username || url.password || value.indexOf('?') !== -1 || value.indexOf('#') !== -1) {
+        throw new Error(name + ' 服务地址必须是允许的 HTTPS 源站路径，且不能包含端口、认证信息、查询或片段');
+      }
+      return value.replace(/\/+$/, '');
+    }
+    function readConfiguration(config) {
+      var latest = normalizedConfig(config);
+      var saved = withoutKnownAliases(latest, fieldAliases);
+      scalarKeys.forEach(function (key) {
+        var node = input(key);
+        if (node.type === 'checkbox') saved[key] = node.checked;
+        else if (key === 'WatermarkOpacity') saved[key] = readNumber(node, defaults[key], 0, 1, false, '水印不透明度');
+        else if (key === 'WatermarkMarginPixels') saved[key] = readNumber(node, defaults[key], 0, 256, true, '水印边距');
+        else if (key === 'OpenAICredentialId') saved[key] = readOpenAICredentialId(node);
+        else if (key === 'OpenAIBaseUrl') saved[key] = readOpenAIBaseUrl(node);
+        else if (key === 'GoogleTranslateBaseUrl') saved[key] = readGoogleTranslateBaseUrl(node);
+        else if (key === 'MetaTubeBaseUrl') saved[key] = readMetaTubeBaseUrl(node);
+        else if (key === 'MetaTubeCredentialId') saved[key] = readSelect(node, ['', 'metatube'], 'MetaTube 凭据引用');
+        else if (key === 'WatermarkPosition') saved[key] = readSelect(node, ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center'], '水印位置');
+        else saved[key] = String(node.value == null ? '' : node.value);
+      });
+      var latestSources = latest.SourceConfigs;
+      var savedSources = dictionary();
+      Object.keys(latestSources).forEach(function (name) { savedSources[name] = latestSources[name]; });
+      sources.forEach(function (name) {
+        var source = isObject(savedSources[name]) ? withoutKnownAliases(savedSources[name], sourceFields) : {};
+        source.Enabled = input('SourceConfigs-' + name + '-Enabled').checked;
+        source.CredentialId = readSelect(input('SourceConfigs-' + name + '-CredentialId'), sourceCredentialIds[name], name + ' 凭据引用');
+        source.BaseUrl = readSourceBaseUrl(input('SourceConfigs-' + name + '-BaseUrl'), name);
+        source.Retries = readNumber(input('SourceConfigs-' + name + '-Retries'), sourceDefaults[name].Retries, 0, 3, true, name + ' 重试次数');
+        savedSources[name] = source;
+      });
+      saved.SourceConfigs = savedSources;
+      validationMessage(sourceCredentialDiagnostics(saved));
+      return saved;
+    }
+    function reportError(error) {
+      validationMessage(error && error.message ? error.message : '保存 JavautoOrganizer 配置失败');
+      if (Dashboard.processErrorResponse) Dashboard.processErrorResponse(error);
+    }
+    page.addEventListener('pageshow', function () {
+      Dashboard.showLoadingMsg();
+      ApiClient.getPluginConfiguration(pluginId).then(show).catch(Dashboard.processErrorResponse).finally(Dashboard.hideLoadingMsg);
+    });
+    page.querySelector('.javautoOrganizerForm').addEventListener('submit', function (event) {
+      event.preventDefault();
+      Dashboard.showLoadingMsg();
+      ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+        validationMessage('');
+        var saved = readConfiguration(config);
+        return ApiClient.updatePluginConfiguration(pluginId, saved);
+      }).then(Dashboard.processPluginConfigurationUpdateResult).catch(reportError).finally(Dashboard.hideLoadingMsg);
+      return false;
+    });
+  })();
+  </script>
+</div>

@@ -18,6 +18,7 @@ pub const REQUIRED_FEATURES: &[&str] = &[
     "artwork.processing.v1",
     "config.schema.v1",
     "config.migration.v1",
+    "config.pages.v1",
     "http.origin-credentials.v1",
     "http.post-json.v1",
 ];
@@ -25,6 +26,22 @@ pub const DECLARED_EGRESS: &[&str] = &[
     "javbus.com", "www.javbus.com", "javdb.com", "www.javdb.com", "r18.dev",
     "pics.dmm.co.jp", "c0.jdbstatic.com", "api.openai.com",
     "translate.googleapis.com", "metatube",
+];
+
+// A credential id is a global capability name, not a per-source alias. Keep
+// every id on exactly one canonical origin; requests select from this table
+// again using their current URL, never just the configured source name.
+pub(crate) const HTTP_ORIGIN_GRANTS: &[(&str, &[&str])] = &[
+    ("https://www.javbus.com", &["javbus"]),
+    ("https://javbus.com", &["javbus_alt"]),
+    ("https://javdb.com", &["javdb"]),
+    ("https://www.javdb.com", &["javdb_www"]),
+    ("https://r18.dev", &["r18dev"]),
+    ("https://api.openai.com", &["openai"]),
+    ("https://metatube", &["metatube"]),
+    ("https://pics.dmm.co.jp", &[]),
+    ("https://c0.jdbstatic.com", &[]),
+    ("https://translate.googleapis.com", &[]),
 ];
 
 const JAVBUS: &str = "https://www.javbus.com";
@@ -105,6 +122,20 @@ pub struct SourceConfig {
     pub retries: Option<usize>,
 }
 
+#[derive(Default)]
+struct SourceCredential {
+    id: Option<String>,
+    diagnostic: Option<String>,
+}
+
+fn credential_id_for_origin(url: &Url) -> Option<&'static str> {
+    let origin = url.origin().ascii_serialization();
+    HTTP_ORIGIN_GRANTS
+        .iter()
+        .find(|(candidate, _)| *candidate == origin.as_str())
+        .and_then(|(_, ids)| (ids.len() == 1).then_some(ids[0]))
+}
+
 impl Config {
     fn source(&self, name: &str) -> SourceConfig {
         self.source_configs.iter().find(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -126,9 +157,28 @@ impl Config {
             || url.query().is_some() || url.fragment().is_some() { return None; }
         Some(value.trim_end_matches('/').to_owned())
     }
-    fn source_credential(&self, name: &str) -> Option<String> {
-        let configured = self.source(name).credential_id?;
-        matches!(configured.as_str(), "javbus" | "javdb" | "r18dev").then_some(configured)
+    fn source_credential(&self, name: &str, url: &Url) -> SourceCredential {
+        let configured = self.source(name).credential_id.unwrap_or_default();
+        if configured.is_empty() {
+            return SourceCredential::default();
+        }
+        let origin = url.origin().ascii_serialization();
+        let expected = credential_id_for_origin(url);
+        if expected == Some(configured.as_str()) {
+            return SourceCredential { id: Some(configured), diagnostic: None };
+        }
+        let diagnostic = expected.map_or_else(
+            || format!("{name} has no credential grant for {origin}; using anonymous access"),
+            |expected| format!(
+                "{name} credential id does not match {origin}; configure `{expected}` with a \
+                 matching private credential for authenticated access, or leave it empty; using \
+                 anonymous access"
+            ),
+        );
+        // In particular, a legacy `javbus` + `javbus.com` pair must not send
+        // the www token to the apex host. The ID itself is not a secret, but
+        // the diagnostic deliberately names only the expected non-secret ID.
+        SourceCredential { id: None, diagnostic: Some(diagnostic) }
     }
     fn source_retries(&self, name: &str) -> usize { self.source(name).retries.unwrap_or(1).min(3) }
     fn metatube_base(&self) -> Option<String> {
@@ -260,6 +310,18 @@ pub trait Transport {
     fn post_json(&self, url: &str, credential_id: Option<&str>, body: &[u8]) -> Result<Response, String>;
 }
 
+fn classify_transport_error(error: &str) -> &'static str {
+    match error {
+        "HTTP unavailable during plugin load" => "host HTTP unavailable",
+        "missing credentials" => "private credentials missing",
+        "credential store unavailable" | "invalid credential store" => "private credential store error",
+        "credential origin mismatch" | "credential not granted for this origin" => "credential origin mismatch",
+        "invalid bearer credential" => "invalid private credential",
+        "host did not bind the expected private credential" => "host credential binding rejected",
+        _ => "transport error",
+    }
+}
+
 pub fn extract_number(value: &str) -> Option<String> {
     static FC2: OnceLock<Regex> = OnceLock::new();
     static STANDARD: OnceLock<Regex> = OnceLock::new();
@@ -318,11 +380,20 @@ impl<T: Transport> Engine<T> {
     }
     fn fetch_source(&self, config: &Config, source: &str, url: &str) -> Result<Option<Response>, String> {
         let url = public_url(url).ok_or_else(|| format!("invalid {source} request URL"))?;
-        self.fetch_retry(url.as_str(), config.source_credential(source).as_deref(), config.source_retries(source))
+        let credential = config.source_credential(source, &url);
+        let outcome = self.fetch_retry(
+            url.as_str(),
+            credential.id.as_deref(),
+            config.source_retries(source),
+        );
+        match (outcome, credential.diagnostic) {
+            (Err(error), Some(diagnostic)) => Err(format!("{error}; {diagnostic}")),
+            (outcome, _) => outcome,
+        }
     }
     fn fetch_retry(&self, url: &str, credential: Option<&str>, retries: usize) -> Result<Option<Response>, String> {
         for attempt in 0..=retries {
-            let response = self.transport.get(url, credential).map_err(|_| "transport error".to_owned())?;
+            let response = self.transport.get(url, credential).map_err(|error| classify_transport_error(&error).to_owned())?;
             if response.body.len() > MAX_RESPONSE_BYTES { return Err("response too large".into()); }
             if response.status == 404 { return Ok(None); }
             if (200..300).contains(&response.status) { return Ok(Some(response)); }

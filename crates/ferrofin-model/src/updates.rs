@@ -73,6 +73,24 @@ pub struct VersionInfo {
     #[serde(rename = "targetAbi", skip_serializing_if = "Option::is_none")]
     pub target_abi: Option<String>,
 
+    /// Ferrofin ABI features required by this artifact. Unknown required
+    /// features make the version unavailable to the installer.
+    #[serde(
+        rename = "requiredFeatures",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub required_features: Vec<String>,
+
+    /// Ferrofin ABI features the artifact can use when the host provides
+    /// them. Unsupported optional features are ignored.
+    #[serde(
+        rename = "optionalFeatures",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub optional_features: Vec<String>,
+
     /// Gets or sets the source URL.
     #[serde(rename = "sourceUrl", skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
@@ -337,6 +355,8 @@ mod tests {
             version_number: "1.0.0".to_owned(),
             changelog: Some("Initial".to_owned()),
             target_abi: Some("10.9.0.0".to_owned()),
+            required_features: vec!["metadata.lookup.v1".to_owned()],
+            optional_features: vec!["artwork.remote-candidates.v1".to_owned()],
             source_url: Some("https://example.com/x.zip".to_owned()),
             checksum: Some("deadbeef".to_owned()),
             sha256: None,
@@ -348,11 +368,27 @@ mod tests {
         assert_eq!(json["version"], "1.0.0");
         assert_eq!(json["VersionNumber"], "1.0.0");
         assert_eq!(json["targetAbi"], "10.9.0.0");
+        assert_eq!(json["requiredFeatures"][0], "metadata.lookup.v1");
+        assert_eq!(json["optionalFeatures"][0], "artwork.remote-candidates.v1");
         assert_eq!(json["sourceUrl"], "https://example.com/x.zip");
         assert_eq!(json["repositoryName"], "MyRepo");
         assert_eq!(json["repositoryUrl"], "https://repo");
         let back: VersionInfo = serde_json::from_value(json).unwrap();
         assert_eq!(value, back);
+    }
+
+    #[test]
+    fn manifest_feature_arrays_default_empty_and_are_omitted_when_empty() {
+        let sparse: VersionInfo = serde_json::from_value(serde_json::json!({
+            "version": "1.0.0",
+            "requiredFeatures": ["metadata.lookup.v2"]
+        }))
+        .expect("version entry parses");
+        assert_eq!(sparse.required_features, ["metadata.lookup.v2"]);
+        assert!(sparse.optional_features.is_empty());
+        let serialized = serde_json::to_value(VersionInfo::default()).expect("serialize");
+        assert!(serialized.get("requiredFeatures").is_none());
+        assert!(serialized.get("optionalFeatures").is_none());
     }
 
     #[test]

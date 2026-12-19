@@ -9,20 +9,21 @@
 //! to `ferrofin-api` a WASM plugin is indistinguishable from a Tier-1a one.
 //!
 //! # Security model
-//! Guests get **no filesystem and no direct network**: the world imports one
-//! host interface, `host` in `wit/ferrofin-plugin.wit`, and the WASI context
-//! a std guest links against grants nothing (no preopens, sockets or
-//! environment). That file is the entire attack surface and the one list of
-//! what a plugin may do, from logging and host-mediated `http-fetch` to the
-//! library writes and media extraction, each with its scope. Every guest call
+//! Guests get **no filesystem and no direct network**. The locked-down WASI
+//! context grants no preopens, sockets or environment. The 0.5 world
+//! imports the scoped host operations in `wit/ferrofin-plugin.wit`. The
+//! metadata-only 0.6 world may import only its origin-checked GET operation
+//! alongside its data types and the same restricted WASI. Every guest call
 //! runs under an epoch deadline (`FERROFIN_WASM_CALL_TIMEOUT_SECS`) and a
 //! linear-memory cap (`FERROFIN_WASM_MEMORY_LIMIT_MB`); a trap, overrun, or
 //! cap hit fails that call only, and repeated failures trip a breaker that
 //! deadlines the plugin until restart ([`runtime::BREAKER_LIMIT`]). The
 //! server never goes down with a plugin.
 
+mod artwork;
 pub mod bindings;
 pub mod capabilities;
+mod metadata_v2;
 pub mod runtime;
 
 /// The hand-written canonical-ABI component implementing the [`PLUGIN_ABI`]
@@ -52,6 +53,8 @@ use ferrofin_traits::tasks::{ScheduledTask, TaskProgress};
 
 use crate::bindings::HostState;
 use crate::runtime::{EPOCH_TICK, InstanceSpec, RuntimeHandle};
+use ferrofin_traits::plugins::PluginConfigSchema;
+use ferrofin_traits::providers;
 
 /// The domain events forwarded to every enabled plugin's `on-event` export —
 /// exactly the set the server's event manager publishes today. Extend this list
@@ -131,6 +134,10 @@ pub struct WasmSettings {
     /// KNOWN UX DEBT: UUIDs are hard to audit later — accepting plugin
     /// names here too is a planned improvement.
     pub private_http_allow: Vec<String>,
+    /// Config-directory plugin folders containing each `{uuid}/private.json`.
+    /// The loader reads only the explicitly approved HTTP origin grants and
+    /// credential bindings from this private store.
+    pub private_data_dir: Option<std::path::PathBuf>,
     /// Ids of the compiled-in plugins (not a knob: the composition root
     /// fills it). A file declaring one is never loaded — otherwise it would
     /// run every surface it declares, gated on and fed the compiled-in
@@ -155,6 +162,7 @@ impl Default for WasmSettings {
             write_content_mb: 2,
             subtitle_extract_mb: 10,
             private_http_allow: Vec::new(),
+            private_data_dir: None,
             reserved_ids: Vec::new(),
             skipped_files: Vec::new(),
         }
@@ -162,6 +170,14 @@ impl Default for WasmSettings {
 }
 
 impl WasmSettings {
+    /// Supplies the config-side plugin directory holding private credential
+    /// data. WASM egress policy is snapshotted from this directory at startup.
+    #[must_use]
+    pub fn with_private_data_dir(mut self, directory: impl Into<std::path::PathBuf>) -> Self {
+        self.private_data_dir = Some(directory.into());
+        self
+    }
+
     /// Reserves the compiled-in plugins' ids (see
     /// [`reserved_ids`](Self::reserved_ids)).
     #[must_use]
@@ -295,6 +311,12 @@ impl WasmSettings {
 pub struct LoadedPlugin {
     /// The `/Plugins` descriptor built from the guest's `descriptor` export.
     pub descriptor: PluginDescriptor,
+    /// ABI established by successfully instantiating the matching typed
+    /// component world.
+    pub actual_abi: String,
+    /// Features guaranteed by the exports/imports inspected at load.
+    pub abi_features: Vec<String>,
+    config_schema: Option<PluginConfigSchema>,
     /// The guest's `default-config` JSON (validated as JSON at load).
     pub default_config: Vec<u8>,
     /// The guest's advertised tasks.
@@ -321,7 +343,7 @@ pub struct LoadedPlugin {
     /// path re-checks it host-side (the guest only names URLs).
     egress: Arc<capabilities::EgressPolicy>,
     /// Whether the admin granted this plugin private-network HTTP (the
-    /// grant supersedes declared egress, exactly as in `http-fetch`).
+    /// grant supersedes the 0.5 host list but never the 0.6 origin check).
     private_http_allowed: bool,
     runtime: RuntimeHandle,
     /// Short-lived snapshot of the enabled flag and configuration for the
@@ -341,6 +363,10 @@ pub struct LoadedPlugin {
 const EVENT_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl LoadedPlugin {
+    fn is_metadata_v2(&self) -> bool {
+        self.actual_abi == METADATA_ABI
+    }
+
     /// Drives `run-task` directly with an empty config snapshot, bypassing
     /// the enabled-flag gate — a test seam for exercising containment paths
     /// (traps, deadlines, the limiter, the breaker) that the fixture exposes
@@ -428,6 +454,25 @@ impl WasmPluginHost {
     // One pass over the directory: list, load and refuse per file, then sweep.
     #[allow(clippy::too_many_lines)]
     pub fn load(plugins_dir: &Path, settings: &WasmSettings) -> Result<Self, ServiceError> {
+        Self::load_inner(plugins_dir, settings, None)
+    }
+
+    /// Loads components against a deterministic host HTTP fixture. Intended
+    /// for integration tests. The production composition root calls [`Self::load`].
+    pub fn load_with_http_fixture(
+        plugins_dir: &Path,
+        settings: &WasmSettings,
+        fixture: Arc<dyn capabilities::GuestHttpFixture>,
+    ) -> Result<Self, ServiceError> {
+        Self::load_inner(plugins_dir, settings, Some(fixture))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn load_inner(
+        plugins_dir: &Path,
+        settings: &WasmSettings,
+        fixture: Option<Arc<dyn capabilities::GuestHttpFixture>>,
+    ) -> Result<Self, ServiceError> {
         // Whether every plugin file's id is known: only then can a segment
         // cache be told to belong to no plugin.
         let mut all_ids_read = true;
@@ -468,7 +513,16 @@ impl WasmPluginHost {
         let (engine, linker) = build_runtime_parts(settings)?;
         // load() runs on a blocking thread (spawn_blocking at the composition
         // root), so eager client construction is safe here.
-        let http = build_guest_http_client(settings)?;
+        let http = if let Some(fixture) = fixture {
+            capabilities::GuestHttp::with_fixture(
+                std::time::Duration::from_secs(u64::from(settings.call_timeout_secs)),
+                fixture,
+            )
+            .map(Arc::new)
+            .map_err(|error| ServiceError::backend(format!("wasm HTTP fixture init: {error}")))?
+        } else {
+            build_guest_http_client(settings)?
+        };
         let collaborators: Arc<std::sync::OnceLock<capabilities::Collaborators>> =
             Arc::new(std::sync::OnceLock::new());
 
@@ -653,7 +707,12 @@ impl WasmPluginHost {
             .map(|p| {
                 let mut registered = RegisteredPlugin::new(p.descriptor.clone(), None)
                     .with_default_config(p.default_config.clone())
-                    .with_artifact(p.artifact.clone());
+                    .with_artifact(p.artifact.clone())
+                    .with_runtime_abi(p.actual_abi.clone(), p.abi_features.clone());
+                if let Some(mut schema) = p.config_schema.clone() {
+                    schema.migrate = Some(Arc::new(metadata_v2::Migration(Arc::downgrade(p))));
+                    registered = registered.with_config_schema(schema);
+                }
                 for page in config_pages_for(&p.descriptor, &p.config_pages) {
                     registered = registered.with_config_page(page);
                 }
@@ -697,6 +756,9 @@ impl WasmPluginHost {
     ) {
         for event_name in FORWARDED_EVENTS {
             for plugin in &self.plugins {
+                if plugin.is_metadata_v2() {
+                    continue;
+                }
                 let plugin = Arc::clone(plugin);
                 let plugin_manager = Arc::clone(plugin_manager);
                 events.subscribe(
@@ -893,6 +955,8 @@ fn provider_name_violation(name: &str) -> Option<String> {
 
 /// What a component says about itself, read by [`interrogate`].
 struct Interrogated {
+    config_schema: Option<PluginConfigSchema>,
+    egress: capabilities::EgressPolicy,
     id: Uuid,
     wire: bindings::types::PluginDescriptor,
     default_config: String,
@@ -916,10 +980,21 @@ struct Interrogated {
 /// Validation passes `None` and stays stateless.
 fn interrogate(
     store: &mut wasmtime::Store<HostState>,
-    instance: &bindings::Plugin,
+    instance: &runtime::Instance,
     artifact: Option<&Path>,
 ) -> Result<Interrogated, wasmtime::Error> {
-    let wire = instance.call_descriptor(&mut *store)?;
+    let wire = match instance {
+        runtime::Instance::Legacy(plugin) => plugin.call_descriptor(&mut *store)?,
+        runtime::Instance::Metadata(plugin) => {
+            let w = plugin.call_descriptor(&mut *store)?;
+            bindings::types::PluginDescriptor {
+                id: w.id,
+                name: w.name,
+                version: w.version,
+                description: w.description,
+            }
+        }
+    };
     let id: Uuid = wire.id.parse().map_err(|_| {
         wasmtime::Error::msg(format!(
             "plugin descriptor id `{}` is not a valid UUID",
@@ -935,20 +1010,104 @@ fn interrogate(
     if let Some(path) = artifact {
         store.data_mut().state_path = Some(path.with_file_name(format!("{id}.state.json")));
     }
-    let default_config = instance.call_default_config(&mut *store)?;
-    serde_json::from_str::<serde_json::Value>(&default_config).map_err(|e| {
+    let default_config = match instance {
+        runtime::Instance::Legacy(plugin) => plugin.call_default_config(&mut *store)?,
+        runtime::Instance::Metadata(plugin) => plugin.call_default_config(&mut *store)?,
+    };
+    let defaults = serde_json::from_str::<serde_json::Value>(&default_config).map_err(|e| {
         wasmtime::Error::msg(format!("plugin default-config is not valid JSON: {e}"))
     })?;
+    match instance {
+        runtime::Instance::Legacy(instance) => {
+            let tasks = instance.call_tasks(&mut *store)?;
+            let config_pages = instance.call_config_pages(&mut *store)?;
+            let web_transforms = instance.call_web_transforms(&mut *store)?;
+            let scan_targets = instance.call_scan_targets(&mut *store)?;
+            let provider_info = instance.call_provider_info(&mut *store)?;
+            let declared_egress = instance.call_declared_egress(&mut *store)?;
+            Ok(Interrogated {
+                id,
+                wire,
+                default_config,
+                tasks,
+                config_pages,
+                web_transforms,
+                scan_targets,
+                provider_info,
+                config_schema: None,
+                egress: capabilities::EgressPolicy::parse(&declared_egress),
+                declared_egress,
+            })
+        }
+        runtime::Instance::Metadata(instance) => {
+            let declaration = instance.call_capabilities(&mut *store)?;
+            let schema = instance.call_config_schema(&mut *store)?;
+            let provider_info = instance.call_provider_info(&mut *store)?.map(|info| {
+                bindings::types::ProviderDescriptor {
+                    name: info.name,
+                    supported_kinds: info.supported_kinds,
+                }
+            });
+            let config_pages = instance.call_config_pages(&mut *store)?;
+            let contract = if instance.has_config_pages() {
+                Contract::MetadataConfigPages
+            } else {
+                Contract::Metadata
+            };
+            interrogate_metadata(
+                id,
+                wire,
+                default_config,
+                defaults,
+                contract,
+                declaration,
+                schema,
+                provider_info,
+                config_pages,
+            )
+        }
+    }
+}
+
+fn interrogate_metadata(
+    id: Uuid,
+    wire: bindings::types::PluginDescriptor,
+    default_config: String,
+    defaults: serde_json::Value,
+    contract: Contract,
+    declaration: bindings::metadata_v2::metadata_v2::CapabilityDeclaration,
+    schema: bindings::metadata_v2::metadata_v2::ConfigSchema,
+    provider_info: Option<bindings::types::ProviderDescriptor>,
+    config_pages: Vec<bindings::types::ConfigPage>,
+) -> Result<Interrogated, wasmtime::Error> {
+    if !contract.supports(&declaration.required) {
+        return Err(wasmtime::Error::msg("unsupported required plugin features"));
+    }
+    let egress = capabilities::EgressPolicy::from_origins(&declaration.http_origins)
+        .map_err(wasmtime::Error::msg)?;
+    let schema = PluginConfigSchema {
+        version: schema.version,
+        json_schema: schema.json_schema,
+        migrate: None,
+    };
+    schema.validate(&defaults).map_err(wasmtime::Error::msg)?;
+    let declared_egress = declaration
+        .http_origins
+        .into_iter()
+        .map(|grant| grant.origin)
+        .collect();
     Ok(Interrogated {
         id,
         wire,
         default_config,
-        tasks: instance.call_tasks(&mut *store)?,
-        config_pages: instance.call_config_pages(&mut *store)?,
-        web_transforms: instance.call_web_transforms(&mut *store)?,
-        scan_targets: instance.call_scan_targets(&mut *store)?,
-        provider_info: instance.call_provider_info(&mut *store)?,
-        declared_egress: instance.call_declared_egress(&mut *store)?,
+        tasks: vec![],
+        config_pages,
+        web_transforms: vec![],
+        scan_targets: vec![],
+        provider_info,
+        config_schema: Some(schema),
+        egress,
+        declared_egress,
     })
 }
 
@@ -991,8 +1150,7 @@ fn load_one_guarded(
             error!(
                 path = %path.display(),
                 error = format!("{err:#}"),
-                "failed to load wasm plugin (expected a ferrofin:plugin@0.5.0 \
-                 component); skipping this file"
+                "failed to load wasm plugin after inspecting its component ABI; skipping this file"
             );
             None
         }
@@ -1069,10 +1227,23 @@ fn load_one(
         web_transforms,
         scan_targets,
         provider_info,
+        config_schema,
+        egress,
         declared_egress,
     } = interrogate(&mut store, &instance, Some(path))?;
     let state_path = path.with_file_name(format!("{id}.state.json"));
-    let egress = Arc::new(capabilities::EgressPolicy::parse(&declared_egress));
+    let contract = instance.contract();
+    let egress = if contract.abi() == METADATA_ABI {
+        capabilities::merge_private_http_policy(
+            egress,
+            settings.private_data_dir.as_deref(),
+            id,
+        )
+        .map_err(wasmtime::Error::msg)?
+    } else {
+        egress
+    };
+    let egress = Arc::new(egress);
     if egress.allow_any {
         warn!(
             plugin = %path.display(),
@@ -1126,6 +1297,9 @@ fn load_one(
 
     Ok(LoadedPlugin {
         descriptor,
+        actual_abi: contract.abi().to_owned(),
+        abi_features: contract.features(),
+        config_schema,
         default_config: default_config.into_bytes(),
         tasks,
         config_pages,
@@ -1204,6 +1378,14 @@ fn build_runtime_parts(
         |state| state,
     )
     .map_err(|e| ServiceError::backend(format!("wasm linker setup failed: {e:#}")))?;
+    // Both 0.6 worlds import the same `ferrofin:plugin/http@0.6.0` interface.
+    // Wasmtime rejects duplicate linker names by default, so register that
+    // shared interface once and instantiate either world against this linker.
+    bindings::metadata_v2::MetadataProviderV2::add_to_linker::<
+        HostState,
+        wasmtime::component::HasSelf<HostState>,
+    >(&mut linker, |state| state)
+    .map_err(|e| ServiceError::backend(format!("metadata linker setup failed: {e:#}")))?;
     // Locked-down WASI so std guests link (the ctx grants nothing — see
     // HostState).
     wasmtime_wasi::p2::add_to_linker_sync(&mut linker)
@@ -1366,10 +1548,121 @@ fn escape_html(text: &str) -> String {
     out
 }
 
-/// The plugin ABI this build of Ferrofin supports — the `ferrofin:plugin`
-/// world version from `wit/ferrofin-plugin.wit` (a test guards against
-/// drift). Repository manifests must declare this exact `targetAbi` at 0.x.
+/// The frozen legacy world. New metadata providers use [`METADATA_ABI`].
 pub const PLUGIN_ABI: &str = "ferrofin:plugin@0.5.0";
+
+/// 0.5 capabilities whose presence is guaranteed by the frozen WIT world and
+/// this host's implementation. Features are independently versioned so a
+/// manifest can require the subset it actually uses.
+pub const PLUGIN_ABI_FEATURES: &[&str] = &[
+    "metadata.lookup.v1",
+    "artwork.remote-candidates.v1",
+    "http.egress-host-allowlist.v1",
+    "config.json-default-projection.v1",
+];
+
+/// The typed metadata provider world.
+pub const METADATA_ABI: &str = "ferrofin:plugin@0.6.0";
+
+/// Operations supplied by the complete 0.6 world and its host adapter.
+pub const METADATA_FEATURES: &[&str] = &[
+    "metadata.lookup.v2",
+    "metadata.identify.v1",
+    "metadata.search.v1",
+    "artwork.remote-candidates.v2",
+    "artwork.processing.v1",
+    "config.schema.v1",
+    "config.migration.v1",
+    "http.origin-credentials.v1",
+    "http.post-json.v1",
+];
+
+/// Features exposed by the UI-capable metadata world.
+pub const METADATA_CONFIG_PAGES_FEATURES: &[&str] = &[
+    "metadata.lookup.v2",
+    "metadata.identify.v1",
+    "metadata.search.v1",
+    "artwork.remote-candidates.v2",
+    "artwork.processing.v1",
+    "config.schema.v1",
+    "config.migration.v1",
+    "config.pages.v1",
+    "http.origin-credentials.v1",
+    "http.post-json.v1",
+];
+
+#[derive(Clone, Copy)]
+enum Contract {
+    Legacy,
+    Metadata,
+    MetadataConfigPages,
+}
+
+impl Contract {
+    fn abi(self) -> &'static str {
+        match self {
+            Self::Legacy => PLUGIN_ABI,
+            Self::Metadata | Self::MetadataConfigPages => METADATA_ABI,
+        }
+    }
+    fn supported(self) -> &'static [&'static str] {
+        match self {
+            Self::Legacy => PLUGIN_ABI_FEATURES,
+            Self::Metadata => METADATA_FEATURES,
+            Self::MetadataConfigPages => METADATA_CONFIG_PAGES_FEATURES,
+        }
+    }
+    fn features(self) -> Vec<String> {
+        self.supported().iter().map(|s| (*s).to_owned()).collect()
+    }
+    fn supports(self, required: &[String]) -> bool {
+        required
+            .iter()
+            .all(|s| self.supported().contains(&s.as_str()))
+    }
+}
+
+impl runtime::Instance {
+    fn contract(&self) -> Contract {
+        match self {
+            Self::Legacy(_) => Contract::Legacy,
+            Self::Metadata(plugin) if plugin.has_config_pages() => Contract::MetadataConfigPages,
+            Self::Metadata(_) => Contract::Metadata,
+        }
+    }
+}
+
+// Select by an unambiguous export. Bindgen then checks the entire world,
+// including signatures, before the instance can report any ABI or features.
+// The shared linker also knows the privileged 0.5 host. Never expose those
+// imports to a guest declaring only the narrower 0.6 contract.
+fn inspect_component_contract(
+    engine: &Engine,
+    component: &Component,
+) -> wasmtime::Result<Contract> {
+    let ty = component.component_type();
+    if ty.get_export(engine, "metadata-lookup-v2").is_some() {
+        for (name, _) in ty.imports(engine) {
+            if !name.starts_with("wasi:")
+                && !matches!(
+                    name,
+                    "ferrofin:plugin/http@0.6.0" | "ferrofin:plugin/metadata-v2@0.6.0"
+                )
+            {
+                return Err(wasmtime::Error::msg(format!(
+                    "unsupported metadata provider import: {name}"
+                )));
+            }
+        }
+        if ty.get_export(engine, "config-pages").is_some() {
+            Ok(Contract::MetadataConfigPages)
+        } else {
+            Ok(Contract::Metadata)
+        }
+    } else {
+        Ok(Contract::Legacy)
+    }
+}
 
 /// The install-time artifact validator: proves a downloaded `.wasm` is a
 /// loadable `ferrofin:plugin` component and reports its self-declared id,
@@ -1404,6 +1697,16 @@ impl WasmArtifactValidator {
 impl ferrofin_traits::plugins::PluginArtifactValidator for WasmArtifactValidator {
     fn supported_abi(&self) -> &str {
         PLUGIN_ABI
+    }
+
+    fn supports_manifest(&self, abi: Option<&str>, required_features: &[String]) -> bool {
+        [
+            Contract::Legacy,
+            Contract::Metadata,
+            Contract::MetadataConfigPages,
+        ]
+            .into_iter()
+            .any(|contract| abi == Some(contract.abi()) && contract.supports(required_features))
     }
 
     async fn validate(
@@ -1469,7 +1772,7 @@ fn validate_on_this_thread(
     };
     let component = Component::new(&engine, bytes).map_err(|e| {
         ServiceError::invalid_input(format!(
-            "artifact is not a valid WebAssembly component for {PLUGIN_ABI}: {e:#}"
+            "artifact is not a valid WebAssembly component: {e:#}"
         ))
     })?;
     let spec = InstanceSpec {
@@ -1494,7 +1797,7 @@ fn validate_on_this_thread(
     };
     let (mut store, instance) = spec.instantiate(String::from("{}")).map_err(|e| {
         ServiceError::invalid_input(format!(
-            "artifact does not instantiate as a {PLUGIN_ABI} plugin: {e:#}"
+            "artifact does not instantiate as a supported plugin: {e:#}"
         ))
     })?;
     let Interrogated {
@@ -1520,6 +1823,8 @@ fn validate_on_this_thread(
     }
     Ok(ferrofin_traits::plugins::ValidatedArtifact {
         id,
+        abi: instance.contract().abi().to_owned(),
+        features: instance.contract().features(),
         declared_egress,
     })
 }
@@ -1570,14 +1875,16 @@ impl WasmMetadataProvider {
                 .get_plugin(self.plugin.descriptor.id)
                 .await?
                 .is_some_and(|d| d.enabled);
-            let config = cx
-                .plugins
-                .get_plugin_configuration(self.plugin.descriptor.id)
-                .await
-                .map_or_else(
-                    |_| String::from("{}"),
-                    |bytes| String::from_utf8_lossy(&bytes).into_owned(),
-                );
+            let config = if enabled {
+                String::from_utf8(
+                    cx.plugins
+                        .get_plugin_configuration(self.plugin.descriptor.id)
+                        .await?,
+                )
+                .map_err(|_| ServiceError::backend("invalid plugin configuration encoding"))?
+            } else {
+                String::new()
+            };
             *self.gate_cache.lock().expect("gate cache lock poisoned") =
                 Some((std::time::Instant::now(), enabled, config.clone()));
             (enabled, config)
@@ -1630,15 +1937,45 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
         self.plugin.provider_info.is_some()
     }
 
+    fn supports_metadata_kind(&self, kind: &str) -> bool {
+        self.plugin.provider_info.as_ref().is_none_or(|info| {
+            info.supported_kinds
+                .iter()
+                .any(|supported| supported.eq_ignore_ascii_case(kind))
+        })
+    }
+
     async fn lookup(
         &self,
         item: &ferrofin_traits::providers::DynamicMetadataLookup,
     ) -> Result<Option<ferrofin_traits::providers::DynamicMetadataResult>, ServiceError> {
-        // Inert until the composition root arms the collaborators (a scan
-        // cannot run before that) and while the plugin is disabled.
+        let context = providers::DynamicMetadataLookupContext {
+            lookup: item.clone(),
+            ..Default::default()
+        };
+        Ok(self.lookup_v2(&context).await?.map(|m| m.base))
+    }
+
+    async fn lookup_v2(
+        &self,
+        context: &providers::DynamicMetadataLookupContext,
+    ) -> Result<Option<providers::DynamicMetadataResultV2>, ServiceError> {
         let Some(config) = self.gate().await? else {
             return Ok(None);
         };
+        if self.plugin.is_metadata_v2() {
+            let wire = metadata_v2::context(context);
+            let answer = self
+                .plugin
+                .runtime
+                .metadata_v2(move |instance, store| {
+                    instance.call_metadata_lookup_v2(store, &wire, &config)
+                })
+                .await
+                .map_err(ServiceError::backend)?;
+            return Ok(answer.map(metadata_v2::metadata));
+        }
+        let item = &context.lookup;
         let wire_item = scan_wire_item(item);
         let offer = self
             .plugin
@@ -1647,8 +1984,8 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
             .await
             .map_err(ServiceError::backend)?;
 
-        Ok(
-            offer.map(|m| ferrofin_traits::providers::DynamicMetadataResult {
+        Ok(offer.map(|m| providers::DynamicMetadataResultV2 {
+            base: providers::DynamicMetadataResult {
                 tagline: m.tagline,
                 studios: m.studios,
                 tags: m.tags,
@@ -1659,8 +1996,62 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
                 community_rating: m.community_rating,
                 genres: m.genres,
                 provider_ids: m.provider_ids,
-            }),
-        )
+            },
+            ..Default::default()
+        }))
+    }
+
+    async fn identify(
+        &self,
+        context: &providers::DynamicMetadataLookupContext,
+    ) -> Result<Vec<providers::DynamicMetadataSearchResult>, ServiceError> {
+        if !self.plugin.is_metadata_v2() {
+            return Ok(vec![]);
+        }
+        let Some(config) = self.gate().await? else {
+            return Ok(vec![]);
+        };
+        let wire = metadata_v2::context(context);
+        let results = self
+            .plugin
+            .runtime
+            .metadata_v2(move |instance, store| {
+                instance.call_identify(store, &wire, &config)
+            })
+            .await
+            .map_err(ServiceError::backend)?;
+        Ok(results
+            .into_iter()
+            .take(100)
+            .map(|hit| metadata_v2::hit(self, hit))
+            .collect())
+    }
+
+    async fn search(
+        &self,
+        request: &providers::DynamicMetadataSearchRequest,
+    ) -> Result<Vec<providers::DynamicMetadataSearchResult>, ServiceError> {
+        if !self.plugin.is_metadata_v2() {
+            return Ok(vec![]);
+        }
+        let Some(config) = self.gate().await? else {
+            return Ok(vec![]);
+        };
+        let wire = metadata_v2::search_request(request);
+        let limit = wire.limit as usize;
+        let results = self
+            .plugin
+            .runtime
+            .metadata_v2(move |instance, store| {
+                instance.call_search(store, &wire, &config)
+            })
+            .await
+            .map_err(ServiceError::backend)?;
+        Ok(results
+            .into_iter()
+            .take(limit)
+            .map(|hit| metadata_v2::hit(self, hit))
+            .collect())
     }
 
     async fn images(
@@ -1671,59 +2062,99 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
         if wanted.is_empty() {
             return Ok(Vec::new());
         }
-        let Some(config) = self.gate().await? else {
-            return Ok(Vec::new());
-        };
-        let candidates = self
-            .plugin
-            .runtime
-            .remote_images(scan_wire_item(item), config)
-            .await
-            .map_err(ServiceError::backend)?;
-
+        let candidates = self.candidates(item, wanted).await?;
         let mut out = Vec::new();
+        let mut attempted = std::collections::HashSet::new();
         for kind in wanted {
-            // Candidate kinds arrive as strings; parse against the model
-            // enum's serde names so unknown kinds are skipped, not errors.
-            let Some(candidate) = candidates.iter().find(|c| {
-                serde_json::from_value::<ferrofin_model::entities::ImageType>(
-                    serde_json::Value::String(c.kind.clone()),
-                )
-                .is_ok_and(|parsed| parsed == *kind)
-            }) else {
-                continue;
-            };
-            let plugin = Arc::clone(&self.plugin);
-            let http = Arc::clone(&self.http);
-            let url = candidate.url.clone();
-            let (cap, timeout) = (self.image_download_cap, self.image_download_timeout);
-            let downloaded = tokio::task::spawn_blocking(move || {
-                capabilities::download_image(
-                    &http,
-                    &plugin.descriptor.name,
-                    plugin.private_http_allowed,
-                    &plugin.egress,
-                    cap,
-                    timeout,
-                    &url,
-                )
-            })
-            .await
-            .map_err(|e| ServiceError::backend(format!("image download task failed: {e}")))?;
-            match downloaded {
-                Ok(bytes) => out.push((*kind, bytes)),
-                // A refused/failed candidate loses its slot but never the
-                // scan — same rule as every other plugin offer.
-                Err(reason) => warn!(
-                    plugin = %self.plugin.descriptor.id,
-                    item_id = %item.item_id,
-                    kind = ?kind,
-                    reason,
-                    "wasm plugin artwork candidate refused/failed; skipping"
-                ),
+            let matching = candidates
+                .iter()
+                .enumerate()
+                .filter(|(index, candidate)| candidate.kind == *kind && !attempted.contains(index))
+                .take(32)
+                .collect::<Vec<_>>();
+            // A provider may return stale URLs or one CDN may be down. Try
+            // the next bounded candidate for the same slot before giving up.
+            for (index, candidate) in matching {
+                attempted.insert(index);
+                let plugin = Arc::clone(&self.plugin);
+                let http = Arc::clone(&self.http);
+                let url = candidate.info.url.clone();
+                let plan = candidate.plan.clone();
+                let slot = artwork::SLOTS
+                    .acquire()
+                    .await
+                    .expect("artwork semaphore remains open");
+                let (cap, timeout) = (self.image_download_cap, self.image_download_timeout);
+                let downloaded = tokio::task::spawn_blocking(move || {
+                    let _slot = slot;
+                    capabilities::download_image(
+                        &http,
+                        &plugin.descriptor.name,
+                        plugin.private_http_allowed,
+                        &plugin.egress,
+                        cap,
+                        timeout,
+                        &url,
+                    )
+                    .and_then(|bytes| artwork::process(bytes, plan.as_ref(), cap))
+                })
+                .await
+                .map_err(|e| ServiceError::backend(format!("image download task failed: {e}")))?;
+                match downloaded {
+                    Ok(bytes) => {
+                        out.push((*kind, bytes));
+                        break;
+                    }
+                    Err(reason) => warn!(
+                        plugin = %self.plugin.descriptor.id,
+                        item_id = %item.item_id,
+                        kind = ?kind,
+                        reason,
+                        "wasm plugin artwork candidate refused/failed; trying the next candidate"
+                    ),
+                }
             }
         }
         Ok(out)
+    }
+
+    async fn artwork_candidates(
+        &self,
+        item: &ferrofin_traits::providers::DynamicMetadataLookup,
+        wanted: &[ferrofin_model::entities::ImageType],
+    ) -> Result<Vec<ferrofin_traits::providers::DynamicArtworkCandidate>, ServiceError> {
+        Ok(self
+            .candidates(item, wanted)
+            .await?
+            .into_iter()
+            .map(|c| c.info)
+            .collect())
+    }
+
+    fn claims_artwork_url(&self, value: &str) -> bool {
+        let Ok(url) = reqwest::Url::parse(value) else {
+            return false;
+        };
+        if self.plugin.is_metadata_v2() {
+            self.plugin.egress.claims_origin(&url)
+        } else {
+            self.plugin.private_http_allowed
+                || url.host_str().is_some_and(|host| self.plugin.egress.allows(host))
+        }
+    }
+
+    fn supported_image_types(&self) -> Vec<ferrofin_model::entities::ImageType> {
+        use ferrofin_model::entities::ImageType::{
+            Art, Backdrop, Banner, Box, Disc, Logo, Primary, Thumb,
+        };
+        if !self.library_gated() {
+            return vec![];
+        }
+        let mut kinds = vec![Primary, Art, Backdrop, Banner, Logo, Thumb, Disc, Box];
+        if self.plugin.is_metadata_v2() {
+            kinds.push(ferrofin_model::entities::ImageType::Profile);
+        }
+        kinds
     }
 }
 
@@ -2300,6 +2731,7 @@ impl WasmRequestDispatcher {
             plugins_by_id: host
                 .plugins()
                 .iter()
+                .filter(|p| !p.is_metadata_v2())
                 .map(|p| (p.descriptor.id, Arc::clone(p)))
                 .collect(),
             plugin_manager,
@@ -2421,6 +2853,23 @@ impl ScheduledTask for WasmTask {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferrofin_traits::plugins::PluginArtifactValidator;
+
+    #[test]
+    fn manifest_features_must_match_the_selected_world() {
+        let validator = WasmArtifactValidator::new(&WasmSettings::default());
+        let known = vec!["metadata.lookup.v1".to_owned()];
+        let unknown = vec!["metadata.lookup.v99".to_owned()];
+        assert!(validator.supports_manifest(Some(PLUGIN_ABI), &known));
+        assert!(validator.supports_manifest(Some(PLUGIN_ABI), &[]));
+        assert!(!validator.supports_manifest(Some(PLUGIN_ABI), &unknown));
+        assert!(validator.supports_manifest(Some(METADATA_ABI), &["metadata.lookup.v2".into()]));
+        assert!(validator.supports_manifest(Some(METADATA_ABI), &["config.pages.v1".into()]));
+        assert!(!METADATA_FEATURES.contains(&"config.pages.v1"));
+        assert!(METADATA_CONFIG_PAGES_FEATURES.contains(&"config.pages.v1"));
+        assert!(!validator.supports_manifest(Some(METADATA_ABI), &known));
+        assert!(!validator.supports_manifest(Some(METADATA_ABI), &unknown));
+    }
 
     #[tokio::test]
     async fn a_web_transform_applies_only_while_its_plugin_is_enabled() {

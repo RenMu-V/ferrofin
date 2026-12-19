@@ -67,6 +67,15 @@ pub struct PluginInfo {
 
     /// Gets or sets a value indicating the status of the plugin.
     pub status: PluginStatus,
+
+    /// Ferrofin extension field describing the ABI detected from the loaded
+    /// artifact's actual component imports and exports.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actual_abi: Option<String>,
+
+    /// Ferrofin extension fields supported by the loaded component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abi_features: Vec<String>,
 }
 
 /// A plugin's manifest, as `POST /Plugins/{pluginId}/Manifest` returns it.
@@ -216,7 +225,26 @@ impl PluginManifest {
 
 #[cfg(test)]
 mod manifest_tests {
-    use super::{PluginManifest, PluginStatus};
+    use super::{PluginInfo, PluginManifest, PluginStatus};
+
+    #[test]
+    fn plugin_info_serializes_the_detected_ferrofin_abi() {
+        let info = PluginInfo {
+            name: "Example".to_owned(),
+            version: "1.0.0".to_owned(),
+            id: uuid::Uuid::nil(),
+            description: "metadata provider".to_owned(),
+            can_uninstall: true,
+            has_image: false,
+            status: PluginStatus::Active,
+            actual_abi: Some("ferrofin:plugin@0.5.0".to_owned()),
+            abi_features: vec!["metadata.lookup.v1".to_owned()],
+            configuration_file_name: None,
+        };
+        let json = serde_json::to_value(info).expect("serialize");
+        assert_eq!(json["ActualAbi"], "ferrofin:plugin@0.5.0");
+        assert_eq!(json["AbiFeatures"][0], "metadata.lookup.v1");
+    }
 
     #[test]
     fn manifestless_serializes_with_the_csharp_camel_case_names() {

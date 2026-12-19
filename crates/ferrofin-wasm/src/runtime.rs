@@ -55,7 +55,7 @@ use tracing::{debug, warn};
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store, StoreLimitsBuilder};
 
-use crate::bindings::{HostState, Plugin};
+use crate::bindings::{HostState, Plugin, metadata_v2::MetadataProviderV2};
 
 /// Consecutive guest-call failures after which a plugin is declared dead
 /// until restart. Mirrors the HLS transcode breaker's `RESTART_FAILURE_LIMIT`
@@ -237,8 +237,22 @@ pub struct ScanMediaOutcome {
     pub policy_skipped: bool,
 }
 
+/// One typed call with an owned reply channel. Returning true reports a trap
+/// to the same breaker and rebuild loop used by 0.5.
+type MetadataCall = Box<dyn FnOnce(&MetadataProviderV2, &mut Store<HostState>) -> bool + Send>;
+
+/// The world bound at instantiation, including after a guest trap.
+pub enum Instance {
+    /// Frozen 0.5 plugin with task, event and request handlers.
+    Legacy(Plugin),
+    /// 0.6 metadata world, with or without its optional UI page world shape.
+    Metadata(MetadataProviderV2),
+}
+
 /// A command sent to a plugin's runtime thread.
 pub enum Command {
+    /// Execute a typed metadata, artwork, search or migration call.
+    MetadataV2(MetadataCall),
     /// Run the guest task with the given id and reply with its outcome.
     RunTask {
         /// The plugin-local task id (the WIT `task-descriptor.id`).
@@ -350,7 +364,10 @@ impl InstanceSpec {
     /// Any instantiation failure — including a component built against a
     /// different `ferrofin:plugin` world version, which surfaces here as a
     /// missing/mismatched import or export.
-    pub fn instantiate(&self, config_json: String) -> wasmtime::Result<(Store<HostState>, Plugin)> {
+    pub fn instantiate(
+        &self,
+        config_json: String,
+    ) -> wasmtime::Result<(Store<HostState>, Instance)> {
         let state = HostState {
             plugin_name: self.plugin_name.clone(),
             plugin_id: self.plugin_id.clone(),
@@ -383,7 +400,25 @@ impl InstanceSpec {
         // Instantiation itself runs guest code (start sections, allocators),
         // so it gets a deadline too. Loading's identity calls share it.
         self.arm_deadline(&mut store);
-        let plugin = Plugin::instantiate(&mut store, &self.component, &self.linker)?;
+        let plugin = match crate::inspect_component_contract(&self.engine, &self.component)? {
+            crate::Contract::Legacy => Instance::Legacy(Plugin::instantiate(
+                &mut store,
+                &self.component,
+                &self.linker,
+            )?),
+            crate::Contract::Metadata => Instance::Metadata(MetadataProviderV2::instantiate(
+                &mut store,
+                &self.component,
+                &self.linker,
+            )?),
+            crate::Contract::MetadataConfigPages => {
+                Instance::Metadata(MetadataProviderV2::instantiate_config_pages(
+                    &mut store,
+                    &self.component,
+                    &self.linker,
+                )?)
+            }
+        };
         Ok((store, plugin))
     }
 
@@ -504,6 +539,28 @@ impl RuntimeHandle {
         self.watched(rx)
             .await?
             .map_err(|_| format!("plugin runtime dropped the {what} reply"))?
+    }
+
+    /// Typed calls stay on the runtime thread. An orderly err(string) leaves
+    /// the instance intact, while a trap discards it before the next call.
+    pub(crate) async fn metadata_v2<T: Send + 'static>(
+        &self,
+        run: impl FnOnce(
+            &MetadataProviderV2,
+            &mut Store<HostState>,
+        ) -> wasmtime::Result<Result<T, String>>
+        + Send
+        + 'static,
+    ) -> Result<T, String> {
+        let (reply, rx) = tokio::sync::oneshot::channel();
+        let command = Command::MetadataV2(Box::new(move |instance, store| {
+            let result = run(instance, store);
+            let trapped = result.is_err();
+            let _ = reply
+                .send(result.unwrap_or_else(|trap| Err(format!("plugin call failed: {trap:#}"))));
+            trapped
+        }));
+        self.call(command, rx, "metadata-v2").await
     }
 
     /// Queues a task run and awaits its outcome.
@@ -671,7 +728,7 @@ impl RuntimeHandle {
 pub fn spawn(
     spec: InstanceSpec,
     store: Store<HostState>,
-    plugin: Plugin,
+    plugin: Instance,
     queue_capacity: usize,
 ) -> RuntimeHandle {
     let (sender, receiver) = tokio::sync::mpsc::channel(queue_capacity);
@@ -705,7 +762,7 @@ pub fn spawn(
 fn run_loop(
     spec: &InstanceSpec,
     store: Store<HostState>,
-    plugin: Plugin,
+    plugin: Instance,
     receiver: &mut Receiver<Command>,
     dead: &AtomicBool,
 ) {
@@ -742,96 +799,17 @@ fn run_loop(
         }
         let (store, instance) = live.as_mut().expect("instance was just ensured");
 
-        let failed = match command {
-            Command::RunTask {
-                task_id,
-                config,
-                reply,
-            } => {
-                store.data_mut().config_json = config;
+        let failed = match (instance, command) {
+            (Instance::Metadata(component), Command::MetadataV2(run)) => {
                 spec.arm_deadline(store);
-                match instance.call_run_task(&mut *store, &task_id) {
-                    // Guest-reported failure: an orderly `err(string)`, not a
-                    // trap — the instance is still healthy.
-                    Ok(Err(guest_err)) => {
-                        let _ = reply.send(Err(guest_err));
-                        false
-                    }
-                    Ok(Ok(())) => {
-                        let _ = reply.send(Ok(()));
-                        false
-                    }
-                    Err(trap) => {
-                        let _ = reply.send(Err(format!("plugin call failed: {trap:#}")));
-                        true
-                    }
-                }
+                run(component, store)
             }
-            Command::HandleRequest {
-                request,
-                config,
-                reply,
-                slot,
-            } => dispatch_request(spec, store, instance, &request, config, reply, slot),
-            Command::RemoteImages {
-                item,
-                config,
-                reply,
-            } => {
-                store.data_mut().config_json = config;
-                spec.arm_deadline(store);
-                match instance.call_remote_images(&mut *store, &item) {
-                    Ok(outcome) => {
-                        let _ = reply.send(outcome);
-                        false
-                    }
-                    Err(trap) => {
-                        let _ = reply.send(Err(format!("plugin call failed: {trap:#}")));
-                        true
-                    }
-                }
+            (Instance::Legacy(_), command @ Command::MetadataV2(_))
+            | (Instance::Metadata(_), command) => {
+                refuse(command, &spec.plugin_name);
+                false
             }
-            Command::ScanMedia {
-                item,
-                config,
-                reply,
-            } => dispatch_scan(spec, store, instance, &item, config, reply),
-            Command::MetadataLookup {
-                item,
-                provider_ids,
-                config,
-                reply,
-            } => {
-                store.data_mut().config_json = config;
-                spec.arm_deadline(store);
-                match instance.call_metadata_lookup(&mut *store, &item, &provider_ids) {
-                    // An orderly guest err(string) leaves the instance healthy.
-                    Ok(outcome) => {
-                        let _ = reply.send(outcome);
-                        false
-                    }
-                    Err(trap) => {
-                        let _ = reply.send(Err(format!("plugin call failed: {trap:#}")));
-                        true
-                    }
-                }
-            }
-            Command::OnEvent { name, json, config } => {
-                store.data_mut().config_json = String::from(&*config);
-                spec.arm_deadline(store);
-                match instance.call_on_event(&mut *store, &name, &json) {
-                    Ok(()) => false,
-                    Err(trap) => {
-                        warn!(
-                            plugin = spec.plugin_name,
-                            event = name,
-                            error = %trap,
-                            "wasm plugin trapped handling an event"
-                        );
-                        true
-                    }
-                }
-            }
+            (Instance::Legacy(plugin), command) => dispatch_legacy(spec, store, plugin, command),
         };
         // Before a trap's instance goes: its writes happened.
         store.data_mut().log_user_data_writes();
@@ -844,6 +822,106 @@ fn run_loop(
             trip_if_due(spec, dead, consecutive_failures);
         } else {
             consecutive_failures = 0;
+        }
+    }
+}
+
+fn dispatch_legacy(
+    spec: &InstanceSpec,
+    store: &mut Store<HostState>,
+    instance: &Plugin,
+    command: Command,
+) -> bool {
+    match command {
+        Command::MetadataV2(_) => unreachable!("version checked before dispatch"),
+        Command::RunTask {
+            task_id,
+            config,
+            reply,
+        } => {
+            store.data_mut().config_json = config;
+            spec.arm_deadline(store);
+            match instance.call_run_task(&mut *store, &task_id) {
+                // Guest-reported failure: an orderly `err(string)`, not a
+                // trap — the instance is still healthy.
+                Ok(Err(guest_err)) => {
+                    let _ = reply.send(Err(guest_err));
+                    false
+                }
+                Ok(Ok(())) => {
+                    let _ = reply.send(Ok(()));
+                    false
+                }
+                Err(trap) => {
+                    let _ = reply.send(Err(format!("plugin call failed: {trap:#}")));
+                    true
+                }
+            }
+        }
+        Command::HandleRequest {
+            request,
+            config,
+            reply,
+            slot,
+        } => dispatch_request(spec, store, instance, &request, config, reply, slot),
+        Command::RemoteImages {
+            item,
+            config,
+            reply,
+        } => {
+            store.data_mut().config_json = config;
+            spec.arm_deadline(store);
+            match instance.call_remote_images(&mut *store, &item) {
+                Ok(outcome) => {
+                    let _ = reply.send(outcome);
+                    false
+                }
+                Err(trap) => {
+                    let _ = reply.send(Err(format!("plugin call failed: {trap:#}")));
+                    true
+                }
+            }
+        }
+        Command::ScanMedia {
+            item,
+            config,
+            reply,
+        } => dispatch_scan(spec, store, instance, &item, config, reply),
+        Command::MetadataLookup {
+            item,
+            provider_ids,
+            config,
+            reply,
+        } => {
+            store.data_mut().config_json = config;
+            spec.arm_deadline(store);
+            match instance.call_metadata_lookup(&mut *store, &item, &provider_ids) {
+                // An orderly guest err(string) leaves the instance healthy.
+                Ok(outcome) => {
+                    let _ = reply.send(outcome);
+                    false
+                }
+                Err(trap) => {
+                    let _ = reply.send(Err(format!("plugin call failed: {trap:#}")));
+                    true
+                }
+            }
+        }
+        Command::OnEvent { name, json, config } => {
+            store.data_mut().config_json = String::from(&*config);
+            spec.arm_deadline(store);
+            match instance.call_on_event(&mut *store, &name, &json) {
+                Ok(()) => false,
+                Err(trap) => {
+                    warn!(
+                        plugin = spec.plugin_name,
+                        event = name,
+                        error = %trap,
+                        "wasm plugin trapped handling an event"
+                    );
+                    true
+                }
+            }
         }
     }
 }
@@ -882,7 +960,7 @@ fn refuse(command: Command, plugin_name: &str) {
         Command::MetadataLookup { reply, .. } => {
             let _ = reply.send(Err(message));
         }
-        Command::OnEvent { .. } => {}
+        Command::OnEvent { .. } | Command::MetadataV2(_) => {}
     }
 }
 

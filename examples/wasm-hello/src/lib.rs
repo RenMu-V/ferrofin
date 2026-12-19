@@ -5,7 +5,7 @@
 
 wit_bindgen::generate!({
     // The single source of truth for the contract — the host's WIT file.
-    path: "../../crates/ferrofin-wasm/wit",
+    path: "../../crates/ferrofin-wasm/wit/ferrofin-plugin.wit",
     world: "plugin",
 });
 
@@ -170,8 +170,7 @@ impl Guest for HelloPlugin {
             TaskDescriptor {
                 id: "greet".to_owned(),
                 name: "Say hello".to_owned(),
-                description: "Logs the configured greeting plus the events seen so far."
-                    .to_owned(),
+                description: "Logs the configured greeting plus the events seen so far.".to_owned(),
                 category: "Examples".to_owned(),
             },
             TaskDescriptor {
@@ -227,9 +226,11 @@ impl Guest for HelloPlugin {
         // plugins would consult their database (via http-fetch) here.
         if item.kind == "Movie" && item.name.contains("Bunny") {
             return Ok(Some(MetadataResult {
-                overview: Some("A big rabbit deals with three tiny bullies. (Metadata \
+                overview: Some(
+                    "A big rabbit deals with three tiny bullies. (Metadata \
                                 contributed by the Hello Ferrofin WASM plugin.)"
-                    .to_owned()),
+                        .to_owned(),
+                ),
                 production_year: Some(2008),
                 community_rating: Some(7.9),
                 genres: vec!["Animation".to_owned(), "Short".to_owned()],

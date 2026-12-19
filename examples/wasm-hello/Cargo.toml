@@ -35,3 +35,7 @@ wit-bindgen = "0.63"
 opt-level = "s"
 lto = true
 strip = true
+
+[[example]]
+name = "metadata_v2"
+crate-type = ["cdylib"]
