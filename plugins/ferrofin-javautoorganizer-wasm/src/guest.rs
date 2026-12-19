@@ -1,0 +1,244 @@
+use crate::{item_number, migrate_config_json, watermark_spec, CatalogMetadata, Config, Engine, Response, Transport};
+
+wit_bindgen::generate!({
+    path: "wit/ferrofin-plugin-v0.6.wit",
+    world: "metadata-provider-v2",
+});
+
+use ferrofin::plugin::http;
+use ferrofin::plugin::metadata_v2::*;
+
+struct HostTransport;
+
+impl Transport for HostTransport {
+    fn get(&self, url: &str, credential_id: Option<&str>) -> Result<Response, String> {
+        let response = http::get(url, credential_id)?;
+        Ok(Response { status: response.status, body: response.body })
+    }
+
+    fn post_json(&self, url: &str, credential_id: Option<&str>, body: &[u8]) -> Result<Response, String> {
+        let body_json = std::str::from_utf8(body).map_err(|_| "JSON request body is not UTF-8".to_owned())?;
+        let response = http::post_json(url, credential_id, body_json)?;
+        Ok(Response { status: response.status, body: response.body })
+    }
+}
+
+struct JavautoOrganizer;
+
+impl Guest for JavautoOrganizer {
+    fn descriptor() -> PluginDescriptor {
+        PluginDescriptor {
+            id: "01cc53ec-c415-4108-bbd4-a684a9801a32".into(),
+            name: "JavautoOrganizer".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            description: "JAV metadata, artwork candidates, translation and watermark plans".into(),
+        }
+    }
+
+    fn default_config() -> String {
+        r#"{"Enabled":true,"TranslateEnabled":true,"OpenAICredentialId":"openai","OpenAIBaseUrl":"","OpenAIModel":"gpt-4o-mini","GoogleTranslateFallback":true,"GoogleTranslateBaseUrl":"https://translate.googleapis.com/translate_a/single","MetaTubeEnabled":false,"MetaTubeBaseUrl":"","MetaTubeCredentialId":"metatube","MetaTubeProviderFilter":"","WatermarkEnabled":true,"WatermarkText":"无码","WatermarkPosition":"top-left","WatermarkOpacity":0.85,"WatermarkMarginPixels":12,"SourceConfigs":{}}"#.into()
+    }
+
+    fn provider_info() -> Option<ProviderInfo> {
+        Some(ProviderInfo { name: "JavautoOrganizer".into(), supported_kinds: vec!["Movie".into(), "Video".into()] })
+    }
+
+    fn capabilities() -> CapabilityDeclaration {
+        let grants = [
+            ("https://javbus.com", vec!["javbus"]),
+            ("https://www.javbus.com", vec!["javbus"]),
+            ("https://javdb.com", vec!["javdb"]),
+            ("https://www.javdb.com", vec!["javdb"]),
+            ("https://r18.dev", vec!["r18dev"]),
+            ("https://api.openai.com", vec!["openai"]),
+            ("https://metatube", vec!["metatube"]),
+            ("https://pics.dmm.co.jp", Vec::new()),
+            ("https://c0.jdbstatic.com", Vec::new()),
+            ("https://translate.googleapis.com", Vec::new()),
+        ];
+        CapabilityDeclaration {
+            required: vec![
+                "metadata.identify.v1".into(),
+                "metadata.search.v1".into(),
+                "metadata.lookup.v2".into(),
+                "artwork.remote-candidates.v2".into(),
+                "artwork.processing.v1".into(),
+                "config.schema.v1".into(),
+                "config.migration.v1".into(),
+                "http.origin-credentials.v1".into(),
+            ],
+            optional: vec!["http.post-json.v1".into()],
+            http_origins: grants.into_iter().map(|(origin, ids)| HttpOriginGrant {
+                origin: origin.into(),
+                credential_ids: ids.into_iter().map(String::from).collect(),
+            }).collect(),
+        }
+    }
+
+    fn config_schema() -> ConfigSchema {
+        ConfigSchema {
+            version: 2,
+            json_schema: r#"{"type":"object","additionalProperties":true,"properties":{"Enabled":{"type":"boolean"},"TranslateEnabled":{"type":"boolean"},"OpenAICredentialId":{"const":"openai"},"OpenAIModel":{"type":"string","maxLength":128},"GoogleTranslateFallback":{"type":"boolean"},"MetaTubeEnabled":{"type":"boolean"},"MetaTubeBaseUrl":{"const":"https://metatube"},"MetaTubeCredentialId":{"const":"metatube"},"MetaTubeProviderFilter":{"type":"string","maxLength":512},"WatermarkEnabled":{"type":"boolean"},"WatermarkText":{"type":"string","maxLength":64},"WatermarkPosition":{"enum":["top-left","top-right","bottom-left","bottom-right","center"]},"WatermarkOpacity":{"type":"number","minimum":0,"maximum":1},"WatermarkMarginPixels":{"type":"integer","minimum":0,"maximum":256}}}"#.into(),
+        }
+    }
+
+    fn migrate_config(from_version: u32, config_json: String) -> Result<String, String> {
+        migrate_config_json(from_version, &config_json)
+    }
+
+    fn identify(context: LookupContext, config_json: String) -> Result<Vec<SearchResult>, String> {
+        let config = load_config(&config_json)?;
+        if !config.enabled { return Ok(Vec::new()); }
+        let Some(number) = number_from_context(&context) else { return Ok(Vec::new()); };
+        let Some(metadata) = Engine::new(HostTransport).scrape(&config, &number)? else { return Ok(Vec::new()); };
+        Ok(vec![to_search_result(&number, &metadata)])
+    }
+
+    fn search(request: SearchRequest, config_json: String) -> Result<Vec<SearchResult>, String> {
+        if !matches!(request.item_kind.as_str(), "Movie" | "Video") {
+            return Ok(Vec::new());
+        }
+        let provider_ids = request.provider_ids.iter().map(|id| (id.provider.clone(), id.id.clone())).collect::<Vec<_>>();
+        let Some(number) = item_number(request.title.as_deref().unwrap_or_default(), None, &provider_ids) else {
+            return Ok(Vec::new());
+        };
+        let config = load_config(&config_json)?;
+        if !config.enabled { return Ok(Vec::new()); }
+        let Some(metadata) = Engine::new(HostTransport).scrape(&config, &number)? else { return Ok(Vec::new()); };
+        Ok(vec![to_search_result(&number, &metadata)])
+    }
+
+    fn metadata_lookup_v2(context: LookupContext, config_json: String) -> Result<Option<MetadataResult>, String> {
+        if !matches!(context.item_kind.as_str(), "Movie" | "Video") {
+            return Ok(None);
+        }
+        let Some(number) = number_from_context(&context) else { return Ok(None); };
+        let config = load_config(&config_json)?;
+        if !config.enabled { return Ok(None); }
+        let Some(mut metadata) = Engine::new(HostTransport).scrape(&config, &number)? else { return Ok(None); };
+        if !metadata.has_descriptive_metadata() {
+            return Ok(None);
+        }
+        Engine::new(HostTransport).translate(&config, &mut metadata);
+        let language = if config.translate_enabled { Some("zh-CN".into()) } else { context.library.preferred_language };
+        Ok(Some(to_metadata_result(&number, metadata, language)))
+    }
+
+    fn artwork_candidates_v2(context: LookupContext, wanted: Vec<String>, config_json: String) -> Result<Vec<ArtworkCandidate>, String> {
+        if !matches!(context.item_kind.as_str(), "Movie" | "Video") {
+            return Ok(Vec::new());
+        }
+        let Some(number) = number_from_context(&context) else { return Ok(Vec::new()); };
+        let config = load_config(&config_json)?;
+        if !config.enabled { return Ok(Vec::new()); }
+        let Some(metadata) = Engine::new(HostTransport).scrape(&config, &number)? else { return Ok(Vec::new()); };
+        let wants_primary = wanted.is_empty() || wanted.iter().any(|kind| kind.eq_ignore_ascii_case("Primary"));
+        let wants_thumb = wanted.is_empty() || wanted.iter().any(|kind| kind.eq_ignore_ascii_case("Thumb"));
+        let processing = image_processing(&config);
+        let mut candidates = Vec::new();
+        if wants_primary && !metadata.poster_url.is_empty() {
+            candidates.push(ArtworkCandidate {
+                id: format!("{number}:primary"), kind: ImageKind::Primary, url: metadata.poster_url.clone(),
+                thumbnail_url: (!metadata.thumb_url.is_empty()).then_some(metadata.thumb_url.clone()),
+                width: None, height: None, language: Some("zh-CN".into()),
+                community_rating: None, vote_count: None, processing: processing.clone(),
+            });
+        }
+        if wants_thumb {
+            let url = if metadata.thumb_url.is_empty() { metadata.poster_url.clone() } else { metadata.thumb_url.clone() };
+            if !url.is_empty() {
+                candidates.push(ArtworkCandidate {
+                    id: format!("{number}:thumb"), kind: ImageKind::Thumb, url,
+                    thumbnail_url: None, width: None, height: None, language: Some("zh-CN".into()),
+                    community_rating: None, vote_count: None, processing,
+                });
+            }
+        }
+        Ok(candidates)
+    }
+}
+
+fn load_config(config_json: &str) -> Result<Config, String> {
+    if config_json.len() > 256 * 1024 {
+        return Err("plugin configuration exceeds its size limit".into());
+    }
+    serde_json::from_str(config_json).map_err(|_| "invalid JavautoOrganizer configuration".into())
+}
+
+fn number_from_context(context: &LookupContext) -> Option<String> {
+    let ids = context.provider_ids.iter().map(|id| (id.provider.clone(), id.id.clone())).collect::<Vec<_>>();
+    item_number(context.title.as_deref().unwrap_or_default(), context.filename.as_deref(), &ids)
+}
+
+fn to_provider_ids(metadata: &CatalogMetadata, number: &str) -> Vec<ProviderId> {
+    let mut ids = vec![ProviderId { provider: "JavautoOrganizer".into(), id: number.into() }];
+    for (provider, id) in &metadata.external_ids {
+        if !ids.iter().any(|item| item.provider == *provider && item.id == *id) {
+            ids.push(ProviderId { provider: provider.clone(), id: id.clone() });
+        }
+    }
+    ids
+}
+
+fn to_search_result(number: &str, metadata: &CatalogMetadata) -> SearchResult {
+    SearchResult {
+        title: if metadata.title.is_empty() { number.into() } else { metadata.title.clone() },
+        original_title: (!metadata.original_title.is_empty()).then_some(metadata.original_title.clone()),
+        sort_title: None,
+        year: metadata.release_date.get(..4).and_then(|year| year.parse().ok()),
+        premiere_date: (!metadata.release_date.is_empty()).then_some(metadata.release_date.clone()),
+        provider_ids: to_provider_ids(metadata, number),
+        result_language: Some("ja-JP".into()),
+        overview: (!metadata.overview.is_empty()).then_some(metadata.overview.clone()),
+        image_url: (!metadata.poster_url.is_empty()).then_some(metadata.poster_url.clone()),
+    }
+}
+
+fn to_metadata_result(number: &str, metadata: CatalogMetadata, language: Option<String>) -> MetadataResult {
+    let provider_ids = to_provider_ids(&metadata, number);
+    MetadataResult {
+        title: (!metadata.title.is_empty()).then_some(metadata.title),
+        original_title: (!metadata.original_title.is_empty()).then_some(metadata.original_title),
+        sort_title: None,
+        premiere_date: (!metadata.release_date.is_empty()).then_some(metadata.release_date.clone()),
+        result_language: language.or_else(|| Some("zh-CN".into())),
+        people: metadata.actors.into_iter().map(|person| Person {
+            name: person.name, kind: PersonKind::Actor, role: Some(person.role),
+            provider_ids: vec![],
+        }).collect(),
+        overview: (!metadata.overview.is_empty()).then_some(metadata.overview),
+        production_year: metadata.release_date.get(..4).and_then(|year| year.parse().ok()),
+        community_rating: None,
+        genres: metadata.genres,
+        provider_ids,
+        tagline: None,
+        studios: (!metadata.studio.is_empty()).then_some(metadata.studio).into_iter().collect(),
+        tags: (!metadata.series.is_empty()).then_some(metadata.series).into_iter().collect(),
+        official_rating: None,
+        end_date: None,
+    }
+}
+
+fn image_processing(config: &Config) -> Option<ImageProcessingPlan> {
+    let watermark = watermark_spec(config).map(|spec| Watermark {
+        text: spec.text,
+        rgba_overlay: None,
+        position: match spec.position {
+            crate::WatermarkPosition::TopRight => WatermarkPosition::TopRight,
+            crate::WatermarkPosition::BottomLeft => WatermarkPosition::BottomLeft,
+            crate::WatermarkPosition::BottomRight => WatermarkPosition::BottomRight,
+            crate::WatermarkPosition::Center => WatermarkPosition::Center,
+            crate::WatermarkPosition::TopLeft => WatermarkPosition::TopLeft,
+        },
+        opacity: spec.opacity,
+        margin_pixels: spec.margin_pixels,
+    });
+    Some(ImageProcessingPlan {
+        max_width: Some(1600),
+        max_height: Some(2400),
+        fit: ImageFit::SmartCrop,
+        watermark,
+    })
+}
+
+export!(JavautoOrganizer);
