@@ -96,11 +96,11 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            enabled: true, translate_enabled: true, openai_credential_id: "openai".into(),
+            enabled: true, translate_enabled: true, openai_credential_id: String::new(),
             openai_base_url: String::new(), openai_model: "gpt-4o-mini".into(),
             google_translate_fallback: true,
             google_translate_base_url: GOOGLE_TRANSLATE.into(), metatube_enabled: false,
-            metatube_base_url: METATUBE.into(), metatube_credential_id: "metatube".into(),
+            metatube_base_url: METATUBE.into(), metatube_credential_id: String::new(),
             metatube_provider_filter: String::new(), watermark_enabled: true,
             watermark_text: "无码".into(), watermark_position: "top-left".into(),
             watermark_opacity: 0.85, watermark_margin_pixels: 12,
@@ -184,11 +184,82 @@ impl Config {
     fn metatube_base(&self) -> Option<String> {
         let value = self.metatube_base_url.trim();
         if value.is_empty() { return Some(METATUBE.into()); }
+        let (scheme, authority_and_path) = value.split_once("://")?;
+        if !scheme.eq_ignore_ascii_case("https") { return None; }
+        if authority_and_path.contains('\\') { return None; }
+        let authority = authority_and_path.split(['/', '?', '#', '\\']).next()?;
+        if authority.contains('@') { return None; }
+        let raw_path = &authority_and_path[authority.len()..];
+        let raw_path = raw_path.split(['?', '#']).next().unwrap_or_default();
+        if !raw_path.is_empty() && !safe_service_path(raw_path) { return None; }
         let url = Url::parse(value).ok()?;
-        (url.as_str().trim_end_matches('/') == METATUBE).then_some(METATUBE.into())
+        if url.scheme() != "https"
+            || !url.host_str().is_some_and(|host| !host.is_empty())
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !safe_service_path(url.path())
+        {
+            return None;
+        }
+        Some(url.as_str().trim_end_matches('/').to_owned())
     }
-    fn metatube_credential(&self) -> Option<&str> {
-        (self.metatube_credential_id == "metatube").then_some("metatube")
+    fn metatube_credential(&self, base: &str) -> Option<&str> {
+        let url = Url::parse(base).ok()?;
+        let expected = if url.origin().ascii_serialization() == METATUBE {
+            "metatube"
+        } else {
+            "metatube-custom"
+        };
+        (self.metatube_credential_id == expected).then_some(expected)
+    }
+}
+
+fn safe_service_path(path: &str) -> bool {
+    if !path.starts_with('/') || path.chars().any(char::is_control) || path.contains('\\') {
+        return false;
+    }
+    let segments = path.split('/').skip(1).collect::<Vec<_>>();
+    for (index, segment) in segments.iter().enumerate() {
+        if segment.is_empty() && segments[index..].iter().any(|remaining| !remaining.is_empty()) {
+            return false;
+        }
+        if *segment == "." || *segment == ".." {
+            return false;
+        }
+        let lower = segment.to_ascii_lowercase();
+        let decoded_dots = lower.replace("%2e", ".");
+        if decoded_dots == "." || decoded_dots == ".." {
+            return false;
+        }
+        if lower.contains("%2f") || lower.contains("%5c") {
+            return false;
+        }
+        let bytes = lower.as_bytes();
+        let mut index = 0;
+        while index + 2 < bytes.len() {
+            if bytes[index] == b'%' {
+                if let (Some(high), Some(low)) = (hex_value(bytes[index + 1]), hex_value(bytes[index + 2])) {
+                    let decoded = high * 16 + low;
+                    if decoded < 0x20 || decoded == 0x7f {
+                        return false;
+                    }
+                    index += 3;
+                    continue;
+                }
+            }
+            index += 1;
+        }
+    }
+    true
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
     }
 }
 
@@ -203,7 +274,7 @@ pub fn migrate_config_json(from_version: u32, config_json: &str) -> Result<Strin
     object.remove("OpenAIAPIKey");
     object.remove("openai_api_key");
     if !object.contains_key("OpenAICredentialId") && !object.contains_key("openai_credential_id") {
-        object.insert("OpenAICredentialId".into(), "openai".into());
+        object.insert("OpenAICredentialId".into(), "".into());
     }
     serde_json::to_string(&value).map_err(|_| "configuration serialization failed".into())
 }
@@ -470,24 +541,33 @@ impl<T: Transport> Engine<T> {
     }
     fn scrape_metatube(&self, config: &Config, number: &str) -> Result<Option<CatalogMetadata>, String> {
         let Some(base) = config.metatube_base() else { return Err("invalid MetaTube origin".into()); };
+        let base_origin = Url::parse(&base)
+            .map_err(|_| "invalid MetaTube URL".to_owned())?
+            .origin()
+            .ascii_serialization();
         let providers = provider_filter(&config.metatube_provider_filter);
         let mut url = Url::parse(&format!("{base}/v1/movies/search")).map_err(|_| "invalid MetaTube URL".to_owned())?;
         url.query_pairs_mut().append_pair("q", number).append_pair("fallback", "true");
         if !providers.is_empty() { url.query_pairs_mut().append_pair("provider", &providers.join(",")); }
-        let Some(search) = self.fetch_retry(url.as_str(), config.metatube_credential(), 1)? else { return Ok(None); };
+        let credential = config.metatube_credential(&base);
+        let Some(search) = self.fetch_retry(url.as_str(), credential, 1)? else { return Ok(None); };
         let value: Value = serde_json::from_slice(&search.body).map_err(|_| "invalid MetaTube JSON".to_owned())?;
         let payload = metatube_data(&value, "search")?;
         let Some(hit) = payload.as_array().and_then(|items| items.iter().find(|item| item_number_from_value(item).as_deref() == Some(number))) else { return Ok(None); };
         let provider = value_text(hit, &["provider", "source"]).unwrap_or_else(|| "javbus".into());
         let id = value_text(hit, &["id", "movie_id"]).ok_or_else(|| "MetaTube result has no id".to_owned())?;
         let detail_url = format!("{base}/v1/movies/{}/{}?lazy=true", path_part(&provider), path_part(&id));
-        let Some(detail) = self.fetch_retry(&detail_url, config.metatube_credential(), 1)? else { return Ok(None); };
+        let Some(detail) = self.fetch_retry(&detail_url, credential, 1)? else { return Ok(None); };
         let detail: Value = serde_json::from_slice(&detail.body).map_err(|_| "invalid MetaTube detail JSON".to_owned())?;
         let object = metatube_data(&detail, "detail")?;
-        let poster = image_value(object, &["poster", "poster_url", "image", "image_url"]).unwrap_or_else(|| meta_image_url(&base, "primary", &provider, &id));
-        let thumb = image_value(object, &["thumb", "thumb_url", "thumbnail_url"]).unwrap_or_else(|| meta_image_url(&base, "thumb", &provider, &id));
-        let backdrop = image_value(object, &["backdrop", "backdrop_url"]).unwrap_or_else(|| meta_image_url(&base, "backdrop", &provider, &id));
-        let preview = image_value(object, &["preview", "preview_url", "thumbnail", "thumbnail_url"]).unwrap_or_else(|| thumb.clone());
+        let poster = metatube_image_value(object, &["poster", "poster_url", "image", "image_url"], &base_origin)
+            .unwrap_or_else(|| meta_image_url(&base, "primary", &provider, &id));
+        let thumb = metatube_image_value(object, &["thumb", "thumb_url", "thumbnail_url"], &base_origin)
+            .unwrap_or_else(|| meta_image_url(&base, "thumb", &provider, &id));
+        let backdrop = metatube_image_value(object, &["backdrop", "backdrop_url"], &base_origin)
+            .unwrap_or_else(|| meta_image_url(&base, "backdrop", &provider, &id));
+        let preview = metatube_image_value(object, &["preview", "preview_url", "thumbnail", "thumbnail_url"], &base_origin)
+            .unwrap_or_else(|| thumb.clone());
         Ok(Some(CatalogMetadata { number: number.into(), title: value_text(object, &["title", "name"]).unwrap_or_default(), original_title: value_text(object, &["original_title", "originalTitle"]).unwrap_or_default(), overview: value_text(object, &["overview", "plot", "description"]).unwrap_or_default(), release_date: value_text(object, &["release_date", "premiere_date", "releaseDate"]).unwrap_or_default(), studio: value_text(object, &["studio", "maker"]).unwrap_or_default(), series: value_text(object, &["series"]).unwrap_or_default(), genres: value_list(object, &["genres", "tags"]), actors: value_list(object, &["actors", "cast"]).into_iter().map(|name| PersonRecord { name, role: "Actor".into() }).collect(), source_language: value_text(object, &["language", "original_language", "originalLanguage"]), external_ids: vec![("MetaTube".into(), format!("{provider}:{id}"))], poster_url: poster, thumb_url: thumb, backdrop_url: backdrop, preview_url: preview }))
     }
     pub fn translate(&self, config: &Config, metadata: &mut CatalogMetadata) -> TranslationOutcome {
@@ -577,7 +657,33 @@ pub fn is_allowed_public_url(url: &Url) -> bool { if url.scheme() != "https" || 
 pub fn is_allowed_image_url(url: &Url) -> bool { is_allowed_public_url(url) && ["javbus.com", "www.javbus.com", "javdb.com", "www.javdb.com", "pics.dmm.co.jp", "c0.jdbstatic.com", "metatube"].iter().any(|host| url.host_str().is_some_and(|value| value.eq_ignore_ascii_case(host))) }
 fn value_text(value: &Value, keys: &[&str]) -> Option<String> { keys.iter().find_map(|key| value.get(key)).and_then(|value| value.as_str().map(|value| text_content(value, MAX_TEXT_BYTES)).or_else(|| value.as_i64().map(|value| value.to_string()))) }
 fn value_list(value: &Value, keys: &[&str]) -> Vec<String> { keys.iter().find_map(|key| value.get(key).and_then(Value::as_array)).map(|items| items.iter().take(MAX_LIST_ITEMS).filter_map(|item| item.as_str().map(|value| text_content(value, 512)).or_else(|| item.get("name").and_then(Value::as_str).map(|value| text_content(value, 512)))).filter(|value| !value.is_empty()).collect()).unwrap_or_default() }
-fn image_value(value: &Value, keys: &[&str]) -> Option<String> { value_text(value, keys).filter(|value| Url::parse(value).ok().is_some_and(|url| is_allowed_image_url(&url))) }
+fn metatube_image_value(value: &Value, keys: &[&str], base_origin: &str) -> Option<String> {
+    value_text(value, keys).filter(|value| {
+        Url::parse(value).ok().is_some_and(|url| {
+            if url.scheme() != "https"
+                || !url.host_str().is_some_and(|host| !host.is_empty())
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url_has_userinfo(value)
+                || url.query().is_some()
+                || url.fragment().is_some()
+            {
+                return false;
+            }
+            is_allowed_image_url(&url) || url.origin().ascii_serialization() == base_origin
+        })
+    })
+}
+fn url_has_userinfo(value: &str) -> bool {
+    value
+        .split_once("://")
+        .and_then(|(_, authority_and_path)| {
+            authority_and_path
+                .split(['/', '?', '#', '\\'])
+                .next()
+        })
+        .is_some_and(|authority| authority.contains('@'))
+}
 fn item_number_from_value(value: &Value) -> Option<String> { ["number", "dvd_id", "code", "source_id"].iter().find_map(|key| value.get(key).and_then(Value::as_str).and_then(extract_number)) }
 fn path_part(value: &str) -> String { url::form_urlencoded::byte_serialize(value.as_bytes()).collect() }
 fn metatube_data<'a>(value: &'a Value, operation: &str) -> Result<&'a Value, String> {

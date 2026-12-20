@@ -88,6 +88,128 @@ async fn saved_nfos_keep_ordinary_file_permissions() {
     assert_eq!(mode(&fresh_nfo), umask_mode, "a new NFO honours the umask");
 }
 
+#[tokio::test]
+async fn strm_nfo_and_uploaded_image_stay_in_the_internal_item_folder() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    for d in ["config", "data", "cache"] {
+        std::fs::create_dir_all(temp.path().join(d)).expect("dir");
+    }
+    let movies = temp.path().join("movies");
+    let movie_dir = movies.join("Streamed Film (2002)");
+    std::fs::create_dir_all(&movie_dir).expect("movie dir");
+    let strm = movie_dir.join("Streamed Film (2002).strm");
+    std::fs::write(&strm, "https://example.invalid/streamed-film.mkv").expect("strm file");
+
+    let (_wired, router, token) = scanned_server(temp.path(), &movies).await;
+    let items = json_of(
+        call(
+            &router,
+            "GET",
+            "/Items?recursive=true&includeItemTypes=Movie",
+            Some(&token),
+            None,
+        )
+        .await,
+    );
+    let items = items["Items"].as_array().expect("Items");
+    assert_eq!(items.len(), 1, "the test library has one movie");
+    let id = items[0]["Id"].as_str().expect("id");
+    let item_id = uuid::Uuid::parse_str(id).expect("UUID id");
+    let id_n = item_id.simple().to_string();
+    let internal_item_dir = temp
+        .path()
+        .join("data/metadata/library")
+        .join(&id_n[..2])
+        .join(id_n);
+    std::fs::create_dir_all(&internal_item_dir).expect("internal item dir");
+    std::fs::write(
+        internal_item_dir.join("movie.nfo"),
+        r#"<movie><title>Old internal title</title><setting enabled="true" /></movie>"#,
+    )
+    .expect("existing internal NFO");
+    let (status, body) = call(
+        &router,
+        "POST",
+        &format!("/Items/{id}"),
+        Some(&token),
+        Some(json!({
+            "Name": "Edited Stream Film",
+            "Overview": "The streamed film has a fresh overview."
+        })),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+
+    let nfo = internal_item_dir.join("movie.nfo");
+    let text = std::fs::read_to_string(&nfo).expect("internal NFO");
+    assert!(text.contains("<title>Edited Stream Film</title>"), "{text}");
+    assert!(
+        text.contains("<plot>The streamed film has a fresh overview.</plot>"),
+        "{text}"
+    );
+    assert!(text.contains(r#"<setting enabled="true" />"#), "{text}");
+
+    // Neither the movie-folder path nor either file-adjacent STRM spelling is
+    // a destination for the NFO.
+    assert!(!movie_dir.join("movie.nfo").exists());
+    assert!(!movie_dir.join("Streamed Film (2002).strm.nfo").exists());
+    assert!(!strm.with_extension("nfo").exists());
+    let adjacent_nfos: Vec<_> = std::fs::read_dir(&movie_dir)
+        .expect("movie dir")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("nfo"))
+        })
+        .collect();
+    assert!(adjacent_nfos.is_empty(), "NFO sidecar was created");
+
+    let png = concat!(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/",
+        "x8AAwMCAO+/mUkAAAAASUVORK5CYII=",
+    );
+    let (status, body) = call_raw(
+        &router,
+        "POST",
+        &format!("/Items/{id}/Images/Primary"),
+        &token,
+        "image/png",
+        png,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(internal_item_dir.join("poster.png").is_file());
+    let adjacent_images: Vec<_> = std::fs::read_dir(&movie_dir)
+        .expect("movie dir")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    ["jpg", "jpeg", "png", "webp", "gif"]
+                        .iter()
+                        .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+                })
+        })
+        .collect();
+    assert!(adjacent_images.is_empty(), "image escaped internal storage");
+}
+
 /// Boots the server on `root`, adds `movies` as a library that saves NFOs,
 /// scans it, and signs in: the app (kept alive), the router and a token.
 async fn scanned_server(
@@ -185,6 +307,34 @@ async fn call(
             .expect("request"),
         None => req.body(Body::empty()).expect("request"),
     };
+    let res = router.clone().oneshot(req).await.expect("response");
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    (status, bytes)
+}
+
+/// Sends a request with a raw text body and explicit content type.
+async fn call_raw(
+    router: &axum::Router,
+    method: &str,
+    uri: &str,
+    token: &str,
+    content_type: &str,
+    body: &str,
+) -> (StatusCode, Bytes) {
+    let ident = r#"Client="test", Device="d", DeviceId="nfo-mode", Version="1""#;
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(
+            header::AUTHORIZATION,
+            format!(r#"MediaBrowser Token="{token}", {ident}"#),
+        )
+        .header(header::CONTENT_TYPE, content_type)
+        .body(Body::from(body.to_owned()))
+        .expect("request");
     let res = router.clone().oneshot(req).await.expect("response");
     let status = res.status();
     let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)

@@ -36,7 +36,7 @@ impl Guest for JavautoOrganizer {
     }
 
     fn default_config() -> String {
-        r#"{"Enabled":true,"TranslateEnabled":true,"OpenAICredentialId":"openai","OpenAIBaseUrl":"","OpenAIModel":"gpt-4o-mini","GoogleTranslateFallback":true,"GoogleTranslateBaseUrl":"https://translate.googleapis.com/translate_a/single","MetaTubeEnabled":false,"MetaTubeBaseUrl":"https://metatube","MetaTubeCredentialId":"metatube","MetaTubeProviderFilter":"","WatermarkEnabled":true,"WatermarkText":"无码","WatermarkPosition":"top-left","WatermarkOpacity":0.85,"WatermarkMarginPixels":12,"SourceConfigs":{}}"#.into()
+        r#"{"Enabled":true,"TranslateEnabled":true,"OpenAICredentialId":"","OpenAIBaseUrl":"","OpenAIModel":"gpt-4o-mini","GoogleTranslateFallback":true,"GoogleTranslateBaseUrl":"https://translate.googleapis.com/translate_a/single","MetaTubeEnabled":false,"MetaTubeBaseUrl":"https://metatube","MetaTubeCredentialId":"","MetaTubeProviderFilter":"","WatermarkEnabled":true,"WatermarkText":"无码","WatermarkPosition":"top-left","WatermarkOpacity":0.85,"WatermarkMarginPixels":12,"SourceConfigs":{}}"#.into()
     }
 
     fn config_pages() -> Vec<ConfigPage> {
@@ -87,7 +87,7 @@ impl Guest for JavautoOrganizer {
                     "GoogleTranslateBaseUrl":{"type":"string"},
                     "MetaTubeEnabled":{"type":"boolean"},
                     "MetaTubeBaseUrl":{"type":"string"},
-                    "MetaTubeCredentialId":{"enum":["","metatube"]},
+                    "MetaTubeCredentialId":{"enum":["","metatube","metatube-custom"]},
                     "MetaTubeProviderFilter":{"type":"string","maxLength":512},
                     "WatermarkEnabled":{"type":"boolean"},
                     "WatermarkText":{"type":"string","maxLength":64},

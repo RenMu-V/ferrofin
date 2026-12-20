@@ -218,10 +218,159 @@ fn alternate_origin_without_a_private_credential_can_scrape_anonymously() {
     assert_eq!(requests[0].1, None);
 }
 
+const METATUBE_SEARCH_JSON: &[u8] = br#"{"data":[{"number":"ABP-123","provider":"javdb","id":"movie-123"}]}"#;
+const METATUBE_DETAIL_JSON: &[u8] = br#"{"data":{"number":"ABP-123","title":"MetaTube title"}}"#;
+
+fn metatube_only_config(base_url: &str, credential_id: &str) -> Config {
+    let mut config = Config::default();
+    config.metatube_enabled = true;
+    config.metatube_base_url = base_url.into();
+    config.metatube_credential_id = credential_id.into();
+    for source in ["javbus", "javdb", "r18dev"] {
+        config.source_configs.insert(source.into(), SourceConfig {
+            enabled: Some(false),
+            ..Default::default()
+        });
+    }
+    config
+}
+
+fn metatube_fixture_transport(base: &str) -> MockTransport {
+    metatube_fixture_transport_with_detail(base, METATUBE_DETAIL_JSON)
+}
+
+fn metatube_fixture_transport_with_detail(base: &str, detail: &[u8]) -> MockTransport {
+    MockTransport {
+        get_routes: vec![
+            (format!("{base}/v1/movies/search?"), Response {
+                status: 200,
+                body: METATUBE_SEARCH_JSON.to_vec(),
+            }),
+            (format!("{base}/v1/movies/javdb/movie-123?lazy=true"), Response {
+                status: 200,
+                body: detail.to_vec(),
+            }),
+        ],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn metatube_default_origin_keeps_existing_paths_and_uses_only_matching_id() {
+    const DETAIL: &[u8] = br#"{"data":{"number":"ABP-123","title":"MetaTube title","poster":"https://metatube/poster.jpg","thumb":"https://metatube/thumb.jpg"}}"#;
+    let config = metatube_only_config(METATUBE, "metatube");
+    let engine = Engine::new(metatube_fixture_transport_with_detail(METATUBE, DETAIL));
+    let metadata = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+    assert_eq!(metadata.title, "MetaTube title");
+    assert_eq!(metadata.poster_url, "https://metatube/poster.jpg");
+    assert_eq!(metadata.thumb_url, "https://metatube/thumb.jpg");
+    let requests = recorded_requests(&engine);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].0, "https://metatube/v1/movies/search?q=ABP-123&fallback=true");
+    assert_eq!(requests[1].0, "https://metatube/v1/movies/javdb/movie-123?lazy=true");
+    assert!(requests.iter().all(|request| request.1.as_deref() == Some("metatube")));
+
+    let config = metatube_only_config(METATUBE, "");
+    let engine = Engine::new(metatube_fixture_transport(METATUBE));
+    assert!(engine.scrape(&config, "ABP-123").unwrap().is_some());
+    assert!(recorded_requests(&engine).iter().all(|request| request.1.is_none()));
+}
+
+#[test]
+fn custom_metatube_same_origin_images_survive_and_unsafe_or_external_images_fall_back() {
+    const BASE: &str = "https://catalog.example:8443/tenant/metatube";
+    const DETAIL: &[u8] = br#"{"data":{"number":"ABP-123","title":"MetaTube custom","poster":"https://catalog.example:8443/covers/poster.jpg","thumb":"https://catalog.example:8443/covers/thumb.jpg","backdrop":"https://third-party.invalid/backdrop.jpg","preview":"https://catalog.example:8443/covers/preview.jpg?token=ignored"}}"#;
+    let config = metatube_only_config("https://catalog.example:8443/tenant/metatube/", "metatube-custom");
+    let engine = Engine::new(metatube_fixture_transport_with_detail(BASE, DETAIL));
+    let metadata = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+
+    assert_eq!(metadata.poster_url, "https://catalog.example:8443/covers/poster.jpg");
+    assert_eq!(metadata.thumb_url, "https://catalog.example:8443/covers/thumb.jpg");
+    assert_eq!(metadata.backdrop_url, format!("{BASE}/v1/images/backdrop/javdb/movie-123?url=&ratio=&pos=&auto=true&badge=&quality=90"));
+    assert_eq!(metadata.preview_url, metadata.thumb_url, "query-bearing response URLs are rejected");
+
+    let requests = recorded_requests(&engine);
+    assert_eq!(requests.len(), 2, "artwork URLs are returned for anonymous host downloads");
+    assert!(requests.iter().all(|request| request.1.as_deref() == Some("metatube-custom")));
+}
+
+#[test]
+fn custom_metatube_image_origin_override_rejects_unsafe_urls() {
+    const BASE_ORIGIN: &str = "https://catalog.example:8443";
+    for value in [
+        "http://catalog.example:8443/poster.jpg",
+        "https://user@catalog.example:8443/poster.jpg",
+        "https://@catalog.example:8443/poster.jpg",
+        "https://catalog.example:8443/poster.jpg?token=secret",
+        "https://catalog.example:8443/poster.jpg#fragment",
+        "https://other.example:8443/poster.jpg",
+    ] {
+        let data = serde_json::json!({"poster": value});
+        assert!(metatube_image_value(&data, &["poster"], BASE_ORIGIN).is_none(), "accepted {value}");
+    }
+}
+
+#[test]
+fn custom_metatube_origin_and_path_prefix_use_custom_id_on_each_request() {
+    let base = "https://catalog.example:8443/tenant/metatube";
+    let config = metatube_only_config("https://catalog.example:8443/tenant/metatube///", "metatube-custom");
+    assert_eq!(config.metatube_base().as_deref(), Some(base));
+    let engine = Engine::new(metatube_fixture_transport(base));
+    assert!(engine.scrape(&config, "ABP-123").unwrap().is_some());
+    let requests = recorded_requests(&engine);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].0, format!("{base}/v1/movies/search?q=ABP-123&fallback=true"));
+    assert_eq!(requests[1].0, format!("{base}/v1/movies/javdb/movie-123?lazy=true"));
+    assert!(requests.iter().all(|request| request.1.as_deref() == Some("metatube-custom")));
+}
+
+#[test]
+fn metatube_mismatched_or_unknown_credential_ids_fall_back_to_anonymous() {
+    for (base, id) in [
+        (METATUBE, "metatube-custom"),
+        ("https://catalog.example/mt", "metatube"),
+        ("https://catalog.example/mt", "openai"),
+    ] {
+        let config = metatube_only_config(base, id);
+        let engine = Engine::new(metatube_fixture_transport(config.metatube_base().as_deref().unwrap()));
+        assert!(engine.scrape(&config, "ABP-123").unwrap().is_some());
+        assert!(recorded_requests(&engine).iter().all(|request| request.1.is_none()), "unexpected credential id {id}");
+    }
+}
+
+#[test]
+fn metatube_rejects_unsafe_service_bases_without_echoing_userinfo() {
+    for value in [
+        "http://catalog.example/mt",
+        "https://user@catalog.example/mt",
+        "https://@catalog.example/mt",
+        "https://catalog.example/mt?token=secret",
+        "https://catalog.example/mt#fragment",
+        "https://",
+        "https://catalog.example/mt//nested",
+        "https://catalog.example/mt/../admin",
+        "https://catalog.example/mt/%2e%2e/admin",
+        "https://catalog.example/mt/%2fadmin",
+    ] {
+        let config = metatube_only_config(value, "metatube-custom");
+        assert!(config.metatube_base().is_none(), "accepted unsafe base {value}");
+    }
+    for value in ["https://catalog.example:9443/mt/", "https://metatube/prefix/"] {
+        let config = metatube_only_config(value, "");
+        assert!(config.metatube_base().is_some(), "rejected safe base {value}");
+    }
+
+    let config = metatube_only_config("https://user@catalog.example/mt", "metatube-custom");
+    let error = Engine::new(MockTransport::default()).scrape(&config, "ABP-123").unwrap_err();
+    assert!(!error.contains("user@catalog.example"));
+    assert!(error.contains("invalid MetaTube origin"));
+}
+
 #[test]
 fn metatube_transport_errors_are_sanitized_and_not_retried() {
     let mut config = Config::default();
     config.metatube_enabled = true;
+    config.metatube_credential_id = "metatube".into();
     for source in ["javbus", "javdb", "r18dev"] {
         config.source_configs.insert(source.into(), SourceConfig { enabled: Some(false), ..Default::default() });
     }
@@ -259,9 +408,30 @@ fn openai_compatible_post_uses_credential_reference_and_translates_fields() {
     };
     let engine = Engine::new(transport);
     let mut translated = metadata;
-    engine.translate(&Config { google_translate_fallback: false, ..Default::default() }, &mut translated);
+    engine.translate(&Config {
+        openai_credential_id: "openai".into(),
+        google_translate_fallback: false,
+        ..Default::default()
+    }, &mut translated);
     assert_eq!(translated.overview, "简体简介");
     assert_eq!(translated.genres, ["剧情"]);
+    let requests = recorded_requests(&engine);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].1.as_deref(), Some("openai"));
+}
+
+#[test]
+fn openai_without_a_configured_token_does_not_send_a_credential_id() {
+    let engine = Engine::new(MockTransport::default());
+    let mut metadata = CatalogMetadata {
+        overview: "Japanese synopsis".into(),
+        ..Default::default()
+    };
+    engine.translate(&Config {
+        google_translate_fallback: false,
+        ..Default::default()
+    }, &mut metadata);
+    assert!(recorded_requests(&engine).is_empty());
 }
 
 #[test]
@@ -279,10 +449,11 @@ fn provider_filter_is_sorted_and_deduplicated() {
 }
 
 #[test]
-fn migration_drops_legacy_openai_secret_and_keeps_credential_reference() {
+fn migration_drops_legacy_openai_secret_and_defaults_to_anonymous() {
     let migrated = migrate_config_json(1, r#"{"OpenAIAPIKey":"secret"}"#).unwrap();
     assert!(!migrated.contains("secret"));
-    assert!(migrated.contains("OpenAICredentialId"));
+    let migrated: serde_json::Value = serde_json::from_str(&migrated).unwrap();
+    assert_eq!(migrated["OpenAICredentialId"], "");
 }
 
 #[test]
@@ -325,14 +496,15 @@ fn dashboard_configuration_page_uses_grouped_form_and_never_exposes_legacy_secre
     assert!(page.contains("function mergedSources(config)"));
     assert!(page.contains("function mergeUnknownFields(primary, secondary)"));
     assert!(page.contains("function dictionary() { return Object.create(null); }"));
-    assert!(page.contains("function normalizeOpenAICredentialId(value)"));
-    assert!(page.contains("function readOpenAICredentialId(node)"));
+    assert!(page.contains("id=\"OpenAIToken\" type=\"password\" autocomplete=\"new-password\""));
+    assert!(page.contains("id=\"OpenAIClear\" type=\"checkbox\""));
+    assert!(page.contains("saved.OpenAICredentialId = '';"));
     assert!(page.contains("function readNumber(node, fallback, minimum, maximum, integer, label)"));
     assert!(page.contains("function readSourceBaseUrl(node, name)"));
     assert!(page.contains("readNumber(node, defaults[key], 0, 256, true, '水印边距')"));
     assert!(page.contains("id=\"WatermarkMarginPixels\" type=\"number\" min=\"0\" max=\"256\""));
     assert!(!page.contains("id=\"WatermarkMarginPixels\" type=\"number\" min=\"0\" max=\"512\""));
-    assert!(!page.contains("type=\"password\""));
+    assert!(page.contains("id=\"MetaTubeToken\" type=\"password\" autocomplete=\"new-password\""));
 }
 
 #[test]
@@ -345,6 +517,7 @@ fn guest_defaults_and_schema_match_runtime_configuration() {
     assert_eq!(defaults["Enabled"], config.enabled);
     assert_eq!(defaults["TranslateEnabled"], config.translate_enabled);
     assert_eq!(defaults["OpenAICredentialId"].as_str(), Some(config.openai_credential_id.as_str()));
+    assert_eq!(config.openai_credential_id, "", "OpenAI must be anonymous until a token is configured");
     assert_eq!(defaults["OpenAIBaseUrl"].as_str(), Some(config.openai_base_url.as_str()));
     assert_eq!(defaults["OpenAIModel"].as_str(), Some(config.openai_model.as_str()));
     assert_eq!(defaults["GoogleTranslateFallback"], config.google_translate_fallback);
@@ -352,6 +525,7 @@ fn guest_defaults_and_schema_match_runtime_configuration() {
     assert_eq!(defaults["MetaTubeEnabled"], config.metatube_enabled);
     assert_eq!(defaults["MetaTubeBaseUrl"].as_str(), Some(config.metatube_base_url.as_str()));
     assert_eq!(defaults["MetaTubeCredentialId"].as_str(), Some(config.metatube_credential_id.as_str()));
+    assert_eq!(config.metatube_credential_id, "", "MetaTube must be anonymous until a token is configured");
     assert_eq!(defaults["MetaTubeProviderFilter"].as_str(), Some(config.metatube_provider_filter.as_str()));
     assert_eq!(defaults["WatermarkEnabled"], config.watermark_enabled);
     assert_eq!(defaults["WatermarkText"].as_str(), Some(config.watermark_text.as_str()));
@@ -368,7 +542,7 @@ fn guest_defaults_and_schema_match_runtime_configuration() {
     assert_eq!(schema["properties"]["OpenAIBaseUrl"]["type"], "string");
     assert_eq!(schema["properties"]["GoogleTranslateBaseUrl"]["type"], "string");
     assert_eq!(schema["properties"]["MetaTubeBaseUrl"]["type"], "string");
-    assert_eq!(schema["properties"]["MetaTubeCredentialId"]["enum"], serde_json::json!(["", "metatube"]));
+    assert_eq!(schema["properties"]["MetaTubeCredentialId"]["enum"], serde_json::json!(["", "metatube", "metatube-custom"]));
     assert_eq!(schema["properties"]["WatermarkOpacity"]["minimum"], 0);
     assert_eq!(schema["properties"]["WatermarkOpacity"]["maximum"], 1);
     assert_eq!(schema["properties"]["WatermarkMarginPixels"]["minimum"], 0);

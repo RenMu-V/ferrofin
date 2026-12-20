@@ -6,7 +6,7 @@ pub(crate) mod paths;
 mod policy;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 use ferrofin_db::entities::base_items::{BaseItemEntity, PeopleEntity};
@@ -94,7 +94,7 @@ pub struct NfoSaver {
     users: Option<(Arc<dyn UserManager>, Arc<dyn UserDataManager>)>,
     localization: Option<Arc<dyn LocalizationManager>>,
     locks: SaveLocks,
-    /// Brackets the files written beside the media (`ILibraryMonitor`).
+    /// Brackets each NFO destination (`ILibraryMonitor`).
     /// `None` in unit tests.
     self_writes: Option<Arc<dyn SelfWriteGuard>>,
     /// The saved `xbmcmetadata` options as `GetNfoConfiguration()` reads
@@ -182,16 +182,19 @@ impl NfoSaver {
         read: &BaseItemEntity,
         update: ItemUpdateType,
     ) -> Result<(), ServiceError> {
-        let Some(path) = policy::save_path(read) else {
+        let Some(sidecar_path) = policy::save_path(read) else {
             return Ok(());
         };
         // `IsSaverEnabledForItem` asks the saver first (`saver.IsEnabledFor(
         // item, updateType)`, `ProviderManager.cs:868`), and no option makes it
         // write what the update type refuses: a scan's `MetadataImport` of
         // anything but a season with its `season.nfo`.
-        if policy::kind(read).is_some_and(|kind| policy::update_refused(kind, update, &path)) {
+        if policy::kind(read)
+            .is_some_and(|kind| policy::update_refused(kind, update, &sidecar_path))
+        {
             return Ok(());
         }
+        let path = self.output_path(item_id, read, sidecar_path.clone());
         let lock = {
             let mut locks = self
                 .locks
@@ -210,7 +213,14 @@ impl NfoSaver {
         let Some(row) = self.items.retrieve_item(item_id).await? else {
             return Ok(());
         };
-        if policy::save_path(&row).as_ref() != Some(&path) {
+        let Some(current_sidecar_path) = policy::save_path(&row) else {
+            return Err(ServiceError::backend(
+                "item path changed while waiting to save NFO",
+            ));
+        };
+        if current_sidecar_path != sidecar_path
+            || self.output_path(item_id, &row, current_sidecar_path) != path
+        {
             return Err(ServiceError::backend(
                 "item path changed while waiting to save NFO",
             ));
@@ -239,12 +249,45 @@ impl NfoSaver {
             kind,
             update,
             options.save_image_paths_in_nfo,
-            &path,
+            &sidecar_path,
         ) {
             return Ok(());
         }
         self.write_document(item_id, &row, &options, &server.path_substitutions, path)
             .await
+    }
+
+    /// Movie and generic Video `.strm` items cannot keep metadata beside
+    /// their media mount. Their NFO shares the item's canonical internal art
+    /// directory, where the image saver persists plugin and uploaded artwork.
+    fn output_path(
+        &self,
+        item_id: Uuid,
+        row: &BaseItemEntity,
+        sidecar_path: PathBuf,
+    ) -> PathBuf {
+        let is_strm_video = matches!(
+            policy::kind(row),
+            Some(NfoItemKind::Movie | NfoItemKind::Video)
+        )
+            && row
+                .path
+                .as_deref()
+                .is_some_and(|path| {
+                    Path::new(path)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("strm"))
+                });
+        if !is_strm_video {
+            return sidecar_path;
+        }
+        let metadata_library = PathBuf::from(
+            self.configuration
+                .application_paths()
+                .internal_metadata_path(),
+        )
+        .join("library");
+        crate::local_images::own_art_dir(&metadata_library, item_id).join("movie.nfo")
     }
 
     async fn write_document(
