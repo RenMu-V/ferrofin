@@ -176,6 +176,7 @@ impl PluginConfigSchema {
     }
 }
 
+#[allow(clippy::needless_pass_by_value, clippy::too_many_lines)]
 fn validate_config_value(
     schema: &serde_json::Value,
     value: &serde_json::Value,
@@ -220,13 +221,12 @@ fn validate_config_value(
                 }
             }
             let properties = schema.get("properties").and_then(Value::as_object);
-            if schema.get("additionalProperties").and_then(Value::as_bool) == Some(false) {
-                if let Some(unknown) = object
+            if schema.get("additionalProperties").and_then(Value::as_bool) == Some(false)
+                && let Some(unknown) = object
                     .keys()
                     .find(|key| properties.is_none_or(|known| !known.contains_key(*key)))
-                {
-                    return Err(format!("{path}.{unknown} is not allowed"));
-                }
+            {
+                return Err(format!("{path}.{unknown} is not allowed"));
             }
             if let Some(properties) = properties {
                 for (key, child) in object {
