@@ -11,7 +11,6 @@ use ferrofin_traits::{
     error::ServiceError,
     library::VirtualFolderManager,
     options::ItemImageInfo,
-    persistence::ItemPersistenceService,
     providers::{DynamicMetadataLookup, DynamicMetadataProvider},
 };
 use uuid::Uuid;

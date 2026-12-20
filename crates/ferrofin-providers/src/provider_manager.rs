@@ -17437,7 +17437,7 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl ferrofin_traits::providers::DynamicMetadataProvider for ChooserArtwork {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "ChooserArtwork"
         }
         fn library_gated(&self) -> bool {
@@ -17526,12 +17526,12 @@ mod tests {
         // The fixture returns a Japanese poster. The default English
         // query hides it, and Choose Image's all-languages toggle reveals it.
         let mut query = RemoteImageQuery::new("ChooserArtwork".to_owned());
-        assert!(
+        assert_eq!(
             manager
                 .get_available_remote_images(item_id, &query)
                 .await
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            Vec::new()
         );
         query.include_all_languages = true;
         let images = manager

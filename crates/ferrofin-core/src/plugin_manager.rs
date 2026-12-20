@@ -1670,6 +1670,10 @@ impl PluginManager for FerrofinPluginManager {
         Ok(updates)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Validate and atomically install one package artifact before restart"
+    )]
     async fn install_package(
         &self,
         name: &str,

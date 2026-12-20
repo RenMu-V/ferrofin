@@ -9,6 +9,12 @@
 //! already runs on the plugin's dedicated runtime thread (see
 //! [`runtime`](crate::runtime)), so async plumbing here would buy nothing.
 
+#![allow(
+    clippy::missing_errors_doc,
+    clippy::multiple_bound_locations,
+    clippy::ptr_arg
+)]
+
 use tracing::{debug, error, info, trace, warn};
 use wasmtime::StoreLimits;
 use wasmtime::component::bindgen;

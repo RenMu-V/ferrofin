@@ -89,6 +89,10 @@ async fn saved_nfos_keep_ordinary_file_permissions() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Verify NFO, artwork and read-only STRM sidecar behavior together"
+)]
 async fn strm_nfo_and_uploaded_image_stay_in_the_internal_item_folder() {
     let temp = tempfile::tempdir().expect("temp dir");
     for d in ["config", "data", "cache"] {

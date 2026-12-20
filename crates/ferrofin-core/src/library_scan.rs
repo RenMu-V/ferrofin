@@ -12936,6 +12936,10 @@ impl LibraryScanner {
     /// provider ran, and the ids `known_ids` holds by now (the item's own,
     /// then each earlier answer's). A row whose id is not a UUID is never
     /// offered to a plugin (it could not be addressed back).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Pass the exact lookup state and fetch policy for one provider turn"
+    )]
     async fn fetch_dynamic_metadata(
         &self,
         index: usize,
@@ -15529,6 +15533,10 @@ impl LibraryScanner {
     /// [`art_stem`]). First provider to fill a slot wins; art already on
     /// disk (an earlier scan or a user upload) always wins. Best-effort per
     /// provider — one bad plugin never fails a scan.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Apply each provider candidate in the scan's ordered image pass"
+    )]
     async fn apply_dynamic_images(
         &self,
         entity: &BaseItemEntity,
@@ -15656,7 +15664,7 @@ impl LibraryScanner {
                 }) {
                     Ok(image) => images.push(image),
                     Err(err) => {
-                        tracing::warn!(%err, item_id = %entity.id, "failed to write plugin artwork")
+                        tracing::warn!(%err, item_id = %entity.id, "failed to write plugin artwork");
                     }
                 }
             }
@@ -26915,7 +26923,7 @@ mod tests {
                 }],
                 ..Default::default()
             };
-            let answer = super::dynamic_answer(&Default::default(), result);
+            let answer = super::dynamic_answer(&BaseItemEntity::default(), result);
             let people = answer.people.expect("credit without a TMDb id");
             assert_eq!(people.len(), 1);
             assert_eq!(people[0].provider_id, None, "{provider} {id}");

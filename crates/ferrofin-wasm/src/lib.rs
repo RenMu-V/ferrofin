@@ -459,6 +459,9 @@ impl WasmPluginHost {
 
     /// Loads components against a deterministic host HTTP fixture. Intended
     /// for integration tests. The production composition root calls [`Self::load`].
+    ///
+    /// # Errors
+    /// Returns only a failure constructing the Wasmtime engine.
     pub fn load_with_http_fixture(
         plugins_dir: &Path,
         settings: &WasmSettings,
@@ -467,7 +470,10 @@ impl WasmPluginHost {
         Self::load_inner(plugins_dir, settings, Some(fixture))
     }
 
-    #[allow(clippy::too_many_lines)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Compile, validate, and interrogate one plugin component as an atomic load"
+    )]
     fn load_inner(
         plugins_dir: &Path,
         settings: &WasmSettings,
@@ -1069,6 +1075,11 @@ fn interrogate(
     }
 }
 
+#[expect(
+    clippy::needless_pass_by_value,
+    clippy::too_many_arguments,
+    reason = "Own and validate the complete descriptor returned by one guest interrogation"
+)]
 fn interrogate_metadata(
     id: Uuid,
     wire: bindings::types::PluginDescriptor,
@@ -1182,6 +1193,10 @@ fn load_one_guarded(
 }
 
 /// Compiles, instantiates and interrogates a single component file.
+#[expect(
+    clippy::too_many_lines,
+    reason = "Compile and validate all ABI shapes before interrogating this component"
+)]
 fn load_one(
     engine: &Engine,
     linker: &Arc<Linker<HostState>>,

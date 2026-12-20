@@ -107,6 +107,10 @@ impl WasmMetadataProvider {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Translate and validate both dynamic artwork ABIs in one ordered pass"
+    )]
     pub(super) async fn candidates(
         &self,
         item: &DynamicMetadataLookup,
@@ -252,6 +256,11 @@ fn crop(image: &RgbaImage, w: u32, h: u32, smart: bool) -> RgbaImage {
     image::imageops::crop_imm(image, x, y, cw, ch).to_image()
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "Positive dimensions are multiplied by the reference crop ratio and bounded by width"
+)]
 fn crop_right(image: &RgbaImage) -> RgbaImage {
     let (iw, ih) = image.dimensions();
     if f64::from(ih) >= f64::from(iw) * 1.4 {
@@ -267,6 +276,13 @@ fn crop_right(image: &RgbaImage) -> RgbaImage {
     image::imageops::crop_imm(image, x, 0, cw, ih).to_image()
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::too_many_lines,
+    reason = "Validated image and glyph bounds make raster coordinate and alpha casts safe"
+)]
 fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String> {
     use wire::WatermarkPosition as Position;
     if !(0.0..=1.0).contains(&mark.opacity) || mark.margin_pixels > 1024 {

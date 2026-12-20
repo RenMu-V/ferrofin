@@ -16,7 +16,7 @@ use ferrofin_traits::{
     plugins::{PluginArtifactValidator, PluginManager},
     providers::{
         DynamicMetadataLookup, DynamicMetadataLookupContext, DynamicMetadataProvider,
-        DynamicMetadataSearchRequest,
+        DynamicMetadataSearchRequest, ProviderManager, RemoteSearchRequest,
     },
 };
 use ferrofin_wasm::{
@@ -426,6 +426,10 @@ fn javauto_fixture_poster() -> Vec<u8> {
 /// temporary root. Database/ImageSaver persistence remains a separate full
 /// scanner integration.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Exercise the real guest's HTTP policy, image plan and host watermark together"
+)]
 async fn real_javautoorganizer_component_uses_host_http_policy_and_processing() {
     let Ok(artifact) = std::env::var("FERROFIN_JAVAUTO_WASM_PLUGIN") else {
         eprintln!("skipping Javauto guest test: FERROFIN_JAVAUTO_WASM_PLUGIN is unset");
@@ -675,11 +679,7 @@ async fn assert_config(manager: &FerrofinPluginManager, root: &Path) {
     assert_eq!(first.unwrap(), expected);
     assert_eq!(second.unwrap(), expected);
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "2");
-    for invalid in [
-        r#"{"Title":"X"}"#,
-        r#"{"Title":"OK","unknown":true}"#,
-        r#"{}"#,
-    ] {
+    for invalid in [r#"{"Title":"X"}"#, r#"{"Title":"OK","unknown":true}"#, "{}"] {
         assert!(
             manager
                 .set_plugin_configuration(id, invalid.as_bytes().to_vec())
@@ -914,7 +914,10 @@ async fn real_metadata_provider_installs_and_round_trips() {
             .await
             .unwrap();
     }
-    assert!(manager.available_plugin_updates().await.unwrap().is_empty());
+    assert_eq!(
+        manager.available_plugin_updates().await.unwrap(),
+        Vec::new()
+    );
     assert_api(manager.clone()).await;
     assert_config(&manager, root.path()).await;
     arm(&host, manager);
@@ -945,7 +948,7 @@ async fn real_metadata_provider_installs_and_round_trips() {
 struct Fallback;
 #[async_trait::async_trait]
 impl DynamicMetadataProvider for Fallback {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "Fallback"
     }
     async fn lookup(
@@ -969,6 +972,10 @@ impl DynamicMetadataProvider for Fallback {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "Verify metadata, NFO persistence and manual search in one scanner fixture"
+)]
 async fn assert_scan(root: &Path, guest: Arc<dyn DynamicMetadataProvider>) {
     use ferrofin_core::{
         FerrofinFileSystem, FerrofinItemPersistenceService, FerrofinServerApplicationPaths,
@@ -1027,7 +1034,6 @@ async fn assert_scan(root: &Path, guest: Arc<dyn DynamicMetadataProvider>) {
     .unwrap();
     assert_eq!(name, "Localized title");
     assert_eq!(original, "Original title");
-    use ferrofin_traits::providers::{ProviderManager, RemoteSearchRequest};
     let provider_manager = ferrofin_providers::provider_manager::LocalProviderManager::default()
         .with_dynamic_image_providers(vec![guest]);
     let mut search = RemoteSearchRequest {

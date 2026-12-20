@@ -385,7 +385,7 @@ mod tests {
         }))
         .expect("version entry parses");
         assert_eq!(sparse.required_features, ["metadata.lookup.v2"]);
-        assert!(sparse.optional_features.is_empty());
+        assert_eq!(sparse.optional_features, Vec::<String>::new());
         let serialized = serde_json::to_value(VersionInfo::default()).expect("serialize");
         assert!(serialized.get("requiredFeatures").is_none());
         assert!(serialized.get("optionalFeatures").is_none());

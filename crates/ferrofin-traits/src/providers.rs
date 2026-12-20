@@ -1007,7 +1007,7 @@ mod tests {
 
     #[async_trait]
     impl super::DynamicMetadataProvider for LegacyDynamicProvider {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "Legacy"
         }
 
@@ -1044,20 +1044,17 @@ mod tests {
         assert!(answer.sort_title.is_none());
         assert!(answer.premiere_date.is_none());
         assert!(answer.result_language.is_none());
-        assert!(answer.people.is_empty());
-        assert!(
-            LegacyDynamicProvider
-                .identify(&context)
-                .await
-                .unwrap()
-                .is_empty()
+        assert_eq!(answer.people, Vec::<super::DynamicMetadataPerson>::new());
+        assert_eq!(
+            LegacyDynamicProvider.identify(&context).await.unwrap(),
+            Vec::<super::DynamicMetadataSearchResult>::new()
         );
-        assert!(
+        assert_eq!(
             LegacyDynamicProvider
                 .search(&super::DynamicMetadataSearchRequest::default())
                 .await
-                .unwrap()
-                .is_empty()
+                .unwrap(),
+            Vec::<super::DynamicMetadataSearchResult>::new()
         );
         assert!(
             LegacyDynamicProvider

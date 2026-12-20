@@ -117,6 +117,10 @@ pub struct EgressPolicy {
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_field_names,
+    reason = "Private WASM host JSON uses the documented http-prefixed field names"
+)]
 struct PrivateHttpData {
     #[serde(default)]
     http_origins: Vec<PrivateHttpOrigin>,
@@ -362,6 +366,8 @@ impl EgressPolicy {
 pub trait GuestHttpFixture: Send + Sync {
     /// Answers one fixture request. The caller still enforces response caps
     /// and rejects redirects on the 0.6 operations.
+    /// # Errors
+    /// Returns a fixture-defined transport failure.
     fn respond(
         &self,
         method: &str,
@@ -449,6 +455,9 @@ impl GuestHttp {
     /// Builds a loopback-free fixture client for deterministic host integration
     /// tests. The fixture replaces transport only after host-side URL policy
     /// checks. It is never used by the production composition root.
+    ///
+    /// # Errors
+    /// Returns an invalid test-client timeout or builder configuration error.
     pub fn with_fixture(
         call_timeout: std::time::Duration,
         fixture: Arc<dyn GuestHttpFixture>,
@@ -579,6 +588,10 @@ fn request_failure(error: &reqwest::Error, plugin_name: &str) -> String {
 /// Invalid URL/method/scheme, a denied private destination, a transport
 /// failure, or an over-cap body — all as the guest-visible error string of
 /// the WIT `result`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "One checked request path centralizes DNS, redirect and response-size policy"
+)]
 pub fn http_fetch(
     http: &GuestHttp,
     plugin_name: &str,
@@ -783,6 +796,10 @@ pub(crate) fn metadata_get(
 /// The only 0.6 POST operation. It fixes Content-Type and exposes no generic
 /// guest-controlled header channel. The same origin, DNS/private-address,
 /// timeout, response-size, and no-redirect checks as GET run in `http_fetch`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Carry the same host-side HTTP policy for POST as the shared GET path"
+)]
 fn http_post_json(
     http: &GuestHttp,
     plugin_name: &str,
