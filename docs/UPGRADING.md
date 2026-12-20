@@ -14,7 +14,11 @@ for 1.4.0 and earlier predate this format, and 1.4.1's notes sit in the 1.4.0 se
 changes and restart the server after changing MetaTube or translation origins or credentials.
 
 **Existing artwork:** refreshing an item retains all discovered backdrops and screenshots while
-replacing other image types according to the refresh options.
+replacing other image types according to the refresh options. A full image refresh retries
+internal artwork downloads instead of treating the old files as newly discovered local images.
+With ordinary internal artwork, old files stay available until a replacement is acquired; when
+the library explicitly saves art beside media, the existing replace-all sidecar cleanup remains
+in effect. Unrelated files beside the media are not deleted.
 
 ## 0.1.0
 

@@ -573,6 +573,13 @@ async fn an_nfo_url_that_gives_no_image_is_skipped_and_fails_no_refresh() {
 /// puts it beside the movie only when the library saves artwork into media
 /// folders, and otherwise leaves it in the server's metadata folder with the
 /// media folder untouched.
+/// gl-1741: "Replace all metadata" with "Replace existing images" removes the
+/// movie's artwork beside it before the pass supplies it afresh
+/// (`RemoveImages`' `IsSaveLocalMetadataEnabled()` arm), only when the
+/// library saves artwork into its media folders: then the NFO's poster
+/// saved there and the user's `fanart.jpg` the movie lists go, and without
+/// the opt-in the media folder is left as it is. A file the movie does not
+/// list stays either way.
 #[rstest::rstest]
 #[case::not_opted_in(false)]
 #[case::opted_in(true)]
@@ -603,13 +610,6 @@ async fn the_nfos_artwork_goes_into_the_media_folder_only_with_the_librarys_opt_
     );
 }
 
-/// gl-1741: "Replace all metadata" with "Replace existing images" removes the
-/// movie's artwork beside it before the pass supplies it afresh
-/// (`RemoveImages`' `IsSaveLocalMetadataEnabled()` arm), only when the
-/// library saves artwork into its media folders: then the NFO's poster
-/// saved there and the user's `fanart.jpg` the movie lists go, and without
-/// the opt-in the media folder is left as it is. A file the movie does not
-/// list stays either way.
 #[rstest::rstest]
 #[case::not_opted_in(false)]
 #[case::opted_in(true)]
@@ -657,9 +657,6 @@ async fn replacing_all_images_removes_the_art_beside_the_movie_only_with_the_lib
 
     assert_eq!(fanart.exists(), !save_local, "the listed fanart");
     assert!(unlisted.exists(), "a file the movie does not list stays");
-    // The poster in the metadata folder goes either way and the NFO's is
-    // saved again, unless the library saves local metadata: "Replace all
-    // metadata" then reads no NFO (`MetadataService.cs:802-803`).
     assert_eq!(poster.exists(), !save_local, "{}", poster.display());
     assert_eq!(f.asked("/png/poster.png"), if save_local { 1 } else { 2 });
     let backdrops = f
@@ -669,4 +666,41 @@ async fn replacing_all_images_removes_the_art_beside_the_movie_only_with_the_lib
         .filter(|image| image.image_type == ImageType::Backdrop)
         .count();
     assert_eq!(backdrops, usize::from(!save_local));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_nfo_image_replacement_keeps_the_previous_poster() {
+    let f = Fixture::new(|host| {
+        format!(
+            "<movie><title>Heat</title><thumb aspect=\"poster\">{host}/png/poster.png</thumb></movie>"
+        )
+    })
+    .await;
+    let scanner = f.scanner();
+    Box::pin(scanner.scan_all()).await.expect("scan");
+    let previous = f.images().await;
+    std::fs::write(
+        f.folder().join("Heat (1995).nfo"),
+        format!(
+            "<movie><title>Heat</title><thumb aspect=\"poster\">{}/missing/poster.png</thumb></movie>",
+            f.host
+        ),
+    )
+    .expect("nfo");
+    f.touch_nfo();
+    let replace = MetadataRefreshOptions::for_item_refresh(
+        MetadataRefreshMode::FullRefresh,
+        MetadataRefreshMode::FullRefresh,
+        false,
+        true,
+        false,
+    );
+
+    Box::pin(scanner.scan_with(None, &replace))
+        .await
+        .expect("replace images");
+
+    assert_eq!(f.asked("/missing/poster.png"), 1);
+    assert_eq!(stored(&f.images().await), stored(&previous));
+    assert!(std::path::Path::new(&previous[0].path).is_file());
 }

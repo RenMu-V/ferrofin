@@ -31,8 +31,8 @@
 # docs/SUPPLY_CHAIN.md records what was checked for the current pin.
 set -euo pipefail
 
-VERSION=3.2.1
-SHA256=c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f
+VERSION=3.2.2
+SHA256=6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a
 # The release's LICENSE.md. about.hbs reproduces its Modified BSD License notice in the notices
 # every artifact ships: when this changes, read the file again and update the notice there.
 LICENSE_SHA256=ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579

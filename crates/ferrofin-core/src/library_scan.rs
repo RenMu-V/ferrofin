@@ -218,13 +218,21 @@ impl ArtworkCache {
     /// [`discover_local_images`] over the run's listings, or over listings
     /// of its own when the run has none, plus its internal item-art folder,
     /// with a season's series folder from [`series_folders`](Self::series_folders).
-    fn discover_local_images(&self, entity: &BaseItemEntity) -> Vec<ItemImageInfo> {
+    fn discover_local_images(
+        &self,
+        entity: &BaseItemEntity,
+        include_internal: bool,
+    ) -> Vec<ItemImageInfo> {
         let series_folder = entity
             .series_id
             .as_ref()
             .and_then(|id| self.series_folders.get(id))
             .and_then(Option::as_deref);
-        let metadata_root = self.metadata_dir.as_ref().map(DirectoryPath::resolve);
+        let metadata_root = self
+            .metadata_dir
+            .as_ref()
+            .filter(|_| include_internal)
+            .map(DirectoryPath::resolve);
         match &self.dirs {
             Some(dirs) => discover_local_images_with_internal(
                 entity,
@@ -14928,10 +14936,12 @@ impl LibraryScanner {
         } = art;
         let mut cut_short = false;
         let dirs = art_cache.dirs.clone();
-        // Keep previous artwork during acquisition. With no image provider,
-        // an explicit remove-old-images request still applies immediately.
+        // Keep metadata-folder artwork until acquisition succeeds. The
+        // local-metadata mode follows upstream: replacement deletes the
+        // beside-media image files before reading any providers.
+        let replace_beside_images = fetch == ImageFetch::All && self.image_saver.is_some();
         let removed = remove_existing
-            && fetch == ImageFetch::None
+            && (fetch == ImageFetch::None || replace_beside_images)
             && self
                 .remove_item_images(entity, stored, dirs.as_deref())
                 .await;
@@ -14950,7 +14960,7 @@ impl LibraryScanner {
             // ILocalImageProvider` to true before consulting `TypeOptions` — and the
             // dashboard checkbox list only ever contains remote fetchers, so gating
             // here silently killed all sidecar artwork once library options were saved.
-            let mut images = art_cache.discover_local_images(entity);
+            let mut images = art_cache.discover_local_images(entity, fetch != ImageFetch::All);
             // Local discovery wins per type; the embedded cover fills what it
             // left empty (`dedup_images_by_type` is the `RemoteImage` twin of
             // this, which cannot be reused for `ItemImageInfo`).
@@ -14998,7 +15008,7 @@ impl LibraryScanner {
         // `CanRefreshImages` short-circuits `ILocalImageProvider` to enabled before
         // the `TypeOptions.ImageFetchers` check, and that checkbox list only ever
         // names remote fetchers — gating on it silently dropped all sidecar art.
-        let mut images = art_cache.discover_local_images(entity);
+        let mut images = art_cache.discover_local_images(entity, fetch != ImageFetch::All);
         // Earlier builds stored an album's and its tracks' covers as shared
         // copies in `album-covers/` (gl-692, gl-1633), a row upstream never
         // stores: validation keeps none of them, so the item takes the image
@@ -15020,6 +15030,48 @@ impl LibraryScanner {
         // takes precedence over its providers.
         if fetch != ImageFetch::All || matches!(short, "Audio" | "MusicAlbum") {
             self.append_art_dir_images(entity, &mut images);
+            if fetch != ImageFetch::All
+                && let (Some(stored), Some(root)) = (stored, &self.metadata_dir)
+            {
+                let internal = written_art_dirs(&root.resolve(), entity);
+                let stored_paths: std::collections::HashMap<
+                    ImageType,
+                    std::collections::HashSet<&str>,
+                > = stored
+                    .iter()
+                    .filter(|image| {
+                        matches!(
+                            image.image_type,
+                            ImageType::Primary
+                                | ImageType::Art
+                                | ImageType::Banner
+                                | ImageType::Box
+                                | ImageType::BoxRear
+                                | ImageType::Disc
+                                | ImageType::Logo
+                                | ImageType::Menu
+                                | ImageType::Thumb
+                        ) && Path::new(&image.path).is_file()
+                            && internal
+                                .iter()
+                                .any(|directory| Path::new(&image.path).starts_with(directory))
+                    })
+                    .fold(std::collections::HashMap::new(), |mut paths, image| {
+                        paths
+                            .entry(image.image_type)
+                            .or_insert_with(std::collections::HashSet::new)
+                            .insert(image.path.as_str());
+                        paths
+                    });
+                images.retain(|image| {
+                    !internal
+                        .iter()
+                        .any(|directory| Path::new(&image.path).starts_with(directory))
+                        || stored_paths
+                            .get(&image.image_type)
+                            .is_none_or(|paths| paths.contains(image.path.as_str()))
+                });
+            }
             keep_stored_images(&mut images, keepable, &self.virtual_paths);
         }
         // `ValidateImages`' set: an image full refresh adds the art dir and
@@ -16615,7 +16667,7 @@ impl LibraryScanner {
         };
         if fetch != ImageFetch::All
             && cache
-                .discover_local_images(&next)
+                .discover_local_images(&next, true)
                 .iter()
                 .any(|image| image.image_type == ImageType::Primary)
         {
