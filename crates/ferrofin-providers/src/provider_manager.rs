@@ -6164,7 +6164,7 @@ impl ProviderManager for LocalProviderManager {
         // Resolve plugin chooser offers again through their host-owned action.
         // A stale URL on a plugin-approved origin cannot fall through to the
         // server's generic image downloader.
-        let mut claimed_plugin_origin = self
+        let claimed_plugin_origin = self
             .dynamic_image_providers
             .iter()
             .any(|provider| provider.claims_artwork_url(url));
