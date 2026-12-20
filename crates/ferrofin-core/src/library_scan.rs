@@ -16156,8 +16156,8 @@ impl LibraryScanner {
                     };
                     let multiple =
                         matches!(image_type, ImageType::Backdrop | ImageType::Screenshot);
-                    if (!multiple && discovered.contains(&image_type))
-                        || (!multiple && found.contains(&image_type))
+                    if !multiple
+                        && (discovered.contains(&image_type) || found.contains(&image_type))
                     {
                         continue;
                     }
