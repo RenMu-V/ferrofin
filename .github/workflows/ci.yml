@@ -83,7 +83,8 @@ jobs:
       - &build-libjpeg-turbo
         name: build libjpeg-turbo (cmake, nasm)
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake nasm
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get install -y --no-install-recommends cmake nasm
           scripts/libjpeg-turbo.sh
       - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067
         # A master commit, deliberately without a ref comment: dtolnay rebuilds
@@ -315,7 +316,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0   # version.bats reads tags
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bats shellcheck sqlite3 jq curl python3-pil python3-icu python3-yaml
+      - run: |
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get install -y --no-install-recommends bats shellcheck sqlite3 jq curl python3-pil python3-icu python3-yaml
       - run: pip install git-cliff==2.14.2   # = mise.toml and release.yml; git-cliff.bats runs it
       - run: shellcheck -x scripts/version.sh scripts/ci-config-check.sh scripts/coverage-gate.sh scripts/third-party-notices.sh scripts/libjpeg-turbo.sh
       - run: shellcheck -x -s bash scripts/tests/version.bats scripts/tests/ci-config-check.bats scripts/tests/coverage-gate.bats scripts/tests/git-cliff.bats scripts/tests/third-party-notices.bats scripts/tests/libjpeg-turbo.bats

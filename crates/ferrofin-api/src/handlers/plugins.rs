@@ -463,6 +463,10 @@ async fn get_plugin_http_origins(
     ),
     tag = "ferrofin"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "Validate the complete origin and credential replacement before persisting it"
+)]
 async fn put_plugin_http_origins(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,

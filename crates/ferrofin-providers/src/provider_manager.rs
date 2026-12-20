@@ -1276,12 +1276,11 @@ impl RemoteSearchProvider for DynamicSearchAdapter {
             .search_info
             .provider_ids
             .as_ref()
-            .map(|ids| {
+            .map_or_default(|ids| {
                 ids.iter()
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let search = ferrofin_traits::providers::DynamicMetadataSearchRequest {
             kind: format!("{:?}", request.item_kind),
             title: request.search_info.name.clone(),
@@ -4955,6 +4954,10 @@ impl LocalProviderManager {
 
     /// Shared provider ordering/gating for manual lookup and automatic refresh.
     /// Refresh passes the newly merged ids before saving the item.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Built-in and dynamic providers share image ordering and filtering"
+    )]
     async fn available_images_for(
         &self,
         entity: &BaseItemEntity,
@@ -5155,7 +5158,7 @@ impl LocalProviderManager {
                             vote_count: candidate.vote_count,
                             language: candidate.language,
                             type_: image_type,
-                            rating_type: Default::default(),
+                            rating_type: ferrofin_model::dto::RatingType::default(),
                         })
                     })
                     .collect();

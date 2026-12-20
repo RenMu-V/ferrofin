@@ -303,6 +303,10 @@ impl NfoSaver {
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "NFO persistence carries distinct output, import, and read-only fallback paths"
+    )]
     async fn write_document(
         &self,
         item_id: Uuid,
