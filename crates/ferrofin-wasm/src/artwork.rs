@@ -252,7 +252,7 @@ fn crop(image: &RgbaImage, w: u32, h: u32, smart: bool) -> RgbaImage {
     image::imageops::crop_imm(image, x, y, cw, ch).to_image()
 }
 
-fn crop_right(image: &RgbaImage, w: u32, h: u32) -> RgbaImage {
+fn crop_right(image: &RgbaImage) -> RgbaImage {
     let (iw, ih) = image.dimensions();
     if f64::from(ih) >= f64::from(iw) * 1.4 {
         return image.clone();
@@ -435,7 +435,7 @@ pub(super) fn process(
         && !matches!(plan.fit, wire::ImageFit::Contain)
     {
         pixels = if matches!(plan.fit, wire::ImageFit::RightCrop) {
-            crop_right(&pixels, w, h)
+            crop_right(&pixels)
         } else {
             crop(&pixels, w, h, matches!(plan.fit, wire::ImageFit::SmartCrop))
         };
@@ -474,7 +474,7 @@ mod tests {
                 image.put_pixel(x, y, image::Rgba([0, 0, 255, 255]));
             }
         }
-        let cropped = super::crop_right(&image, 1600, 2400);
+        let cropped = super::crop_right(&image);
         assert!(cropped.width() < image.width());
         assert!(
             cropped.pixels().filter(|pixel| pixel[2] > pixel[0]).count()
@@ -482,7 +482,7 @@ mod tests {
         );
         let portrait = image::RgbaImage::from_pixel(600, 900, image::Rgba([1, 2, 3, 255]));
         assert_eq!(
-            super::crop_right(&portrait, 1600, 2400).dimensions(),
+            super::crop_right(&portrait).dimensions(),
             portrait.dimensions()
         );
     }
