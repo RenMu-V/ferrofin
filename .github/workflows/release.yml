@@ -572,7 +572,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: ferrofin-*
+          pattern: '*'
           path: dist
           merge-multiple: true
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
@@ -617,7 +617,7 @@ jobs:
           OUTPUT: release_notes.md
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: ferrofin-*
+          pattern: '*'
           path: dist
           merge-multiple: true
       - name: create the GitHub Release as a draft
