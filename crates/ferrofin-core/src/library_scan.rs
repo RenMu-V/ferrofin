@@ -16156,7 +16156,7 @@ impl LibraryScanner {
                     };
                     let multiple =
                         matches!(image_type, ImageType::Backdrop | ImageType::Screenshot);
-                    if discovered.contains(&image_type)
+                    if (!multiple && discovered.contains(&image_type))
                         || (!multiple && found.contains(&image_type))
                     {
                         continue;
@@ -29522,7 +29522,6 @@ mod tests {
         let groups = super::nfo_groups_with_internal(&stream, NfoItemKind::Movie, Some(&root));
         assert_eq!(groups[0].1.first(), Some(&internal));
         assert!(super::nfo_file(&stream, super::FetcherPolicy::default(), Some(&root)).is_some());
-
         // Local images beside the shortcut remain available as input, while
         // conventional images in the item's internal folder are adopted too.
         let internal_poster = super::own_art_dir(&root, id).join("poster.png");
