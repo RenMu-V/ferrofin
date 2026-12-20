@@ -14,6 +14,7 @@ const passwordIds = new Set([...html.matchAll(/<input[^>]*\bid="([^"]+)"[^>]*typ
 function copy(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)); }
 function element(id) {
   const result = { id, type: checkboxIds.has(id) ? 'checkbox' : passwordIds.has(id) ? 'password' : 'text', checked: false, style: {}, textContent: '', listeners: {}, addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }, dispatch(name) { for (const fn of this.listeners[name] || []) fn.call(this, { preventDefault() {} }); } };
+  result.focus = () => { result.focused = true; };
   let value = '';
   Object.defineProperty(result, 'value', { get() { return value; }, set(next) { value = next == null ? '' : String(next); } });
   return result;
@@ -27,10 +28,19 @@ function harness(config = {}, http = { Origins: [], RestartRequired: true }) {
   page.querySelector = (selector) => selector === '.javautoOrganizerForm' ? form : nodes[selector.slice(1)];
   const context = { console, URL, Promise, document: { querySelector: () => page }, ApiClient: {
     getUrl(path) { return '/' + path; },
-    ajax(options) { calls.push(copy(options)); if (httpError && options.type === 'PUT') return Promise.reject(httpError); if (options.type === 'GET') return Promise.resolve(copy(httpState)); const body = JSON.parse(options.data); httpState = { Origins: body.Origins.map((origin) => ({ Origin: origin.Origin, Credentials: origin.CredentialIds.map((Id) => ({ Id, Configured: true })) })), RestartRequired: true }; return Promise.resolve({ RestartRequired: true }); },
+    ajax(options) {
+      calls.push(copy(options));
+      if (options.type === 'GET') return Promise.resolve(copy(httpState));
+      assert.equal(options.type, 'POST');
+      assert.equal(options.dataType, 'json');
+      if (httpError) return Promise.reject(httpError);
+      const body = JSON.parse(options.data);
+      httpState = { Origins: body.Origins.map((origin) => ({ Origin: origin.Origin, Credentials: origin.CredentialIds.map((Id) => ({ Id, Configured: true })) })), RestartRequired: true };
+      return Promise.resolve(copy(httpState));
+    },
     getPluginConfiguration() { network.push('config-get'); return configError ? Promise.reject(configError) : Promise.resolve(copy(currentConfig)); },
     updatePluginConfiguration(id, next) { if (updateError) return Promise.reject(updateError); updates.push(copy(next)); return Promise.resolve({ ok: true }); },
-  }, Dashboard: { showLoadingMsg() {}, hideLoadingMsg() {}, processErrorResponse(error) { errors.push(error); }, processPluginConfigurationUpdateResult(value) { results.push(value); } } };
+  }, Dashboard: { showLoadingMsg() {}, hideLoadingMsg() {}, alert(dialog) { if (dialog.callback) { errors.push(dialog); dialog.callback(); } else results.push(dialog); }, processPluginConfigurationUpdateResult(value) { results.push(value); } } };
   vm.createContext(context); vm.runInContext(script, context, { filename: 'javauto-organizer.html' });
   return { nodes, calls, network, updates, errors, results, setHttpState(value) { httpState = copy(value); }, failHttp(error) { httpError = error; }, failConfig(error) { configError = error; }, failUpdate(error) { updateError = error; },
     async show() { page.dispatch('pageshow'); await flush(); }, async save() { form.dispatch('submit'); await flush(); } };
@@ -48,7 +58,7 @@ test('all service credentials are password inputs and use new-password without e
   assert.match(html, /自定义 HTTPS|外部 HTTPS/);
 });
 
-test('tokens only go to HttpOrigins PUT and IDs are inferred from URL', async () => {
+test('tokens only go to HttpOrigins POST and IDs are inferred from URL', async () => {
   const env = harness(); await env.show();
   env.nodes.OpenAIToken.value = 'secret-openai'; env.nodes.MetaTubeToken.value = 'secret-meta';
   env.nodes['SourceConfigs-javbus-Token'].value = 'secret-bus'; env.nodes['SourceConfigs-javdb-Token'].value = 'secret-db'; env.nodes[r18TokenId].value = 'secret-r18';
@@ -56,8 +66,8 @@ test('tokens only go to HttpOrigins PUT and IDs are inferred from URL', async ()
   env.nodes['SourceConfigs-javdb-BaseUrl'].value = 'https://www.javdb.com';
   await env.save();
   assert.equal(env.calls.length, 3);
-  const put = JSON.parse(env.calls.find((call) => call.type === 'PUT').data);
-  assert.deepEqual(put.Credentials.map(({ Id, Origin, Token }) => [Id, Origin, Token]), [
+  const post = JSON.parse(env.calls.find((call) => call.type === 'POST').data);
+  assert.deepEqual(post.Credentials.map(({ Id, Origin, Token }) => [Id, Origin, Token]), [
     ['openai', 'https://api.openai.com', 'secret-openai'], ['metatube', 'https://metatube', 'secret-meta'],
     ['javbus_alt', 'https://javbus.com', 'secret-bus'], ['javdb_www', 'https://www.javdb.com', 'secret-db'], ['r18dev', 'https://r18.dev', 'secret-r18'],
   ]);
@@ -65,7 +75,7 @@ test('tokens only go to HttpOrigins PUT and IDs are inferred from URL', async ()
   assert.equal(env.updates[0].OpenAICredentialId, 'openai');
   assert.equal(env.updates[0].SourceConfigs.javbus.CredentialId, 'javbus_alt');
   assert.equal(env.updates[0].SourceConfigs.javdb.CredentialId, 'javdb_www');
-  assert.deepEqual(env.calls.map((call) => call.type), ['GET', 'GET', 'PUT']);
+  assert.deepEqual(env.calls.map((call) => call.type), ['GET', 'GET', 'POST']);
 });
 
 test('main service hosts without configured keys write empty IDs and expose no reference control', async () => {
@@ -88,20 +98,32 @@ test('empty token keeps configured secret, explicit clear removes it, unknown gr
     { Origin: 'https://www.javbus.com', Credentials: [{ Id: 'javbus', Configured: true }] },
   ], RestartRequired: true };
   const env = harness({}, grants); await env.show(); await env.save();
-  const put1 = JSON.parse(env.calls.at(-1).data);
-  assert.deepEqual(put1.Credentials, [
+  const post1 = JSON.parse(env.calls.at(-1).data);
+  assert.deepEqual(post1.Credentials, [
     { Id: 'openai', Origin: 'https://api.openai.com' },
     { Id: 'admin-private', Origin: 'https://private.example' },
     { Id: 'javbus', Origin: 'https://www.javbus.com' },
   ]);
   assert.equal(env.updates[0].OpenAICredentialId, 'openai');
-  assert.deepEqual(put1.ClearCredentials, []);
-  assert.ok(put1.Origins.some((entry) => entry.Origin === 'https://private.example' && entry.CredentialIds.includes('admin-private')));
+  assert.deepEqual(post1.ClearCredentials, []);
+  assert.ok(post1.Origins.some((entry) => entry.Origin === 'https://private.example' && entry.CredentialIds.includes('admin-private')));
   env.nodes.OpenAIClear.checked = true; await env.save();
-  const put2 = JSON.parse(env.calls.at(-1).data);
-  assert.ok(put2.ClearCredentials.includes('openai'));
-  assert.equal(put2.Origins.find((entry) => entry.Origin === 'https://api.openai.com').CredentialIds.includes('openai'), false);
+  const post2 = JSON.parse(env.calls.at(-1).data);
+  assert.ok(post2.ClearCredentials.includes('openai'));
+  assert.equal(post2.Origins.find((entry) => entry.Origin === 'https://api.openai.com').CredentialIds.includes('openai'), false);
   assert.equal(env.updates[1].OpenAICredentialId, '');
+});
+
+test('preferred MetaTube provider round trips independently of the provider filter', async () => {
+  const env = harness({ metatube_preferred_provider: 'FastSource' }); await env.show();
+  assert.equal(env.nodes.MetaTubePreferredProvider.value, 'FastSource');
+  env.nodes.MetaTubePreferredProvider.value = 'first,second'; await env.save();
+  assert.equal(env.updates.length, 0);
+  assert.match(env.errors[0].message, /优先来源/);
+  env.nodes.MetaTubePreferredProvider.value = ' Quick_1 '; await env.save();
+  assert.equal(env.updates[0].MetaTubePreferredProvider, 'Quick_1');
+  assert.equal(env.updates[0].MetaTubeProviderFilter, '');
+  assert.equal(env.updates[0].metatube_preferred_provider, undefined);
 });
 
 test('same-origin token replacement does not request restart', async () => {
@@ -113,6 +135,7 @@ test('same-origin token replacement does not request restart', async () => {
   assert.deepEqual(body.Credentials.find((entry) => entry.Id === 'openai'), { Id: 'openai', Origin: 'https://api.openai.com', Token: 'replacement-token' });
   assert.equal(env.updates[0].OpenAICredentialId, 'openai');
   assert.doesNotMatch(env.nodes.javautoValidationMessage.textContent, /需要重启/);
+  assert.deepEqual(env.results, [{ ok: true }]);
 });
 
 test('multiple configured secrets and all unknown private IDs survive a normal settings save', async () => {
@@ -156,20 +179,43 @@ test('token and clear together fail before any network request', async () => {
 test('clear is rejected when GET does not show a configured credential', async () => {
   const env = harness({}, { Origins: [{ Origin: 'https://api.openai.com', Credentials: [{ Id: 'openai', Configured: false }] }], RestartRequired: true });
   await env.show(); env.nodes.OpenAIClear.checked = true; await env.save();
-  assert.equal(env.calls.filter((call) => call.type === 'PUT').length, 0);
+  assert.equal(env.calls.filter((call) => call.type === 'POST').length, 0);
   assert.equal(env.updates.length, 0);
   assert.match(env.errors[0].message, /没有可清除的已保存密钥/);
+});
+
+test('OpenAI-compatible translation accepts a custom HTTPS origin and stores its key privately', async () => {
+  const env = harness(); await env.show();
+  env.nodes.OpenAIBaseUrl.value = 'https://translate.example.net:8443/openai/v1';
+  env.nodes.OpenAIToken.value = 'private-translation-token';
+  await env.save();
+  const update = JSON.parse(env.calls.find((call) => call.type === 'POST').data);
+  assert.deepEqual(update.Origins, [{ Origin: 'https://translate.example.net:8443', CredentialIds: ['openai-custom'] }]);
+  assert.deepEqual(update.Credentials, [{ Id: 'openai-custom', Origin: 'https://translate.example.net:8443', Token: 'private-translation-token' }]);
+  assert.equal(env.updates[0].OpenAICredentialId, 'openai-custom');
+  assert.equal(env.updates[0].OpenAIBaseUrl, 'https://translate.example.net:8443/openai/v1');
+  assert.match(env.nodes.javautoValidationMessage.textContent, /需要重启/);
+});
+
+test('OpenAI-compatible translation supports an anonymous custom endpoint grant', async () => {
+  const env = harness(); await env.show();
+  env.nodes.OpenAIBaseUrl.value = 'https://translate.example.net/v1';
+  await env.save();
+  const update = JSON.parse(env.calls.find((call) => call.type === 'POST').data);
+  assert.deepEqual(update.Origins, [{ Origin: 'https://translate.example.net', CredentialIds: [] }]);
+  assert.deepEqual(update.Credentials, []);
+  assert.equal(env.updates[0].OpenAICredentialId, '');
 });
 
 test('custom MetaTube HTTPS origin receives anonymous grant and empty ID; HTTPS ports are accepted', async () => {
   const env = harness(); await env.show();
   env.nodes.MetaTubeBaseUrl.value = 'https://media.example.net:8443/api'; await env.save();
-  const body = JSON.parse(env.calls.find((call) => call.type === 'PUT').data);
+  const body = JSON.parse(env.calls.find((call) => call.type === 'POST').data);
   assert.ok(body.Origins.some((entry) => entry.Origin === 'https://media.example.net:8443' && entry.CredentialIds.length === 0));
   assert.equal(env.updates[0].MetaTubeCredentialId, '');
   for (const url of ['http://media.example.net', 'https://user@media.example.net', 'https://media.example.net/?key=x']) {
     const invalid = harness(); await invalid.show(); invalid.nodes.MetaTubeBaseUrl.value = url; await invalid.save();
-    assert.equal(invalid.calls.some((call) => call.type === 'PUT'), false, url);
+    assert.equal(invalid.calls.some((call) => call.type === 'POST'), false, url);
   }
 });
 
@@ -228,9 +274,9 @@ test('MetaTube clear after switching from default origin clears the old configur
   ], RestartRequired: true };
   const env = harness({ MetaTubeBaseUrl: 'https://metatube', MetaTubeCredentialId: 'metatube' }, state);
   await env.show(); env.nodes.MetaTubeBaseUrl.value = 'https://external-meta.example:9443'; env.nodes.MetaTubeClear.checked = true; await env.save();
-  const puts = env.calls.filter((call) => call.type === 'PUT');
-  assert.equal(puts.length, 1);
-  const body = JSON.parse(puts[0].data);
+  const posts = env.calls.filter((call) => call.type === 'POST');
+  assert.equal(posts.length, 1);
+  const body = JSON.parse(posts[0].data);
   assert.deepEqual(body.ClearCredentials, ['metatube']);
   assert.equal(body.Credentials.some((entry) => entry.Id === 'metatube'), false);
   assert.deepEqual(body.Origins.find((entry) => entry.Origin === 'https://external-meta.example:9443').CredentialIds, []);
@@ -245,9 +291,9 @@ test('JavBus clear after switching from www to apex clears only configured JavBu
   ], RestartRequired: true };
   const env = harness({ SourceConfigs: { javbus: { BaseUrl: 'https://www.javbus.com', CredentialId: 'javbus' } }, OpenAICredentialId: '' }, state);
   await env.show(); env.nodes['SourceConfigs-javbus-BaseUrl'].value = 'https://javbus.com'; env.nodes['SourceConfigs-javbus-Clear'].checked = true; await env.save();
-  const puts = env.calls.filter((call) => call.type === 'PUT');
-  assert.equal(puts.length, 1);
-  const body = JSON.parse(puts[0].data);
+  const posts = env.calls.filter((call) => call.type === 'POST');
+  assert.equal(posts.length, 1);
+  const body = JSON.parse(posts[0].data);
   assert.deepEqual(body.ClearCredentials, ['javbus']);
   assert.equal(body.Credentials.some((entry) => entry.Id === 'javbus_alt'), false);
   assert.ok(body.Credentials.some((entry) => entry.Id === 'javdb' && entry.Origin === 'https://javdb.com'));
@@ -270,9 +316,14 @@ test('ordinary config failure reports separately and preserves unknown public se
 
 test('ordinary update errors identify the public-config phase and redact entered tokens', async () => {
   const env = harness(); await env.show(); env.nodes.OpenAIToken.value = 'sensitive-value';
-  env.failUpdate(new Error('backend echoed sensitive-value'));
+  env.failUpdate({ status: 400, statusText: 'backend echoed sensitive-value' });
   await env.save();
   assert.equal(env.errors.length, 1);
+  assert.equal(env.errors[0].title, '设置仅部分保存');
+  assert.equal(env.nodes.OpenAIConfigured.textContent, '已保存');
+  assert.equal(env.nodes.OpenAIToken.value, '');
+  assert.equal(env.results.length, 0);
+  assert.match(env.errors[0].message, /HTTP 400/);
   assert.match(env.errors[0].message, /保存普通插件设置失败/);
   assert.match(env.errors[0].message, /安全源站授权已保存，但普通插件设置未保存/);
   assert.equal(env.errors[0].message.includes('sensitive-value'), false);
@@ -284,4 +335,78 @@ test('configured status is generic and never reveals credential IDs or tokens', 
   assert.equal(env.nodes.OpenAIConfigured.textContent, '已保存');
   assert.equal(env.nodes.OpenAIConfigured.textContent.includes('openai'), false);
   assert.equal(env.nodes.OpenAIToken.value, '');
+});
+
+test('invalid input names the field, focuses it and keeps the form intact without writing', async () => {
+  for (const [field, value, reason] of [
+    ['MetaTubeBaseUrl', 'http://test.example', /MetaTube.*https:/],
+    ['OpenAIBaseUrl', 'https://test.example/?key=never-display-this', /OpenAI.*查询参数/],
+    ['SourceConfigs-javbus-BaseUrl', 'https://test.example', /javbus.*默认地址/],
+    ['OpenAIToken', 'invalid token', /OpenAI.*空格/],
+  ]) {
+    const env = harness(); await env.show();
+    env.nodes.MetaTubeToken.value = 'keep-private';
+    env.nodes[field].value = value;
+    await env.save();
+    assert.equal(env.errors[0].title, '设置未保存');
+    assert.match(env.errors[0].message, reason);
+    assert.doesNotMatch(env.nodes.javautoValidationMessage.textContent, /undefined|never-display-this|keep-private/);
+    assert.equal(env.nodes[field].focused, true);
+    assert.equal(env.nodes.MetaTubeToken.value, 'keep-private');
+    assert.equal(env.nodes.javautoSave.disabled, false);
+    assert.ok(env.calls.every(call => call.type === 'GET'));
+    assert.equal(env.updates.length, 0);
+  }
+});
+
+test('a failed load or permission denial reports the HTTP status without exposing server text', async () => {
+  const env = harness();
+  env.failConfig({ status: 401 }); await env.show(); await env.save();
+  assert.equal(env.nodes.javautoSave.disabled, true);
+  assert.match(env.errors[0].message, /HTTP 401.*重新登录/);
+  env.failConfig(null); await env.show();
+  env.nodes.MetaTubeToken.value = 'hidden-token';
+  env.failHttp({ status: 403, statusText: 'hidden-token' }); await env.save();
+  assert.equal(env.errors[1].title, '设置未保存');
+  assert.match(env.errors[1].message, /HTTP 403/);
+  assert.match(env.errors[1].message, /安全网关/);
+  assert.doesNotMatch(env.errors[1].message, /undefined|hidden-token/);
+  assert.equal(env.nodes.MetaTubeToken.value, 'hidden-token');
+  assert.equal(env.updates.length, 0);
+});
+
+test('confirmed key status changes immediately on save, origin change and clear', async () => {
+  const env = harness(); await env.show();
+  env.nodes.MetaTubeBaseUrl.value = 'https://first.example/api';
+  env.nodes.MetaTubeToken.value = 'private-value';
+  await Promise.all([env.save(), env.save()]);
+  assert.equal(env.results.length, 1);
+  assert.match(env.results[0].title, /已保存.*重启/);
+  assert.match(env.results[0].message, /重启 Ferrofin 服务后再刮削/);
+  assert.equal(env.nodes.MetaTubeToken.value, '');
+  assert.equal(env.nodes.MetaTubeConfigured.textContent, '已保存');
+  assert.match(env.nodes.javautoValidationMessage.textContent, /设置已保存.*需要重启/);
+  env.nodes.MetaTubeBaseUrl.value = 'https://other.example';
+  env.nodes.MetaTubeBaseUrl.dispatch('input');
+  assert.equal(env.nodes.MetaTubeConfigured.textContent, '未保存密钥');
+  env.nodes.MetaTubeBaseUrl.value = 'https://first.example/other';
+  env.nodes.MetaTubeBaseUrl.dispatch('input');
+  assert.equal(env.nodes.MetaTubeConfigured.textContent, '已保存');
+  env.nodes.MetaTubeClear.checked = true; await env.save();
+  assert.equal(env.nodes.MetaTubeConfigured.textContent, '未保存密钥');
+  assert.equal(env.nodes.MetaTubeClear.checked, false);
+});
+
+test('a lost reply distinguishes unconfirmed writes from confirmed ones', async () => {
+  const env = harness(); await env.show();
+  env.nodes.MetaTubeToken.value = 'private-value';
+  env.failHttp(new Error('offline')); await env.save();
+  assert.match(env.errors[0].title, /未能确认密钥/);
+  assert.equal(env.nodes.MetaTubeToken.value, 'private-value');
+  env.failHttp(null); env.failUpdate(new Error('offline')); await env.save();
+  assert.match(env.errors[1].title, /普通设置.*待确认/);
+  assert.match(env.errors[1].message, /密钥授权已保存/);
+  assert.equal(env.nodes.MetaTubeToken.value, '');
+  assert.equal(env.nodes.MetaTubeConfigured.textContent, '已保存');
+  assert.equal(env.results.length, 0);
 });

@@ -2,7 +2,6 @@
   <div data-role="content"><div class="content-primary">
     <form class="javautoOrganizerForm">
       <h1>JavautoOrganizer</h1>
-      <div id="javautoValidationMessage" class="fieldDescription" role="alert" style="color:#c33;display:none"></div>
       <section>
         <h2>基础</h2>
         <div class="checkboxContainer"><label><input is="emby-checkbox" id="Enabled" type="checkbox" /><span>启用插件</span></label></div>
@@ -27,8 +26,9 @@
       <section>
         <h2>翻译</h2>
         <div class="checkboxContainer"><label><input is="emby-checkbox" id="TranslateEnabled" type="checkbox" /><span>启用翻译</span></label></div>
+        <div class="fieldDescription">刷新元数据时翻译已抓到的片名、简介、片商、系列和类型；原片名保存在“原始标题”。后端未提供的简介或演员资料无法凭翻译补全。翻译失败时保留原文。</div>
         <div class="inputContainer"><label class="inputLabel" for="OpenAIToken">OpenAI API 密钥</label><input is="emby-input" id="OpenAIToken" type="password" autocomplete="new-password" /><div id="OpenAIConfigured" class="fieldDescription">未保存密钥</div><label><input id="OpenAIClear" type="checkbox" />清除已保存密钥</label><div class="fieldDescription">可直接填写 OpenAI API key。留空且未勾选清除时保留已保存密钥。</div></div>
-        <div class="inputContainer"><label class="inputLabel" for="OpenAIBaseUrl">OpenAI 服务地址</label><input is="emby-input" id="OpenAIBaseUrl" type="url" placeholder="https://api.openai.com/v1" /><div class="fieldDescription">留空使用 https://api.openai.com/v1；非空时仅支持该固定地址（尾斜杠等价），不能改用其他源站。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="OpenAIBaseUrl">OpenAI 兼容翻译服务地址</label><input is="emby-input" id="OpenAIBaseUrl" type="url" placeholder="https://api.openai.com/v1" /><div class="fieldDescription">使用标准 OpenAI Chat Completions JSON 协议，运行层会在此地址后追加 /chat/completions。可填自建兼容服务的 HTTPS 地址、端口和 API 路径；保存密钥会同时申请精确源站授权，host 重启后生效。留空使用 OpenAI 官方地址。</div></div>
         <div class="inputContainer"><label class="inputLabel" for="OpenAIModel">OpenAI 模型</label><input is="emby-input" id="OpenAIModel" type="text" maxlength="128" /><div class="fieldDescription">留空使用 gpt-4o-mini。</div></div>
         <div class="checkboxContainer"><label><input is="emby-checkbox" id="GoogleTranslateFallback" type="checkbox" /><span>使用 Google 翻译回退</span></label></div>
         <div class="inputContainer"><label class="inputLabel" for="GoogleTranslateBaseUrl">Google 翻译服务地址</label><input is="emby-input" id="GoogleTranslateBaseUrl" type="url" placeholder="https://translate.googleapis.com/translate_a/single" /><div class="fieldDescription">默认地址为 https://translate.googleapis.com/translate_a/single；仅允许该 HTTPS 主机下的路径和查询参数，不允许端口、认证信息或片段。留空不会请求 Google，也可使用上方复选框关闭回退。</div></div>
@@ -38,7 +38,8 @@
         <div class="checkboxContainer"><label><input is="emby-checkbox" id="MetaTubeEnabled" type="checkbox" /><span>启用 MetaTube</span></label></div>
         <div class="inputContainer"><label class="inputLabel" for="MetaTubeBaseUrl">MetaTube 服务地址</label><input is="emby-input" id="MetaTubeBaseUrl" type="url" placeholder="https://metatube" /><div class="fieldDescription">可填写自己的外部 HTTPS 服务地址，支持自定义端口和路径。不能包含认证信息、查询或片段。留空使用 https://metatube。</div></div>
         <div class="inputContainer"><label class="inputLabel" for="MetaTubeToken">MetaTube API 密钥</label><input is="emby-input" id="MetaTubeToken" type="password" autocomplete="new-password" /><div id="MetaTubeConfigured" class="fieldDescription">未保存密钥</div><label><input id="MetaTubeClear" type="checkbox" />清除已保存密钥</label><div class="fieldDescription">可直接填写服务密钥。留空且未勾选清除时保留已保存密钥。</div></div>
-        <div class="inputContainer"><label class="inputLabel" for="MetaTubeProviderFilter">MetaTube 来源筛选</label><input is="emby-input" id="MetaTubeProviderFilter" type="text" maxlength="512" /><div class="fieldDescription">多个来源名称以逗号分隔；运行层仅接受字母、数字、连字符和下划线，最多 64 个字符的单项。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="MetaTubePreferredProvider">MetaTube 优先来源</label><input is="emby-input" id="MetaTubePreferredProvider" type="text" maxlength="64" /><div class="fieldDescription">可填写一个响应较快的来源。没有匹配编号时，自动改用全来源搜索。留空直接搜索全部来源。</div></div>
+        <div class="inputContainer"><label class="inputLabel" for="MetaTubeProviderFilter">MetaTube 来源筛选</label><input is="emby-input" id="MetaTubeProviderFilter" type="text" maxlength="512" /><div class="fieldDescription">填写后仅查询指定来源，优先来源不生效。多个名称用逗号分隔，每项最多 64 个字符，可使用字母、数字、连字符和下划线。</div></div>
       </section>
       <section>
         <h2>图片/水印</h2>
@@ -48,7 +49,8 @@
         <div class="inputContainer"><label class="inputLabel" for="WatermarkOpacity">水印不透明度</label><input is="emby-input" id="WatermarkOpacity" type="number" min="0" max="1" step="0.05" /><div class="fieldDescription">0 到 1；留空使用默认值 0.85。</div></div>
         <div class="inputContainer"><label class="inputLabel" for="WatermarkMarginPixels">水印边距（像素）</label><input is="emby-input" id="WatermarkMarginPixels" type="number" min="0" max="256" step="1" /><div class="fieldDescription">0 到 256；留空使用默认值 12。</div></div>
       </section>
-      <button is="emby-button" type="submit" class="raised button-submit block"><span>保存</span></button>
+      <div id="javautoValidationMessage" role="status" style="display:none;margin:1em 0"></div>
+      <button is="emby-button" id="javautoSave" type="submit" class="raised button-submit block" disabled><span>保存</span></button>
     </form>
   </div></div>
   <script type="text/javascript">
@@ -67,6 +69,7 @@
       MetaTubeBaseUrl: 'https://metatube',
       MetaTubeCredentialId: 'metatube',
       MetaTubeProviderFilter: '',
+      MetaTubePreferredProvider: '',
       WatermarkEnabled: true,
       WatermarkText: '无码',
       WatermarkPosition: 'top-left',
@@ -85,6 +88,7 @@
       MetaTubeBaseUrl: 'metatube_base_url',
       MetaTubeCredentialId: 'metatube_credential_id',
       MetaTubeProviderFilter: 'metatube_provider_filter',
+      MetaTubePreferredProvider: 'metatube_preferred_provider',
       WatermarkEnabled: 'watermark_enabled',
       WatermarkText: 'watermark_text',
       WatermarkPosition: 'watermark_position',
@@ -113,6 +117,7 @@
     var httpOriginsState = { Origins: [], RestartRequired: false };
     var credentialInputs = {
       openai: { token: 'OpenAIToken', clear: 'OpenAIClear', configured: 'OpenAIConfigured' },
+      'openai-custom': { token: 'OpenAIToken', clear: 'OpenAIClear', configured: 'OpenAIConfigured' },
       metatube: { token: 'MetaTubeToken', clear: 'MetaTubeClear', configured: 'MetaTubeConfigured' },
       'metatube-custom': { token: 'MetaTubeToken', clear: 'MetaTubeClear', configured: 'MetaTubeConfigured' },
       javbus: { token: 'SourceConfigs-javbus-Token', clear: 'SourceConfigs-javbus-Clear', configured: 'SourceConfigs-javbus-Configured' },
@@ -125,30 +130,50 @@
     function getHttpOrigins() {
       return ApiClient.ajax({ url: originsUrl(), type: 'GET', dataType: 'json' });
     }
-    function putHttpOrigins(body) {
-      return ApiClient.ajax({ url: originsUrl(), type: 'PUT', data: JSON.stringify(body), contentType: 'application/json' });
+    function saveHttpOrigins(body) {
+      return ApiClient.ajax({ url: originsUrl(), type: 'POST', data: JSON.stringify(body), contentType: 'application/json', dataType: 'json' });
     }
-    function originOf(value, label, allowPort) {
+    function invalidInput(node, message) {
+      var error = new Error(message);
+      error.field = node;
+      throw error;
+    }
+    function readServiceUrl(node, label) {
+      var value = String(node.value || '').trim();
+      if (!value) return '';
       var url;
-      try { url = new URL(value); } catch (error) { throw new Error(label + '不是有效的绝对 URL'); }
-      if (url.protocol !== 'https:' || url.username || url.password || (!allowPort && url.port) || url.search || url.hash) throw new Error(label + '必须使用 HTTPS 地址，且不能包含未允许的端口、认证信息、查询或片段');
-      return url.origin;
+      try { url = new URL(value); } catch (error) { invalidInput(node, label + '格式有误，请填写完整的 HTTPS 地址。'); }
+      if (url.protocol !== 'https:') invalidInput(node, label + '必须以 https:// 开头。');
+      if (url.username || url.password || /[?#]/.test(value)) invalidInput(node, label + '不能包含账号、密码、查询参数或片段。请将密钥单独填入密钥栏。');
+      return value.replace(/\/+$/, '');
     }
     function credentialForOrigin(origin, kind) {
       if (kind === 'metatube') return origin === 'https://metatube' ? 'metatube' : 'metatube-custom';
-      if (kind === 'openai') return 'openai';
+      if (kind === 'openai') return origin === 'https://api.openai.com' ? 'openai' : 'openai-custom';
       return sourceCredentialOrigins[kind][origin] || '';
     }
-    function setCredentialStatus(id, configured) {
-      var fields = credentialInputs[id];
-      if (fields) page.querySelector('#' + fields.configured).textContent = configured ? '已保存' : '未保存密钥';
+    var services = {
+      openai: { name: 'OpenAI', base: 'OpenAIBaseUrl', fallback: 'https://api.openai.com/v1' },
+      metatube: { name: 'MetaTube', base: 'MetaTubeBaseUrl', fallback: defaults.MetaTubeBaseUrl }
+    };
+    sources.forEach(function (name) {
+      services[name] = { name: name, base: 'SourceConfigs-' + name + '-BaseUrl', fallback: sourceDefaults[name].BaseUrl };
+    });
+    function showCredentialStatus(kind) {
+      var service = services[kind];
+      var status = input(credentialInputs[kind].configured);
+      var origin;
+      try { origin = new URL(input(service.base).value.trim() || service.fallback).origin; }
+      catch (error) { status.textContent = '请检查服务地址'; return; }
+      var id = credentialForOrigin(origin, kind);
+      status.textContent = id && configuredAt(httpOriginsState, id, origin) ? '已保存' : '未保存密钥';
     }
-    function showCredentialStatuses(state) {
-      Object.keys(credentialInputs).forEach(function (id) { setCredentialStatus(id, false); });
-      (state.Origins || []).forEach(function (entry) {
-        (entry.Credentials || []).forEach(function (credential) { setCredentialStatus(credential.Id, credential.Configured === true); });
-      });
+    function showCredentialStatuses() {
+      Object.keys(services).forEach(showCredentialStatus);
     }
+    Object.keys(services).forEach(function (kind) {
+      input(services[kind].base).addEventListener('input', function () { showCredentialStatus(kind); });
+    });
     function input(key) { return page.querySelector('#' + key); }
     function isObject(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
     function dictionary() { return Object.create(null); }
@@ -271,13 +296,14 @@
           else node.value = value;
         });
       });
-      showCredentialStatuses(httpOriginsState);
+      showCredentialStatuses();
       validationMessage('');
     }
-    function validationMessage(message) {
+    function validationMessage(message, failed) {
       var target = page.querySelector('#javautoValidationMessage');
       if (!target) return;
       target.textContent = message || '';
+      target.style.color = failed ? '#e66' : '';
       target.style.display = message ? '' : 'none';
     }
     function readNumber(node, fallback, minimum, maximum, integer, label) {
@@ -285,35 +311,22 @@
       if (raw === '') return fallback;
       var value = Number(raw);
       if (!isFinite(value) || value < minimum || value > maximum || (integer && Math.floor(value) !== value)) {
-        throw new Error(label + '必须是 ' + minimum + ' 到 ' + maximum + ' 之间的' + (integer ? '整数' : '数字'));
+        invalidInput(node, label + '必须是 ' + minimum + ' 到 ' + maximum + ' 之间的' + (integer ? '整数' : '数字'));
       }
       return value;
     }
     function readSelect(node, values, label) {
       var value = String(node.value == null ? '' : node.value).trim();
-      if (values.indexOf(value) === -1) throw new Error(label + '不是运行层支持的固定值');
+      if (values.indexOf(value) === -1) invalidInput(node, '请重新选择' + label + '。');
       return value;
-    }
-    function readOpenAIBaseUrl(node) {
-      var value = String(node.value == null ? '' : node.value).trim();
-      if (!value) return '';
-      var normalized = value.replace(/\/+$/, '');
-      if (normalized !== 'https://api.openai.com/v1') throw new Error('OpenAI 服务地址仅支持内置固定地址');
-      return normalized;
-    }
-    function readMetaTubeBaseUrl(node) {
-      var value = String(node.value == null ? '' : node.value).trim();
-      if (!value) return '';
-      originOf(value, 'MetaTube 服务地址', true);
-      return value.replace(/\/+$/, '');
     }
     function readGoogleTranslateBaseUrl(node) {
       var value = String(node.value == null ? '' : node.value).trim();
       if (!value) return '';
       var url;
-      try { url = new URL(value); } catch (error) { throw new Error('Google 翻译服务地址不是有效的绝对 URL'); }
+      try { url = new URL(value); } catch (error) { invalidInput(node, '请填写完整的 Google 翻译服务地址。'); }
       if (url.protocol !== 'https:' || url.hostname !== 'translate.googleapis.com' || url.port || url.username || url.password || value.indexOf('#') !== -1) {
-        throw new Error('Google 翻译服务地址只允许指定 HTTPS 主机的路径和查询参数');
+        invalidInput(node, 'Google 翻译服务地址必须使用 https://translate.googleapis.com，仅支持路径和查询参数。');
       }
       return value;
     }
@@ -322,9 +335,9 @@
       if (!value) return '';
       var allowed = name === 'javbus' ? ['javbus.com', 'www.javbus.com'] : name === 'javdb' ? ['javdb.com', 'www.javdb.com'] : ['r18.dev'];
       var url;
-      try { url = new URL(value); } catch (error) { throw new Error(name + ' 服务地址不是有效的绝对 URL'); }
+      try { url = new URL(value); } catch (error) { invalidInput(node, name + ' 服务地址格式有误，留空可使用默认地址。'); }
       if (url.protocol !== 'https:' || allowed.indexOf(url.hostname) === -1 || url.port || url.username || url.password || value.indexOf('?') !== -1 || value.indexOf('#') !== -1) {
-        throw new Error(name + ' 服务地址必须是允许的 HTTPS 源站路径，且不能包含端口、认证信息、查询或片段');
+        invalidInput(node, name + ' 服务地址仅允许 https://' + allowed.join(' 或 https://') + ' 及其路径。留空可使用默认地址。');
       }
       return value.replace(/\/+$/, '');
     }
@@ -337,9 +350,13 @@
         if (node.type === 'checkbox') saved[key] = node.checked;
         else if (key === 'WatermarkOpacity') saved[key] = readNumber(node, defaults[key], 0, 1, false, '水印不透明度');
         else if (key === 'WatermarkMarginPixels') saved[key] = readNumber(node, defaults[key], 0, 256, true, '水印边距');
-        else if (key === 'OpenAIBaseUrl') saved[key] = readOpenAIBaseUrl(node);
+        else if (key === 'OpenAIBaseUrl') saved[key] = readServiceUrl(node, 'OpenAI 兼容翻译服务地址');
         else if (key === 'GoogleTranslateBaseUrl') saved[key] = readGoogleTranslateBaseUrl(node);
-        else if (key === 'MetaTubeBaseUrl') saved[key] = readMetaTubeBaseUrl(node);
+        else if (key === 'MetaTubeBaseUrl') saved[key] = readServiceUrl(node, 'MetaTube 服务地址');
+        else if (key === 'MetaTubePreferredProvider') {
+          saved[key] = node.value.trim();
+          if (!/^[A-Za-z0-9_-]{0,64}$/.test(saved[key])) invalidInput(node, 'MetaTube 优先来源只能填写一个来源名称，可使用字母、数字、连字符和下划线。');
+        }
         else if (key === 'WatermarkPosition') saved[key] = readSelect(node, ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center'], '水印位置');
         else saved[key] = String(node.value == null ? '' : node.value);
       });
@@ -357,18 +374,23 @@
       saved.OpenAICredentialId = '';
       saved.MetaTubeCredentialId = '';
       sources.forEach(function (name) { savedSources[name].CredentialId = ''; });
-      validationMessage(sourceCredentialDiagnostics(saved));
+      var diagnostic = sourceCredentialDiagnostics(saved);
+      if (diagnostic) validationMessage(diagnostic);
       return saved;
     }
     function desiredCredentialTargets(config) {
       var desired = dictionary();
-      var metaUrl = config.MetaTubeBaseUrl || 'https://metatube';
-      var metaOrigin = originOf(metaUrl, 'MetaTube 服务地址', true);
+      var metaUrl = config.MetaTubeBaseUrl || services.metatube.fallback;
+      var metaOrigin = new URL(metaUrl).origin;
       var metaId = credentialForOrigin(metaOrigin, 'metatube');
       if (metaId) desired.MetaTubeCredentialId = { id: metaId, origin: metaOrigin, fields: credentialInputs[metaId], managedIds: ['metatube', 'metatube-custom'] };
+      var openAiUrl = config.OpenAIBaseUrl || services.openai.fallback;
+      var openAiOrigin = new URL(openAiUrl).origin;
+      var openAiId = credentialForOrigin(openAiOrigin, 'openai');
+      desired.OpenAICredentialId = { id: openAiId, origin: openAiOrigin, fields: credentialInputs[openAiId], managedIds: [openAiId] };
       sources.forEach(function (name) {
         var source = config.SourceConfigs[name];
-        var origin = originOf(source.BaseUrl || sourceDefaults[name].BaseUrl, name + ' 服务地址');
+        var origin = new URL(source.BaseUrl || services[name].fallback).origin;
         var id = credentialForOrigin(origin, name);
         var ids = name === 'javbus' ? ['javbus', 'javbus_alt'] : name === 'javdb' ? ['javdb', 'javdb_www'] : ['r18dev'];
         if (id) desired[name] = { id: id, origin: origin, fields: credentialInputs[id], managedIds: ids };
@@ -386,10 +408,12 @@
       return found;
     }
     function validateCredentialActions() {
-      Object.keys(credentialInputs).forEach(function (id) {
+      Object.keys(services).forEach(function (id) {
         var fields = credentialInputs[id];
-        var value = String(page.querySelector('#' + fields.token).value || '');
-        if (value && page.querySelector('#' + fields.clear).checked) throw new Error('同一服务不能同时填写新密钥并勾选清除');
+        var node = input(fields.token);
+        var label = services[id].name;
+        if (node.value && input(fields.clear).checked) invalidInput(node, label + ' 不能同时填写新密钥并勾选清除。');
+        if (node.value.length > 4096 || /[^!-~]/.test(node.value)) invalidInput(node, label + ' 密钥只能包含可见的 ASCII 字符，不能有空格，最多 4096 个字符。');
       });
     }
     function buildHttpOriginsUpdate(state, config, targets) {
@@ -414,8 +438,10 @@
           records[origin].CredentialIds = records[origin].CredentialIds.filter(function (value) { return value !== id; });
         });
       }
-      function saveTarget(target, isMeta) {
+      function saveTarget(target, service) {
         if (!target) return '';
+        var isMeta = service === 'metatube';
+        var isOpenAI = service === 'openai';
         var fields = target.fields;
         var token = String(page.querySelector('#' + fields.token).value || '');
         var clearRequested = page.querySelector('#' + fields.clear).checked;
@@ -423,12 +449,12 @@
         if (clearRequested) {
           var serviceIds = target.managedIds || [target.id];
           var configuredIds = serviceIds.filter(function (id) { return (configuredLocations[id] || []).length > 0; });
-          if (!configuredIds.length) throw new Error('没有可清除的已保存密钥');
+          if (!configuredIds.length) invalidInput(input(fields.clear), services[service].name + ' 没有可清除的已保存密钥，请取消勾选。');
           configuredIds.forEach(function (id) {
             if (clear.indexOf(id) === -1) clear.push(id);
             removeCredential(id);
           });
-          if (isMeta && target.id === 'metatube-custom') records[target.origin] = records[target.origin] || { Origin: target.origin, CredentialIds: [] };
+          if (isMeta && target.id === 'metatube-custom' || isOpenAI && target.id === 'openai-custom') records[target.origin] = records[target.origin] || { Origin: target.origin, CredentialIds: [] };
           return '';
         }
         if (token !== '') {
@@ -440,92 +466,116 @@
           return target.id;
         }
         if (configuredExact) return target.id;
-        if (isMeta && target.id === 'metatube-custom') {
+        if (isMeta && target.id === 'metatube-custom' || isOpenAI && target.id === 'openai-custom') {
           records[target.origin] = records[target.origin] || { Origin: target.origin, CredentialIds: [] };
         }
         return '';
       }
-      var openAiTarget = { id: 'openai', origin: 'https://api.openai.com', fields: credentialInputs.openai, managedIds: ['openai'] };
-      config.OpenAICredentialId = saveTarget(openAiTarget, false);
+      var openAiTarget = targets.OpenAICredentialId;
+      config.OpenAICredentialId = saveTarget(openAiTarget, 'openai');
       var metaTarget = targets.MetaTubeCredentialId;
-      config.MetaTubeCredentialId = saveTarget(metaTarget, true);
+      config.MetaTubeCredentialId = saveTarget(metaTarget, 'metatube');
       sources.forEach(function (name) {
         var target = targets[name];
-        config.SourceConfigs[name].CredentialId = saveTarget(target, false);
+        config.SourceConfigs[name].CredentialId = saveTarget(target, name);
       });
       var origins = Object.keys(records).map(function (origin) {
         return { Origin: origin, CredentialIds: records[origin].CredentialIds };
       });
       return { Origins: origins, Credentials: credentials, ClearCredentials: clear };
     }
-    function grantSignature(stateOrBody, isBody) {
-      return (stateOrBody.Origins || []).map(function (entry) {
-        var ids = isBody ? (entry.CredentialIds || []) : (entry.Credentials || []).map(function (credential) { return credential.Id; });
-        return entry.Origin + '|' + ids.slice().sort().join(',');
+    function grantSignature(state) {
+      return state.Origins.map(function (entry) {
+        var ids = entry.Credentials.map(function (credential) { return credential.Id; });
+        return entry.Origin + '|' + ids.sort().join(',');
       }).sort().join('\n');
     }
-    function reportError(error) {
-      var message = error && error.message ? error.message : '保存 JavautoOrganizer 配置失败';
-      Object.keys(credentialInputs).forEach(function (id) {
-        var value = String(page.querySelector('#' + credentialInputs[id].token).value || '');
-        if (value) message = message.split(value).join('[已隐藏]');
-      });
-      var safeError = new Error(message);
-      validationMessage(message);
-      if (Dashboard.processErrorResponse) Dashboard.processErrorResponse(safeError);
+    var saveButton = input('javautoSave');
+    var restartRequired = false;
+    function reportError(title, message, field) {
+      validationMessage(title + '。' + message, true);
+      function focusField() { if (field) field.focus(); }
+      if (Dashboard.alert) Dashboard.alert({ title: title, message: message, callback: focusField });
+      else focusField();
     }
-    page.addEventListener('pageshow', function () {
+    function requestError(stage, error) {
+      var status = error && Number(error.status);
+      var message = stage + '失败' + (status ? '（HTTP ' + status + '）' : '') + '。';
+      if (status === 401) return message + '登录状态已失效，请重新登录。';
+      if (status === 403) return message + '请求被服务器或安全网关拒绝，请联系管理员查看网关日志。';
+      if (status === 400) return message + '请检查服务地址和密钥格式后重试。';
+      return message + '请检查连接后重试。';
+    }
+    page.addEventListener('pageshow', async function () {
+      saveButton.disabled = true;
       Dashboard.showLoadingMsg();
-      Promise.all([ApiClient.getPluginConfiguration(pluginId), getHttpOrigins()]).then(function (values) {
-        httpOriginsState = values[1] || { Origins: [], RestartRequired: false };
-        showCredentialStatuses(httpOriginsState);
+      try {
+        var values = await Promise.all([ApiClient.getPluginConfiguration(pluginId), getHttpOrigins()]);
+        httpOriginsState = values[1];
         show(values[0]);
-      }).catch(Dashboard.processErrorResponse).finally(Dashboard.hideLoadingMsg);
+        saveButton.disabled = false;
+      } catch (error) {
+        reportError('无法加载插件设置', requestError('读取配置', error));
+      } finally {
+        Dashboard.hideLoadingMsg();
+      }
     });
-    page.querySelector('.javautoOrganizerForm').addEventListener('submit', function (event) {
+    page.querySelector('.javautoOrganizerForm').addEventListener('submit', async function (event) {
       event.preventDefault();
-      try { validateCredentialActions(); }
-      catch (preflightError) { reportError(preflightError); return false; }
+      if (saveButton.disabled) return;
+      saveButton.disabled = true;
       Dashboard.showLoadingMsg();
+      validationMessage('正在保存…');
       var stage = '读取配置';
+      var savingGrants = false;
       var privateSaved = false;
-      ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-        validationMessage('');
-        var saved = readConfiguration(config);
+      var result;
+      try {
+        validateCredentialActions();
+        var saved = readConfiguration(await ApiClient.getPluginConfiguration(pluginId));
         stage = '读取安全源站授权';
-        return getHttpOrigins().then(function (state) {
-          httpOriginsState = state || { Origins: [], RestartRequired: false };
-          var targets = desiredCredentialTargets(saved);
-          stage = '保存安全源站授权';
-          var update = buildHttpOriginsUpdate(httpOriginsState, saved, targets);
-          var restartRequired = grantSignature(httpOriginsState, false) !== grantSignature(update, true);
-          return putHttpOrigins(update).then(function () {
-            privateSaved = true;
-            return { config: saved, restartRequired: restartRequired };
-          });
+        var state = await getHttpOrigins();
+        var update = buildHttpOriginsUpdate(state, saved, desiredCredentialTargets(saved));
+        stage = '保存安全源站授权';
+        savingGrants = true;
+        var confirmed = await saveHttpOrigins(update);
+        if (!confirmed || !Array.isArray(confirmed.Origins)) throw new Error('缺少授权回执');
+        httpOriginsState = confirmed;
+        privateSaved = true;
+        restartRequired = restartRequired || grantSignature(state) !== grantSignature(httpOriginsState);
+        showCredentialStatuses();
+        Object.keys(services).forEach(function (kind) {
+          var fields = credentialInputs[kind];
+          input(fields.token).value = '';
+          input(fields.clear).checked = false;
         });
-      }).then(function (savedState) {
         stage = '保存普通插件设置';
-        return ApiClient.updatePluginConfiguration(pluginId, savedState.config).then(function (result) {
-          return { result: result, restartRequired: savedState.restartRequired };
-        });
-      }).then(function (outcome) {
-        Dashboard.processPluginConfigurationUpdateResult(outcome.result);
-        if (outcome.restartRequired) validationMessage('普通插件设置已保存。安全源站授权已保存，需要重启后生效。');
-        Object.keys(credentialInputs).forEach(function (id) {
-          var fields = credentialInputs[id];
-          page.querySelector('#' + fields.token).value = '';
-          page.querySelector('#' + fields.clear).checked = false;
-        });
-        return outcome;
-      }).catch(function (error) {
-        var original = error && error.message ? error.message : String(error || '未知错误');
-        var message = stage + '失败：' + original;
-        if (privateSaved && stage === '保存普通插件设置') message = '安全源站授权已保存，但普通插件设置未保存。' + message;
-        var wrapped = new Error(message);
-        reportError(wrapped);
-      }).finally(Dashboard.hideLoadingMsg);
-      return false;
+        result = await ApiClient.updatePluginConfiguration(pluginId, saved);
+      } catch (error) {
+        var unconfirmed = !error || !error.status || error.status >= 500;
+        if (error && error.field) {
+          reportError('设置未保存', error.message, error.field);
+        } else if (privateSaved && unconfirmed) {
+          reportError('普通设置的保存结果待确认', '密钥授权已保存。请重新打开插件页面核对普通设置。');
+        } else if (privateSaved) {
+          reportError('设置仅部分保存', '安全源站授权已保存，但普通插件设置未保存。' + requestError(stage, error));
+        } else if (savingGrants && unconfirmed) {
+          reportError('未能确认密钥是否保存', '普通设置尚未提交。' + requestError(stage, error));
+        } else {
+          reportError('设置未保存', requestError(stage, error));
+        }
+        return;
+      } finally {
+        saveButton.disabled = false;
+        Dashboard.hideLoadingMsg();
+      }
+      var restartMessage = '新的服务授权尚未生效。需要重启 Ferrofin 服务后再刮削，刷新网页无法加载新授权。';
+      validationMessage(restartRequired ? '设置已保存。' + restartMessage : '设置已保存。');
+      if (restartRequired && Dashboard.alert) {
+        Dashboard.alert({ title: '设置已保存，等待服务重启', message: restartMessage });
+        return;
+      }
+      Dashboard.processPluginConfigurationUpdateResult(result);
     });
   })();
   </script>

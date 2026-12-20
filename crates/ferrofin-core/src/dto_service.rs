@@ -1323,6 +1323,7 @@ pub struct FerrofinDtoService {
     /// the static media sources go through (`DtoService.GetMappedPath`).
     /// Without it, paths are served as stored.
     configuration: Option<Arc<dyn ferrofin_traits::configuration::ServerConfigurationManager>>,
+    strm_local_roots: Vec<std::path::PathBuf>,
     /// The localization the per-user default-stream selection normalizes
     /// languages through (`MediaSourceManager.NormalizeLanguage`) — the same
     /// one the media-source manager holds, so the item DTO and `PlaybackInfo`
@@ -1373,6 +1374,7 @@ impl FerrofinDtoService {
             live_tv: Arc::new(OnceLock::new()),
             localization: None,
             configuration: None,
+            strm_local_roots: Vec::new(),
         }
     }
 
@@ -1394,6 +1396,13 @@ impl FerrofinDtoService {
         configuration: Arc<dyn ferrofin_traits::configuration::ServerConfigurationManager>,
     ) -> Self {
         self.configuration = Some(configuration);
+        self
+    }
+
+    /// Resolves local shortcut media sources only within these approved roots.
+    #[must_use]
+    pub fn with_strm_local_roots(mut self, roots: Vec<std::path::PathBuf>) -> Self {
+        self.strm_local_roots = roots;
         self
     }
 
@@ -2592,10 +2601,11 @@ impl FerrofinDtoService {
             let mut sources = prefetched.versions.media_sources(item, |row| {
                 let id = row_id(row);
                 let pinned = own_pinned || id != item_id;
-                crate::media_source_manager::FerrofinMediaSourceManager::static_source(
+                crate::media_source_manager::FerrofinMediaSourceManager::static_source_with_roots(
                     row,
                     take_or_clone(streams, &id, pinned).unwrap_or_default(),
                     take_or_clone(attachments, &id, pinned).unwrap_or_default(),
+                    &self.strm_local_roots,
                 )
             });
             // `GetStaticMediaSources(item, true, user)`: the DTO always asks for

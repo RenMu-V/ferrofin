@@ -36,7 +36,7 @@ impl Guest for JavautoOrganizer {
     }
 
     fn default_config() -> String {
-        r#"{"Enabled":true,"TranslateEnabled":true,"OpenAICredentialId":"","OpenAIBaseUrl":"","OpenAIModel":"gpt-4o-mini","GoogleTranslateFallback":true,"GoogleTranslateBaseUrl":"https://translate.googleapis.com/translate_a/single","MetaTubeEnabled":false,"MetaTubeBaseUrl":"https://metatube","MetaTubeCredentialId":"","MetaTubeProviderFilter":"","WatermarkEnabled":true,"WatermarkText":"无码","WatermarkPosition":"top-left","WatermarkOpacity":0.85,"WatermarkMarginPixels":12,"SourceConfigs":{}}"#.into()
+        r#"{"Enabled":true,"TranslateEnabled":true,"OpenAICredentialId":"","OpenAIBaseUrl":"","OpenAIModel":"gpt-4o-mini","GoogleTranslateFallback":true,"GoogleTranslateBaseUrl":"https://translate.googleapis.com/translate_a/single","MetaTubeEnabled":false,"MetaTubeBaseUrl":"https://metatube","MetaTubeCredentialId":"","MetaTubeProviderFilter":"","MetaTubePreferredProvider":"","WatermarkEnabled":true,"WatermarkText":"无码","WatermarkPosition":"top-left","WatermarkOpacity":0.85,"WatermarkMarginPixels":12,"SourceConfigs":{}}"#.into()
     }
 
     fn config_pages() -> Vec<ConfigPage> {
@@ -80,7 +80,7 @@ impl Guest for JavautoOrganizer {
                 "properties":{
                     "Enabled":{"type":"boolean"},
                     "TranslateEnabled":{"type":"boolean"},
-                    "OpenAICredentialId":{"enum":["","openai"]},
+                    "OpenAICredentialId":{"enum":["","openai","openai-custom"]},
                     "OpenAIBaseUrl":{"type":"string"},
                     "OpenAIModel":{"type":"string","maxLength":128},
                     "GoogleTranslateFallback":{"type":"boolean"},
@@ -89,6 +89,7 @@ impl Guest for JavautoOrganizer {
                     "MetaTubeBaseUrl":{"type":"string"},
                     "MetaTubeCredentialId":{"enum":["","metatube","metatube-custom"]},
                     "MetaTubeProviderFilter":{"type":"string","maxLength":512},
+                    "MetaTubePreferredProvider":{"type":"string","maxLength":64,"pattern":"^[a-zA-Z0-9_-]*$"},
                     "WatermarkEnabled":{"type":"boolean"},
                     "WatermarkText":{"type":"string","maxLength":64},
                     "WatermarkPosition":{"enum":["top-left","top-right","bottom-left","bottom-right","center"]},
@@ -156,8 +157,8 @@ impl Guest for JavautoOrganizer {
         if !metadata.has_descriptive_metadata() {
             return Ok(None);
         }
-        Engine::new(HostTransport).translate(&config, &mut metadata);
-        let language = if config.translate_enabled { Some("zh-CN".into()) } else { context.library.preferred_language };
+        let outcome = Engine::new(HostTransport).translate(&config, &mut metadata);
+        let language = crate::result_language(&metadata, &outcome).or(context.library.preferred_language);
         Ok(Some(to_metadata_result(&number, metadata, language)))
     }
 
@@ -171,14 +172,14 @@ impl Guest for JavautoOrganizer {
         let Some(metadata) = Engine::new(HostTransport).scrape(&config, &number)? else { return Ok(Vec::new()); };
         let wants_primary = wanted.is_empty() || wanted.iter().any(|kind| kind.eq_ignore_ascii_case("Primary"));
         let wants_thumb = wanted.is_empty() || wanted.iter().any(|kind| kind.eq_ignore_ascii_case("Thumb"));
-        let processing = image_processing(&config);
+        let processing = image_processing(&config, ImageFit::SmartCrop);
         let mut candidates = Vec::new();
         if wants_primary && !metadata.poster_url.is_empty() {
             candidates.push(ArtworkCandidate {
                 id: format!("{number}:primary"), kind: ImageKind::Primary, url: metadata.poster_url.clone(),
                 thumbnail_url: (!metadata.thumb_url.is_empty()).then_some(metadata.thumb_url.clone()),
                 width: None, height: None, language: Some("zh-CN".into()),
-                community_rating: None, vote_count: None, processing: processing.clone(),
+                community_rating: None, vote_count: None, processing: image_processing(&config, ImageFit::RightCrop),
             });
         }
         if wants_thumb {
@@ -256,7 +257,7 @@ fn to_metadata_result(number: &str, metadata: CatalogMetadata, language: Option<
     }
 }
 
-fn image_processing(config: &Config) -> Option<ImageProcessingPlan> {
+fn image_processing(config: &Config, fit: ImageFit) -> Option<ImageProcessingPlan> {
     let watermark = watermark_spec(config).map(|spec| Watermark {
         text: spec.text,
         rgba_overlay: None,
@@ -273,7 +274,7 @@ fn image_processing(config: &Config) -> Option<ImageProcessingPlan> {
     Some(ImageProcessingPlan {
         max_width: Some(1600),
         max_height: Some(2400),
-        fit: ImageFit::SmartCrop,
+        fit,
         watermark,
     })
 }

@@ -3,7 +3,10 @@ use crate::{WasmMetadataProvider, bindings::metadata_v2::metadata_v2 as wire};
 use ferrofin_model::entities::ImageType;
 use ferrofin_traits::{
     error::ServiceError,
-    providers::{DynamicArtworkCandidate, DynamicArtworkDownload, DynamicMetadataLookup, DynamicMetadataLookupContext},
+    providers::{
+        DynamicArtworkCandidate, DynamicArtworkDownload, DynamicMetadataLookup,
+        DynamicMetadataLookupContext,
+    },
 };
 use fontdue::{Font, FontSettings};
 use image::{ImageEncoder, ImageReader, Pixel, RgbaImage};
@@ -249,6 +252,21 @@ fn crop(image: &RgbaImage, w: u32, h: u32, smart: bool) -> RgbaImage {
     image::imageops::crop_imm(image, x, y, cw, ch).to_image()
 }
 
+fn crop_right(image: &RgbaImage, w: u32, h: u32) -> RgbaImage {
+    let (iw, ih) = image.dimensions();
+    if f64::from(ih) >= f64::from(iw) * 1.4 {
+        return image.clone();
+    }
+    let cw = iw.min((f64::from(ih) * 0.675) as u32).max(1);
+    let ratio = f64::from(iw) / f64::from(ih);
+    let x = if (1.35..1.62).contains(&ratio) {
+        iw - cw
+    } else {
+        (iw - cw) / 2
+    };
+    image::imageops::crop_imm(image, x, 0, cw, ih).to_image()
+}
+
 fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String> {
     use wire::WatermarkPosition as Position;
     if !(0.0..=1.0).contains(&mark.opacity) || mark.margin_pixels > 1024 {
@@ -261,7 +279,11 @@ fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String
             .and_then(|n| n.checked_mul(4))
             .filter(|&n| (1..=4 * 1024 * 1024).contains(&n))
             .ok_or("invalid RGBA overlay dimensions")?;
-        if rgba.width > 1024 || rgba.height > 1024 || rgba.pixels.len() != size || !mark.text.is_empty() {
+        if rgba.width > 1024
+            || rgba.height > 1024
+            || rgba.pixels.len() != size
+            || !mark.text.is_empty()
+        {
             return Err("invalid RGBA overlay".into());
         }
         let mut overlay = RgbaImage::from_raw(rgba.width, rgba.height, rgba.pixels.clone())
@@ -313,7 +335,8 @@ fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String
         let (metrics, bitmap) = font.rasterize(ch, px);
         let x = pen_x.round() as i32;
         let left = x + metrics.xmin;
-        let top = -metrics.ymin - i32::try_from(metrics.height).map_err(|_| "watermark too large")?;
+        let top =
+            -metrics.ymin - i32::try_from(metrics.height).map_err(|_| "watermark too large")?;
         let right = left + i32::try_from(metrics.width).map_err(|_| "watermark too large")?;
         let bottom = top + i32::try_from(metrics.height).map_err(|_| "watermark too large")?;
         if metrics.width > 0 && metrics.height > 0 {
@@ -350,7 +373,8 @@ fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String
     let top = i32::try_from(top).map_err(|_| "watermark position overflow")?;
     for (x, metrics, bitmap) in glyphs {
         let glyph_left = left + x + metrics.xmin - min_x;
-        let glyph_top = top - metrics.ymin
+        let glyph_top = top
+            - metrics.ymin
             - i32::try_from(metrics.height).map_err(|_| "watermark too large")?
             - min_y;
         for gy in 0..metrics.height {
@@ -360,11 +384,17 @@ fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String
                 if alpha == 0 {
                     continue;
                 }
-                let px = u32::try_from(glyph_left + i32::try_from(gx).map_err(|_| "watermark too large")?)
-                    .map_err(|_| "watermark position overflow")?;
-                let py = u32::try_from(glyph_top + i32::try_from(gy).map_err(|_| "watermark too large")?)
-                    .map_err(|_| "watermark position overflow")?;
-                image.get_pixel_mut(px, py).blend(&image::Rgba([255, 255, 255, alpha]));
+                let px = u32::try_from(
+                    glyph_left + i32::try_from(gx).map_err(|_| "watermark too large")?,
+                )
+                .map_err(|_| "watermark position overflow")?;
+                let py = u32::try_from(
+                    glyph_top + i32::try_from(gy).map_err(|_| "watermark too large")?,
+                )
+                .map_err(|_| "watermark position overflow")?;
+                image
+                    .get_pixel_mut(px, py)
+                    .blend(&image::Rgba([255, 255, 255, alpha]));
             }
         }
     }
@@ -404,7 +434,11 @@ pub(super) fn process(
         && plan.max_height.is_some()
         && !matches!(plan.fit, wire::ImageFit::Contain)
     {
-        pixels = crop(&pixels, w, h, matches!(plan.fit, wire::ImageFit::SmartCrop));
+        pixels = if matches!(plan.fit, wire::ImageFit::RightCrop) {
+            crop_right(&pixels, w, h)
+        } else {
+            crop(&pixels, w, h, matches!(plan.fit, wire::ImageFit::SmartCrop))
+        };
     }
     if pixels.width() > w || pixels.height() > h {
         pixels = image::DynamicImage::ImageRgba8(pixels)
@@ -432,6 +466,26 @@ pub(super) fn process(
 #[cfg(test)]
 mod tests {
     use super::{process, wire};
+    #[test]
+    fn right_crop_matches_classic_dvd_front_cover_selection() {
+        let mut image = image::RgbaImage::from_pixel(1500, 1000, image::Rgba([255, 0, 0, 255]));
+        for y in 0..1000 {
+            for x in 1000..1500 {
+                image.put_pixel(x, y, image::Rgba([0, 0, 255, 255]));
+            }
+        }
+        let cropped = super::crop_right(&image, 1600, 2400);
+        assert!(cropped.width() < image.width());
+        assert!(
+            cropped.pixels().filter(|pixel| pixel[2] > pixel[0]).count()
+                > cropped.pixels().count() / 2
+        );
+        let portrait = image::RgbaImage::from_pixel(600, 900, image::Rgba([1, 2, 3, 255]));
+        assert_eq!(
+            super::crop_right(&portrait, 1600, 2400).dimensions(),
+            portrait.dimensions()
+        );
+    }
     #[test]
     fn chinese_watermark_renders_with_alpha_and_rejects_missing_glyphs() {
         let mut image = image::RgbaImage::from_pixel(400, 200, image::Rgba([0, 0, 0, 255]));
@@ -462,7 +516,11 @@ mod tests {
             position: wire::WatermarkPosition::Center,
         };
         assert!(super::watermark(&mut image, &mark).is_err());
-        assert!(image.pixels().all(|pixel| *pixel == image::Rgba([0, 0, 0, 255])));
+        assert!(
+            image
+                .pixels()
+                .all(|pixel| *pixel == image::Rgba([0, 0, 0, 255]))
+        );
     }
 
     fn encode_test_image() -> Vec<u8> {

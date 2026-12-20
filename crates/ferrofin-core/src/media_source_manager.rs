@@ -87,6 +87,7 @@ pub struct FerrofinMediaSourceManager {
     /// Refreshes an item's file with the remote content probe on
     /// (`GetPlaybackMediaSources`' forced `FullRefresh`), awaiting the result.
     remote_probe: Option<RemoteProbe>,
+    strm_local_roots: Vec<std::path::PathBuf>,
     /// What a live stream's probe found and when, keyed by the open token that
     /// names it.
     ///
@@ -134,6 +135,7 @@ impl FerrofinMediaSourceManager {
             open_streams: Arc::new(Mutex::new(HashMap::new())),
             probe_cache: Arc::new(Mutex::new(HashMap::new())),
             remote_probe: None,
+            strm_local_roots: Vec::new(),
         }
     }
 
@@ -190,6 +192,13 @@ impl FerrofinMediaSourceManager {
     #[must_use]
     pub fn with_remote_probe(mut self, probe: RemoteProbe) -> Self {
         self.remote_probe = Some(probe);
+        self
+    }
+
+    /// Allows shortcut playback to resolve local media within these roots.
+    #[must_use]
+    pub fn with_strm_local_roots(mut self, roots: Vec<std::path::PathBuf>) -> Self {
+        self.strm_local_roots = roots;
         self
     }
 
@@ -390,7 +399,14 @@ impl FerrofinMediaSourceManager {
             Uuid::parse_str(&row.id)
                 .ok()
                 .and_then(|id| built.remove(&id))
-                .unwrap_or_else(|| Self::static_source(row, Vec::new(), Vec::new()))
+                .unwrap_or_else(|| {
+                    Self::static_source_with_roots(
+                        row,
+                        Vec::new(),
+                        Vec::new(),
+                        &self.strm_local_roots,
+                    )
+                })
         });
         // `GetStaticMediaSources(item, …, user)`: a version the user may not
         // open is no source for them (`MediaSourceManager.cs:397-403`); the
@@ -469,7 +485,12 @@ impl FerrofinMediaSourceManager {
             let row_attachments = attachments.remove(&row_id).unwrap_or_default();
             built.insert(
                 row_id,
-                Self::static_source(row, row_streams, row_attachments),
+                Self::static_source_with_roots(
+                    row,
+                    row_streams,
+                    row_attachments,
+                    &self.strm_local_roots,
+                ),
             );
         }
         Ok(built)
@@ -980,6 +1001,43 @@ impl FerrofinMediaSourceManager {
         // (`MediaSourceInfo.InferTotalBitrate`).
         source.infer_total_bitrate(false);
         source
+    }
+
+    pub(crate) fn static_source_with_roots(
+        item: &BaseItemEntity,
+        streams: Vec<MediaStream>,
+        attachments: Vec<MediaAttachment>,
+        local_roots: &[std::path::PathBuf],
+    ) -> MediaSourceInfo {
+        let mut source = Self::static_source(item, streams, attachments);
+        apply_local_shortcut(&mut source, item, local_roots);
+        source
+    }
+}
+
+pub(crate) fn apply_local_shortcut(
+    source: &mut MediaSourceInfo,
+    item: &BaseItemEntity,
+    local_roots: &[std::path::PathBuf],
+) {
+    if !item.path.as_deref().is_some_and(crate::shortcut::is_strm) {
+        return;
+    }
+    let data = crate::item_data::parse_data(item.data.as_deref());
+    if data.get("IsShortcut").and_then(serde_json::Value::as_bool) != Some(true) {
+        return;
+    }
+    let Some(target) = crate::item_data::read_data_string(&data, "ShortcutPath") else {
+        return;
+    };
+    if let Some(target) = crate::shortcut::validate_local_target(&target, local_roots) {
+        source.path = Some(target.clone());
+        source.protocol = MediaProtocol::File;
+        source.is_remote = false;
+        source.container = std::path::Path::new(&target)
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .map(str::to_ascii_lowercase);
     }
 }
 
@@ -2993,11 +3051,15 @@ mod tests {
     #[tokio::test]
     async fn a_remote_shortcut_target_is_the_source_and_a_local_one_never_is() {
         let db = test_db().await;
-        let mgr = manager(&db);
+        let media = tempfile::tempdir().expect("media root");
+        let target = media.path().join("movie.mp4");
+        std::fs::write(&target, b"media").expect("media file");
+        let mgr = manager(&db).with_strm_local_roots(vec![media.path().to_path_buf()]);
         let remote = Uuid::from_u128(0x201);
         let playlist = Uuid::from_u128(0x202);
         let local = Uuid::from_u128(0x203);
         let plain = Uuid::from_u128(0x204);
+        let mounted = Uuid::from_u128(0x205);
         seed_strm(
             &db,
             remote,
@@ -3024,6 +3086,16 @@ mod tests {
             plain,
             "/lib/d.mkv",
             r#"{"ShortcutPath":"http://origin/d.mp4"}"#,
+        )
+        .await;
+        seed_strm(
+            &db,
+            mounted,
+            "/lib/e.strm",
+            &format!(
+                r#"{{"IsShortcut":true,"ShortcutPath":"{}"}}"#,
+                target.display()
+            ),
         )
         .await;
         let source = |id| {
@@ -3055,6 +3127,14 @@ mod tests {
             assert!(!kept.is_remote);
             assert!(kept.path.as_deref().is_some_and(|p| p.starts_with("/lib/")));
         }
+        let mounted = source(mounted).await;
+        assert_eq!(
+            mounted.path.as_deref(),
+            Some(target.to_string_lossy().as_ref())
+        );
+        assert_eq!(mounted.protocol, MediaProtocol::File);
+        assert_eq!(mounted.container.as_deref(), Some("mp4"));
+        assert!(!mounted.is_remote);
     }
 
     /// `LiveTvMediaSourceProvider`: a library video whose file a capture is

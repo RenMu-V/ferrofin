@@ -1868,6 +1868,7 @@ pub async fn build_app_state(
     // the aggregate root, and what it holds hangs off it (owner decision D1).
     .with_root_folder(root_folder_ids.aggregate)
     .with_by_name_store(by_name_store.clone())
+    .with_strm_local_roots(config.strm_local_roots.clone())
     // OfficialRating → numeric parental score on each scanned row (the
     // Parental Rating sort and max-rating filters read the numeric column).
     .with_localization(Arc::clone(&localization_impl))
@@ -2239,6 +2240,7 @@ pub async fn build_app_state(
             Arc::clone(&media_encoder),
         )
         .with_live_tv(Arc::clone(&live_tv))
+        .with_strm_local_roots(config.strm_local_roots.clone())
         // `GetPlaybackMediaSources`' forced probe of a `.strm` shortcut or an
         // item with no main stream: a full refresh of that file with the
         // remote content probe on, awaited before the sources are read again.
@@ -2867,6 +2869,7 @@ pub async fn build_app_state(
         .with_musicbrainz_server(&config.musicbrainz_base_url)
         .with_virtual_paths(virtual_paths)
         .with_metadata_root(metadata_root.clone())
+        .with_strm_local_roots(config.strm_local_roots.clone())
         // A genre or studio link to a name with no row yet carries the id its
         // row is created with (gl-1597).
         .with_by_name_identity(by_name_identity.clone())

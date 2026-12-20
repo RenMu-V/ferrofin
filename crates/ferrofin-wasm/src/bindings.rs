@@ -73,11 +73,11 @@ pub use generated::ferrofin::plugin::types;
 pub mod metadata_v2 {
     pub use super::generated_metadata_v2::ferrofin::plugin::{http, metadata_v2};
 
+    use super::generated_metadata_v2_config_pages::ferrofin::plugin::metadata_v2 as config_pages_types;
     use super::{
         HostState, generated_metadata_v2, generated_metadata_v2_config_pages,
         generated_metadata_v2_get_only, metadata_v2_get_only as get_only,
     };
-    use super::generated_metadata_v2_config_pages::ferrofin::plugin::metadata_v2 as config_pages_types;
     use wasmtime::Store;
     use wasmtime::component::{Component, Linker};
 
@@ -165,17 +165,17 @@ pub mod metadata_v2 {
         ) -> wasmtime::Result<metadata_v2::PluginDescriptor> {
             match &self.world {
                 World::Base(world) => world.call_descriptor(store),
-                World::ConfigPages(world) => world
-                    .call_descriptor(store)
-                    .map(|descriptor| metadata_v2::PluginDescriptor {
-                        id: descriptor.id,
-                        name: descriptor.name,
-                        version: descriptor.version,
-                        description: descriptor.description,
-                    }),
-                World::GetOnly(world) => world
-                    .call_descriptor(store)
-                    .map(get_only::descriptor),
+                World::ConfigPages(world) => {
+                    world
+                        .call_descriptor(store)
+                        .map(|descriptor| metadata_v2::PluginDescriptor {
+                            id: descriptor.id,
+                            name: descriptor.name,
+                            version: descriptor.version,
+                            description: descriptor.description,
+                        })
+                }
+                World::GetOnly(world) => world.call_descriptor(store).map(get_only::descriptor),
             }
         }
 
@@ -222,9 +222,7 @@ pub mod metadata_v2 {
                 World::ConfigPages(world) => world
                     .call_capabilities(store)
                     .map(capabilities_from_config_pages),
-                World::GetOnly(world) => world
-                    .call_capabilities(store)
-                    .map(get_only::capabilities),
+                World::GetOnly(world) => world.call_capabilities(store).map(get_only::capabilities),
             }
         }
 
@@ -235,12 +233,14 @@ pub mod metadata_v2 {
         ) -> wasmtime::Result<metadata_v2::ConfigSchema> {
             match &self.world {
                 World::Base(world) => world.call_config_schema(store),
-                World::ConfigPages(world) => world
-                    .call_config_schema(store)
-                    .map(|schema| metadata_v2::ConfigSchema {
-                        version: schema.version,
-                        json_schema: schema.json_schema,
-                    }),
+                World::ConfigPages(world) => {
+                    world
+                        .call_config_schema(store)
+                        .map(|schema| metadata_v2::ConfigSchema {
+                            version: schema.version,
+                            json_schema: schema.json_schema,
+                        })
+                }
                 World::GetOnly(world) => world.call_config_schema(store).map(get_only::schema),
             }
         }
@@ -272,9 +272,7 @@ pub mod metadata_v2 {
             config_json: &String,
         ) -> wasmtime::Result<Result<String, String>> {
             match &self.world {
-                World::Base(world) => {
-                    world.call_migrate_config(store, from_version, config_json)
-                }
+                World::Base(world) => world.call_migrate_config(store, from_version, config_json),
                 World::ConfigPages(world) => {
                     world.call_migrate_config(store, from_version, config_json)
                 }
@@ -323,7 +321,9 @@ pub mod metadata_v2 {
                         .call_identify(store, &context, config_json)
                         .map(|result| {
                             result.map(|hits| {
-                                hits.into_iter().map(search_result_from_config_pages).collect()
+                                hits.into_iter()
+                                    .map(search_result_from_config_pages)
+                                    .collect()
                             })
                         })
                 }
@@ -332,9 +332,8 @@ pub mod metadata_v2 {
                     world
                         .call_identify(store, &context, config_json)
                         .map(|result| {
-                            result.map(|hits| {
-                                hits.into_iter().map(get_only::search_result).collect()
-                            })
+                            result
+                                .map(|hits| hits.into_iter().map(get_only::search_result).collect())
                         })
                 }
             }
@@ -355,7 +354,9 @@ pub mod metadata_v2 {
                         .call_search(store, &request, config_json)
                         .map(|result| {
                             result.map(|hits| {
-                                hits.into_iter().map(search_result_from_config_pages).collect()
+                                hits.into_iter()
+                                    .map(search_result_from_config_pages)
+                                    .collect()
                             })
                         })
                 }
@@ -364,9 +365,8 @@ pub mod metadata_v2 {
                     world
                         .call_search(store, &request, config_json)
                         .map(|result| {
-                            result.map(|hits| {
-                                hits.into_iter().map(get_only::search_result).collect()
-                            })
+                            result
+                                .map(|hits| hits.into_iter().map(get_only::search_result).collect())
                         })
                 }
             }
@@ -463,9 +463,7 @@ pub mod metadata_v2 {
                     metadata_v2::RefreshKind::MetadataOnly => {
                         config_pages_types::RefreshKind::MetadataOnly
                     }
-                    metadata_v2::RefreshKind::Backfill => {
-                        config_pages_types::RefreshKind::Backfill
-                    }
+                    metadata_v2::RefreshKind::Backfill => config_pages_types::RefreshKind::Backfill,
                 },
                 preferred_language: context.library.preferred_language.clone(),
                 preferred_country: context.library.preferred_country.clone(),
@@ -533,11 +531,19 @@ pub mod metadata_v2 {
                     name: person.name,
                     kind: match person.kind {
                         config_pages_types::PersonKind::Actor => metadata_v2::PersonKind::Actor,
-                        config_pages_types::PersonKind::Director => metadata_v2::PersonKind::Director,
+                        config_pages_types::PersonKind::Director => {
+                            metadata_v2::PersonKind::Director
+                        }
                         config_pages_types::PersonKind::Writer => metadata_v2::PersonKind::Writer,
-                        config_pages_types::PersonKind::Producer => metadata_v2::PersonKind::Producer,
-                        config_pages_types::PersonKind::Composer => metadata_v2::PersonKind::Composer,
-                        config_pages_types::PersonKind::GuestStar => metadata_v2::PersonKind::GuestStar,
+                        config_pages_types::PersonKind::Producer => {
+                            metadata_v2::PersonKind::Producer
+                        }
+                        config_pages_types::PersonKind::Composer => {
+                            metadata_v2::PersonKind::Composer
+                        }
+                        config_pages_types::PersonKind::GuestStar => {
+                            metadata_v2::PersonKind::GuestStar
+                        }
                         config_pages_types::PersonKind::Other => metadata_v2::PersonKind::Other,
                     },
                     role: person.role,
@@ -594,43 +600,48 @@ pub mod metadata_v2 {
             language: candidate.language,
             community_rating: candidate.community_rating,
             vote_count: candidate.vote_count,
-            processing: candidate.processing.map(|plan| metadata_v2::ImageProcessingPlan {
-                max_width: plan.max_width,
-                max_height: plan.max_height,
-                fit: match plan.fit {
-                    config_pages_types::ImageFit::Contain => metadata_v2::ImageFit::Contain,
-                    config_pages_types::ImageFit::Cover => metadata_v2::ImageFit::Cover,
-                    config_pages_types::ImageFit::CenterCrop => metadata_v2::ImageFit::CenterCrop,
-                    config_pages_types::ImageFit::SmartCrop => metadata_v2::ImageFit::SmartCrop,
-                },
-                watermark: plan.watermark.map(|mark| metadata_v2::Watermark {
-                    text: mark.text,
-                    rgba_overlay: mark.rgba_overlay.map(|overlay| metadata_v2::RgbaOverlay {
-                        width: overlay.width,
-                        height: overlay.height,
-                        pixels: overlay.pixels,
-                    }),
-                    position: match mark.position {
-                        config_pages_types::WatermarkPosition::TopLeft => {
-                            metadata_v2::WatermarkPosition::TopLeft
+            processing: candidate
+                .processing
+                .map(|plan| metadata_v2::ImageProcessingPlan {
+                    max_width: plan.max_width,
+                    max_height: plan.max_height,
+                    fit: match plan.fit {
+                        config_pages_types::ImageFit::Contain => metadata_v2::ImageFit::Contain,
+                        config_pages_types::ImageFit::Cover => metadata_v2::ImageFit::Cover,
+                        config_pages_types::ImageFit::CenterCrop => {
+                            metadata_v2::ImageFit::CenterCrop
                         }
-                        config_pages_types::WatermarkPosition::TopRight => {
-                            metadata_v2::WatermarkPosition::TopRight
-                        }
-                        config_pages_types::WatermarkPosition::BottomLeft => {
-                            metadata_v2::WatermarkPosition::BottomLeft
-                        }
-                        config_pages_types::WatermarkPosition::BottomRight => {
-                            metadata_v2::WatermarkPosition::BottomRight
-                        }
-                        config_pages_types::WatermarkPosition::Center => {
-                            metadata_v2::WatermarkPosition::Center
-                        }
+                        config_pages_types::ImageFit::SmartCrop => metadata_v2::ImageFit::SmartCrop,
+                        config_pages_types::ImageFit::RightCrop => metadata_v2::ImageFit::RightCrop,
                     },
-                    opacity: mark.opacity,
-                    margin_pixels: mark.margin_pixels,
+                    watermark: plan.watermark.map(|mark| metadata_v2::Watermark {
+                        text: mark.text,
+                        rgba_overlay: mark.rgba_overlay.map(|overlay| metadata_v2::RgbaOverlay {
+                            width: overlay.width,
+                            height: overlay.height,
+                            pixels: overlay.pixels,
+                        }),
+                        position: match mark.position {
+                            config_pages_types::WatermarkPosition::TopLeft => {
+                                metadata_v2::WatermarkPosition::TopLeft
+                            }
+                            config_pages_types::WatermarkPosition::TopRight => {
+                                metadata_v2::WatermarkPosition::TopRight
+                            }
+                            config_pages_types::WatermarkPosition::BottomLeft => {
+                                metadata_v2::WatermarkPosition::BottomLeft
+                            }
+                            config_pages_types::WatermarkPosition::BottomRight => {
+                                metadata_v2::WatermarkPosition::BottomRight
+                            }
+                            config_pages_types::WatermarkPosition::Center => {
+                                metadata_v2::WatermarkPosition::Center
+                            }
+                        },
+                        opacity: mark.opacity,
+                        margin_pixels: mark.margin_pixels,
+                    }),
                 }),
-            }),
         }
     }
 }

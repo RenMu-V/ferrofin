@@ -1234,12 +1234,8 @@ fn load_one(
     let state_path = path.with_file_name(format!("{id}.state.json"));
     let contract = instance.contract();
     let egress = if contract.abi() == METADATA_ABI {
-        capabilities::merge_private_http_policy(
-            egress,
-            settings.private_data_dir.as_deref(),
-            id,
-        )
-        .map_err(wasmtime::Error::msg)?
+        capabilities::merge_private_http_policy(egress, settings.private_data_dir.as_deref(), id)
+            .map_err(wasmtime::Error::msg)?
     } else {
         egress
     };
@@ -1705,8 +1701,8 @@ impl ferrofin_traits::plugins::PluginArtifactValidator for WasmArtifactValidator
             Contract::Metadata,
             Contract::MetadataConfigPages,
         ]
-            .into_iter()
-            .any(|contract| abi == Some(contract.abi()) && contract.supports(required_features))
+        .into_iter()
+        .any(|contract| abi == Some(contract.abi()) && contract.supports(required_features))
     }
 
     async fn validate(
@@ -2015,9 +2011,7 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
         let results = self
             .plugin
             .runtime
-            .metadata_v2(move |instance, store| {
-                instance.call_identify(store, &wire, &config)
-            })
+            .metadata_v2(move |instance, store| instance.call_identify(store, &wire, &config))
             .await
             .map_err(ServiceError::backend)?;
         Ok(results
@@ -2042,9 +2036,7 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
         let results = self
             .plugin
             .runtime
-            .metadata_v2(move |instance, store| {
-                instance.call_search(store, &wire, &config)
-            })
+            .metadata_v2(move |instance, store| instance.call_search(store, &wire, &config))
             .await
             .map_err(ServiceError::backend)?;
         Ok(results
@@ -2139,7 +2131,9 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
             self.plugin.egress.claims_origin(&url)
         } else {
             self.plugin.private_http_allowed
-                || url.host_str().is_some_and(|host| self.plugin.egress.allows(host))
+                || url
+                    .host_str()
+                    .is_some_and(|host| self.plugin.egress.allows(host))
         }
     }
 

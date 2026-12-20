@@ -3,7 +3,12 @@
 
 mod common;
 
-use axum::{Router, body::Body, http::Request, routing::{get, post}};
+use axum::{
+    Router,
+    body::Body,
+    http::Request,
+    routing::{get, post},
+};
 use ferrofin_core::plugin_manager::FerrofinPluginManager;
 use ferrofin_model::{entities::ImageType, updates::RepositoryInfo};
 use ferrofin_traits::{
@@ -196,12 +201,18 @@ async fn old_get_only_v06_component_loads_after_post_json_is_added() {
         ..Default::default()
     };
     let validator = WasmArtifactValidator::new(&settings);
-    let validated = validator.validate(&bytes).await.expect("old get-only artifact validates");
+    let validated = validator
+        .validate(&bytes)
+        .await
+        .expect("old get-only artifact validates");
     assert_eq!(validated.abi, METADATA_ABI);
-    assert!(include_str!("fixtures/v06_get_only/wit/ferrofin-plugin-v0.6.wit")
-        .contains("get: func(url: string, credential-id: option<string>)"));
-    assert!(!include_str!("fixtures/v06_get_only/wit/ferrofin-plugin-v0.6.wit")
-        .contains("post-json:"));
+    assert!(
+        include_str!("fixtures/v06_get_only/wit/ferrofin-plugin-v0.6.wit")
+            .contains("get: func(url: string, credential-id: option<string>)")
+    );
+    assert!(
+        !include_str!("fixtures/v06_get_only/wit/ferrofin-plugin-v0.6.wit").contains("post-json:")
+    );
     assert_eq!(
         include_str!("../wit/compat/ferrofin-plugin-v0.6-get-only.wit"),
         include_str!("fixtures/v06_get_only/wit/ferrofin-plugin-v0.6.wit"),
@@ -341,7 +352,9 @@ impl ferrofin_wasm::capabilities::GuestHttpFixture for JavautoHttpFixture {
                 200,
                 serde_json::json!({"data":[{
                     "number":"ABP-123", "provider":"javbus", "id":"fixture-42"
-                }]}).to_string().into_bytes(),
+                }]})
+                .to_string()
+                .into_bytes(),
             ),
             ("GET", "/v1/movies/javbus/fixture-42") => (
                 200,
@@ -357,7 +370,9 @@ impl ferrofin_wasm::capabilities::GuestHttpFixture for JavautoHttpFixture {
                     "actors":["Actor One"],
                     "poster":"https://pics.dmm.co.jp/v1/images/primary/javbus/fixture-42",
                     "thumb":"https://pics.dmm.co.jp/v1/images/thumb/javbus/fixture-42"
-                }}).to_string().into_bytes(),
+                }})
+                .to_string()
+                .into_bytes(),
             ),
             ("GET", path) if path.starts_with("/v1/images/") => {
                 if parsed.host_str() != Some("pics.dmm.co.jp") {
@@ -379,8 +394,14 @@ impl ferrofin_wasm::capabilities::GuestHttpFixture for JavautoHttpFixture {
                     "studio":"简体片商",
                     "series":"简体系列",
                     "genres":["剧情"]
-                }).to_string();
-                (200, serde_json::json!({"choices":[{"message":{"content":translated}}]}).to_string().into_bytes())
+                })
+                .to_string();
+                (
+                    200,
+                    serde_json::json!({"choices":[{"message":{"content":translated}}]})
+                        .to_string()
+                        .into_bytes(),
+                )
             }
             _ => (404, Vec::new()),
         };
@@ -411,7 +432,11 @@ async fn real_javautoorganizer_component_uses_host_http_policy_and_processing() 
         return;
     };
     let artifact = Path::new(&artifact);
-    assert!(artifact.is_file(), "Javauto artifact does not exist: {}", artifact.display());
+    assert!(
+        artifact.is_file(),
+        "Javauto artifact does not exist: {}",
+        artifact.display()
+    );
 
     let root = tempfile::tempdir().unwrap();
     let plugins_dir = root.path().join("plugins");
@@ -512,9 +537,13 @@ async fn real_javautoorganizer_component_uses_host_http_policy_and_processing() 
     assert_eq!(metadata.title.as_deref(), Some("Japanese title"));
     assert_eq!(metadata.base.overview.as_deref(), Some("简体中文简介"));
     assert_eq!(metadata.result_language.as_deref(), Some("zh-CN"));
-    assert!(metadata.base.provider_ids.iter().any(|(name, id)| {
-        name == "JavautoOrganizer" && id == "ABP-123"
-    }));
+    assert!(
+        metadata
+            .base
+            .provider_ids
+            .iter()
+            .any(|(name, id)| { name == "JavautoOrganizer" && id == "ABP-123" })
+    );
 
     let wanted = [ImageType::Primary, ImageType::Thumb];
     let candidates = provider
@@ -522,29 +551,53 @@ async fn real_javautoorganizer_component_uses_host_http_policy_and_processing() 
         .await
         .expect("candidate listing");
     assert_eq!(candidates.len(), 2);
-    let images = provider.images(&lookup, &wanted).await.expect("host image downloads");
+    let images = provider
+        .images(&lookup, &wanted)
+        .await
+        .expect("host image downloads");
     assert_eq!(images.len(), 2);
     for (_, bytes) in &images {
-        let pixels = image::load_from_memory(bytes).expect("processed image").into_rgba8();
+        let pixels = image::load_from_memory(bytes)
+            .expect("processed image")
+            .into_rgba8();
         assert_eq!(pixels.dimensions(), (512, 768));
-        assert!(pixels.enumerate_pixels().any(|(x, y, pixel)| {
-            x < 400 && y < 120 && pixel[0] > 220 && pixel[1] > 220 && pixel[2] > 220
-        }), "the host must apply the Chinese watermark processing plan");
+        assert!(
+            pixels.enumerate_pixels().any(|(x, y, pixel)| {
+                x < 400 && y < 120 && pixel[0] > 220 && pixel[1] > 220 && pixel[2] > 220
+            }),
+            "the host must apply the Chinese watermark processing plan"
+        );
     }
     let requests = fixture.requests.lock().unwrap();
-    assert!(requests.iter().any(|request| request.contains("/v1/movies/search")));
-    assert!(requests.iter().any(|request| request.contains("/v1/chat/completions")));
-    assert!(requests.iter().any(|request| request.contains("/v1/images/primary/")));
-    assert!(requests.iter().any(|request| request.contains("/v1/images/thumb/")));
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("/v1/movies/search"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("/v1/chat/completions"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("/v1/images/primary/"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.contains("/v1/images/thumb/"))
+    );
     let image_requests = requests
         .iter()
         .filter(|request| request.contains("/v1/images/"))
         .collect::<Vec<_>>();
     assert_eq!(image_requests.len(), 2, "one download per selected image");
     assert!(
-        image_requests.iter().all(|request| {
-            request.starts_with("GET https://pics.dmm.co.jp/v1/images/")
-        }),
+        image_requests
+            .iter()
+            .all(|request| { request.starts_with("GET https://pics.dmm.co.jp/v1/images/") }),
         "automatic image downloads must use the declared public CDN: {image_requests:?}"
     );
     assert!(plugin_private_dir.starts_with(root.path()));
@@ -675,7 +728,14 @@ async fn assert_calls(provider: &dyn DynamicMetadataProvider) {
     assert!(provider.lookup_v2(&ctx).await.is_err());
     ctx.lookup.name = "translate".into();
     assert_eq!(
-        provider.lookup_v2(&ctx).await.unwrap().unwrap().base.overview.as_deref()
+        provider
+            .lookup_v2(&ctx)
+            .await
+            .unwrap()
+            .unwrap()
+            .base
+            .overview
+            .as_deref()
             .map(|value| serde_json::from_str::<Value>(value).unwrap()),
         Some(json!({"title":"译名","overview":"译文"}))
     );
@@ -698,9 +758,14 @@ async fn assert_calls(provider: &dyn DynamicMetadataProvider) {
         .unwrap();
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[1].vote_count, Some(10));
-    let selected = listed[1].download.as_ref().expect("manual selection keeps its host-owned download");
+    let selected = listed[1]
+        .download
+        .as_ref()
+        .expect("manual selection keeps its host-owned download");
     let selected_bytes = selected.download().await.unwrap();
-    let selected_image = image::load_from_memory(&selected_bytes).unwrap().into_rgb8();
+    let selected_image = image::load_from_memory(&selected_bytes)
+        .unwrap()
+        .into_rgb8();
     assert_eq!(selected_image.dimensions(), (32, 32));
     assert!(selected_image.pixels().all(|p| p[0] == p[1]));
     let images = provider.images(&ctx.lookup, &wanted).await.unwrap();
@@ -778,11 +843,16 @@ async fn real_metadata_provider_installs_and_round_trips() {
         .route("/metadata", get(|| async { "remote plot" }))
         .route(
             "/translate",
-            post(|headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| async move {
-                assert_eq!(headers.get(axum::http::header::CONTENT_TYPE).unwrap(), "application/json");
-                assert_eq!(body["title"], "原题");
-                axum::Json(json!({"title":"译名","overview":"译文"}))
-            }),
+            post(
+                |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| async move {
+                    assert_eq!(
+                        headers.get(axum::http::header::CONTENT_TYPE).unwrap(),
+                        "application/json"
+                    );
+                    assert_eq!(body["title"], "原题");
+                    axum::Json(json!({"title":"译名","overview":"译文"}))
+                },
+            ),
         )
         .route(
             "/missing",

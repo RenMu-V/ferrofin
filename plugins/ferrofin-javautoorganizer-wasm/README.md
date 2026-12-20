@@ -8,11 +8,12 @@ Artwork is returned through artwork-candidates-v2. The host downloads and
 persists each URL, then applies the bounded resize, crop and watermark plan.
 The guest does not access media paths, write NFO files, or write image files.
 
-The plugin uses the fixed public origins declared in src/guest.rs. OpenAI uses
-the host credential reference openai through http.post-json. The legacy
-OpenAIAPIKey configuration key is accepted for migration and removed from
-migrated output. The operator must provision the openai credential in the
-host. MetaTube is restricted to the declared origin https://metatube.
+OpenAI translation uses host origin credentials through http.post-json. The
+legacy OpenAIAPIKey configuration key is accepted for migration and removed
+from migrated output. Translation updates a fetched title, overview, studio,
+series, and genres; the source title is retained as original_title. Empty
+source fields remain empty. A custom HTTPS translation or MetaTube origin
+requires an exact host origin grant and a service restart after saving.
 
 Build on the build host with:
 

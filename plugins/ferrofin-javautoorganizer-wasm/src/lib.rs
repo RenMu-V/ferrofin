@@ -79,6 +79,8 @@ pub struct Config {
     pub metatube_credential_id: String,
     #[serde(alias = "MetaTubeProviderFilter")]
     pub metatube_provider_filter: String,
+    #[serde(alias = "MetaTubePreferredProvider")]
+    pub metatube_preferred_provider: String,
     #[serde(alias = "WatermarkEnabled")]
     pub watermark_enabled: bool,
     #[serde(alias = "WatermarkText")]
@@ -101,7 +103,8 @@ impl Default for Config {
             google_translate_fallback: true,
             google_translate_base_url: GOOGLE_TRANSLATE.into(), metatube_enabled: false,
             metatube_base_url: METATUBE.into(), metatube_credential_id: String::new(),
-            metatube_provider_filter: String::new(), watermark_enabled: true,
+            metatube_provider_filter: String::new(), metatube_preferred_provider: String::new(),
+            watermark_enabled: true,
             watermark_text: "无码".into(), watermark_position: "top-left".into(),
             watermark_opacity: 0.85, watermark_margin_pixels: 12,
             source_configs: std::collections::BTreeMap::new(),
@@ -347,6 +350,10 @@ impl CatalogMetadata {
             if !self.external_ids.iter().any(|item| item == &id) { self.external_ids.push(id); }
         }
     }
+    fn needs_fallback(&self) -> bool {
+        self.title.is_empty() || self.overview.is_empty() || self.poster_url.is_empty()
+    }
+
     fn has_descriptive_metadata(&self) -> bool {
         !self.title.is_empty() || !self.overview.is_empty() || !self.studio.is_empty()
             || !self.series.is_empty() || !self.genres.is_empty() || !self.actors.is_empty()
@@ -384,6 +391,7 @@ pub trait Transport {
 fn classify_transport_error(error: &str) -> &'static str {
     match error {
         "HTTP unavailable during plugin load" => "host HTTP unavailable",
+        "undeclared HTTP origin" => "origin not active; check grants and restart the server",
         "missing credentials" => "private credentials missing",
         "credential store unavailable" | "invalid credential store" => "private credential store error",
         "credential origin mismatch" | "credential not granted for this origin" => "credential origin mismatch",
@@ -405,6 +413,25 @@ pub fn extract_number(value: &str) -> Option<String> {
         return Some(format!("{prefix}-{}", &captures[2]));
     }
     None
+}
+
+fn r18_cid_candidates(number: &str) -> Vec<String> {
+    let Some((prefix, digits)) = number.rsplit_once('-') else { return vec![number.to_ascii_lowercase().replace('-', "")]; };
+    if prefix.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) { return Vec::new(); }
+    let mut candidates = Vec::new();
+    for value in [
+        format!("{}{}", prefix.to_ascii_lowercase(), format_args!("{digits:0>5}")),
+        format!("1{}{}", prefix.to_ascii_lowercase(), format_args!("{digits:0>5}")),
+        format!("118{}{}", prefix.to_ascii_lowercase(), format_args!("{digits:0>5}")),
+        format!("{}{}", prefix.to_ascii_lowercase(), format_args!("{digits:0>3}")),
+        format!("1{}{}", prefix.to_ascii_lowercase(), digits),
+        format!("118{}{}", prefix.to_ascii_lowercase(), digits),
+        format!("{}{}", prefix.to_ascii_lowercase(), digits),
+        format!("{}00{}", prefix.to_ascii_lowercase(), digits),
+    ] {
+        if !candidates.contains(&value) { candidates.push(value); }
+    }
+    candidates
 }
 
 pub fn item_number(name: &str, filename: Option<&str>, provider_ids: &[(String, String)]) -> Option<String> {
@@ -431,7 +458,8 @@ impl<T: Transport> Engine<T> {
                 Err(error) => failures.push(format!("{source}:{error}")),
             }
         }
-        if config.metatube_enabled {
+        let needs_fallback = merged.as_ref().is_none_or(CatalogMetadata::needs_fallback);
+        if config.metatube_enabled && needs_fallback {
             match self.scrape_metatube(config, number) {
                 Ok(Some(metadata)) => if let Some(current) = &mut merged { current.merge(metadata); } else { merged = Some(metadata); },
                 Ok(None) => {},
@@ -474,13 +502,45 @@ impl<T: Transport> Engine<T> {
         Err("retry limit reached".into())
     }
     fn scrape_r18(&self, config: &Config, base: &str, number: &str) -> Result<Option<CatalogMetadata>, String> {
-        let Some(response) = self.fetch_source(config, "r18dev", &format!("{base}/videos/vod/movies/detail/-/dvd_id={number}/json"))? else { return Ok(None); };
-        let value: Value = serde_json::from_slice(&response.body).map_err(|_| "invalid JSON".to_owned())?;
-        if value.get("dvd_id").and_then(Value::as_str).is_some_and(|id| extract_number(id).as_deref() != Some(number)) { return Ok(None); }
-        let title = json_text(&value, &["title_ja", "title_en"]);
-        let poster = candidate_from_raw(&json_text(&value, &["jacket_full_url"]), R18DEV);
+        let response = self.fetch_source(config, "r18dev", &format!("{base}/videos/vod/movies/detail/-/dvd_id={number}/json"))?;
+        let mut value = response
+            .map(|response| serde_json::from_slice(&response.body).map_err(|_| "invalid JSON".to_owned()))
+            .transpose()?
+            .unwrap_or(Value::Null);
+        if json_text(&value, &["title_ja", "title_en", "title"]).is_empty() {
+            for cid in r18_cid_candidates(number) {
+                let Some(candidate) = self.fetch_source(config, "r18dev", &format!("{base}/videos/vod/movies/detail/-/combined={cid}/json"))? else { continue; };
+                let candidate: Value = serde_json::from_slice(&candidate.body).map_err(|_| "invalid JSON".to_owned())?;
+                let candidate_id = json_text(&candidate, &["dvd_id", "content_id"]);
+                if !candidate_id.is_empty() && !catalog_id_matches(&candidate_id, number) { continue; }
+                if !json_text(&candidate, &["title_ja", "title_en", "title"]).is_empty() {
+                    value = candidate;
+                    break;
+                }
+            }
+        }
+        if value.get("dvd_id").and_then(Value::as_str).is_some_and(|id| extract_number(id).as_deref() != Some(number))
+            || value.get("content_id").and_then(Value::as_str).is_some_and(|id| !catalog_id_matches(id, number)) { return Ok(None); }
+        let title = json_text(&value, &["title_ja", "title_en", "title"]);
+        let jacket = json_text(&value, &["jacket_full_url", "jacket_url"]);
+        let poster_url = if jacket.is_empty() {
+            value.pointer("/images/jacket_image").and_then(Value::as_str).map(str::to_owned).unwrap_or_default()
+        } else { jacket };
+        let poster = candidate_from_raw(&poster_url, R18DEV);
         if title.is_empty() && poster.is_empty() { return Ok(None); }
-        Ok(Some(CatalogMetadata { number: number.into(), title, overview: json_text(&value, &["comment_ja", "comment_en"]), release_date: json_text(&value, &["release_date"]).chars().take(10).collect(), studio: json_text(&value, &["maker_name_ja", "maker_name_en"]), genres: json_names(&value, "categories", &["name_ja", "name_en"]), poster_url: poster, source_language: Some("ja-JP".into()), external_ids: vec![("R18.dev".into(), number.into())], ..Default::default() }))
+        Ok(Some(CatalogMetadata {
+            number: number.into(), title,
+            overview: json_text(&value, &["comment_ja", "comment_en", "comment", "plot", "description"]),
+            release_date: json_text(&value, &["release_date"]).chars().take(10).collect(),
+            studio: {
+                let studio = json_text(&value, &["maker_name_ja", "maker_name_en"]);
+                if studio.is_empty() { value.pointer("/maker/name").and_then(Value::as_str).map(|value| text_content(value, 512)).unwrap_or_default() } else { studio }
+            },
+            series: value.pointer("/series/name").and_then(Value::as_str).map(|value| text_content(value, 512)).unwrap_or_default(),
+            genres: json_names(&value, "categories", &["name_ja", "name_en", "name"]),
+            poster_url: poster, source_language: Some("ja-JP".into()),
+            external_ids: vec![("R18.dev".into(), number.into())], ..Default::default()
+        }))
     }
     fn scrape_javbus(&self, config: &Config, base: &str, number: &str) -> Result<Option<CatalogMetadata>, String> {
         let Some(response) = self.fetch_source(config, "javbus", &format!("{base}/{number}"))? else { return Ok(None); };
@@ -500,8 +560,11 @@ impl<T: Transport> Engine<T> {
             }
         }
         append_texts(&document, "span.genre a", &mut result.genres, 64);
-        for css in ["div.movieinfo", "div.col-md-9 div.info", ".movie-info"] {
+        for css in ["div.movieinfo", "div.col-md-9 div.info", ".movie-info", "[itemprop=description]"] {
             if let Some(overview) = select_text(&html, css).filter(|value| value.len() > 20) { result.overview = overview; break; }
+        }
+        if result.overview.is_empty() {
+            result.overview = select_meta_description(&html).unwrap_or_default();
         }
         Ok((!result.title.is_empty() || !result.poster_url.is_empty()).then_some(result))
     }
@@ -537,58 +600,113 @@ impl<T: Transport> Engine<T> {
         for css in [".movie-panel-info .description", ".movie-info .description", ".description"] {
             if let Some(overview) = select_text(&html, css).filter(|value| value.len() > 20) { result.overview = overview; break; }
         }
+        if result.overview.is_empty() {
+            result.overview = select_meta_description(&html).unwrap_or_default();
+        }
         Ok((!result.title.is_empty() || !result.poster_url.is_empty()).then_some(result))
     }
     fn scrape_metatube(&self, config: &Config, number: &str) -> Result<Option<CatalogMetadata>, String> {
         let Some(base) = config.metatube_base() else { return Err("invalid MetaTube origin".into()); };
-        let base_origin = Url::parse(&base)
+        let providers = provider_filter(&config.metatube_provider_filter);
+        let preferred = config.metatube_preferred_provider.trim();
+        if providers.is_empty() && valid_provider_name(preferred) {
+            match self.lookup_metatube(config, number, &base, preferred) {
+                Ok(None) => {}
+                Err(error) if error.starts_with("HTTP 5") || error == "MetaTube search API error" || error == "MetaTube detail API error" => {}
+                result => return result,
+            }
+        }
+        self.lookup_metatube(config, number, &base, &providers.join(","))
+    }
+    fn lookup_metatube(&self, config: &Config, number: &str, base: &str, providers: &str) -> Result<Option<CatalogMetadata>, String> {
+        let base_origin = Url::parse(base)
             .map_err(|_| "invalid MetaTube URL".to_owned())?
             .origin()
             .ascii_serialization();
-        let providers = provider_filter(&config.metatube_provider_filter);
         let mut url = Url::parse(&format!("{base}/v1/movies/search")).map_err(|_| "invalid MetaTube URL".to_owned())?;
         url.query_pairs_mut().append_pair("q", number).append_pair("fallback", "true");
-        if !providers.is_empty() { url.query_pairs_mut().append_pair("provider", &providers.join(",")); }
-        let credential = config.metatube_credential(&base);
+        if !providers.is_empty() { url.query_pairs_mut().append_pair("provider", providers); }
+        let credential = config.metatube_credential(base);
         let Some(search) = self.fetch_retry(url.as_str(), credential, 1)? else { return Ok(None); };
         let value: Value = serde_json::from_slice(&search.body).map_err(|_| "invalid MetaTube JSON".to_owned())?;
         let payload = metatube_data(&value, "search")?;
-        let Some(hit) = payload.as_array().and_then(|items| items.iter().find(|item| item_number_from_value(item).as_deref() == Some(number))) else { return Ok(None); };
+        let Some(hit) = payload.as_array().and_then(|items| items.iter().find(|item| item_number_matches(item, number))) else { return Ok(None); };
         let provider = value_text(hit, &["provider", "source"]).unwrap_or_else(|| "javbus".into());
         let id = value_text(hit, &["id", "movie_id"]).ok_or_else(|| "MetaTube result has no id".to_owned())?;
         let detail_url = format!("{base}/v1/movies/{}/{}?lazy=true", path_part(&provider), path_part(&id));
         let Some(detail) = self.fetch_retry(&detail_url, credential, 1)? else { return Ok(None); };
         let detail: Value = serde_json::from_slice(&detail.body).map_err(|_| "invalid MetaTube detail JSON".to_owned())?;
         let object = metatube_data(&detail, "detail")?;
+        if !item_number_matches(object, number) && item_number_from_value(object).is_some() { return Ok(None); }
         let poster = metatube_image_value(object, &["poster", "poster_url", "image", "image_url"], &base_origin)
-            .unwrap_or_else(|| meta_image_url(&base, "primary", &provider, &id));
+            .unwrap_or_else(|| meta_image_url(base, "primary", &provider, &id));
         let thumb = metatube_image_value(object, &["thumb", "thumb_url", "thumbnail_url"], &base_origin)
-            .unwrap_or_else(|| meta_image_url(&base, "thumb", &provider, &id));
+            .unwrap_or_else(|| meta_image_url(base, "thumb", &provider, &id));
         let backdrop = metatube_image_value(object, &["backdrop", "backdrop_url"], &base_origin)
-            .unwrap_or_else(|| meta_image_url(&base, "backdrop", &provider, &id));
+            .unwrap_or_else(|| meta_image_url(base, "backdrop", &provider, &id));
         let preview = metatube_image_value(object, &["preview", "preview_url", "thumbnail", "thumbnail_url"], &base_origin)
             .unwrap_or_else(|| thumb.clone());
-        Ok(Some(CatalogMetadata { number: number.into(), title: value_text(object, &["title", "name"]).unwrap_or_default(), original_title: value_text(object, &["original_title", "originalTitle"]).unwrap_or_default(), overview: value_text(object, &["overview", "plot", "description"]).unwrap_or_default(), release_date: value_text(object, &["release_date", "premiere_date", "releaseDate"]).unwrap_or_default(), studio: value_text(object, &["studio", "maker"]).unwrap_or_default(), series: value_text(object, &["series"]).unwrap_or_default(), genres: value_list(object, &["genres", "tags"]), actors: value_list(object, &["actors", "cast"]).into_iter().map(|name| PersonRecord { name, role: "Actor".into() }).collect(), source_language: value_text(object, &["language", "original_language", "originalLanguage"]), external_ids: vec![("MetaTube".into(), format!("{provider}:{id}"))], poster_url: poster, thumb_url: thumb, backdrop_url: backdrop, preview_url: preview }))
+        Ok(Some(CatalogMetadata {
+            number: number.into(),
+            title: value_text(object, &["title", "name"]).unwrap_or_default(),
+            original_title: value_text(object, &["original_title", "originalTitle"]).unwrap_or_default(),
+            overview: value_text(object, &["summary", "overview", "plot", "description"]).unwrap_or_default(),
+            release_date: value_text(object, &["release_date", "premiere_date", "releaseDate"]).unwrap_or_default(),
+            studio: value_text(object, &["studio", "maker"]).unwrap_or_default(),
+            series: value_text(object, &["series"]).unwrap_or_default(),
+            genres: value_list(object, &["genres", "tags"]),
+            actors: value_list(object, &["actors", "cast"])
+                .into_iter()
+                .map(|name| PersonRecord { name, role: "Actor".into() })
+                .collect(),
+            source_language: value_text(object, &["language", "original_language", "originalLanguage"]),
+            external_ids: vec![("MetaTube".into(), format!("{provider}:{id}"))],
+            poster_url: poster,
+            thumb_url: thumb,
+            backdrop_url: backdrop,
+            preview_url: preview,
+        }))
     }
     pub fn translate(&self, config: &Config, metadata: &mut CatalogMetadata) -> TranslationOutcome {
         if !config.translate_enabled { return TranslationOutcome::unchanged(metadata); }
-        let payload = json!({ "overview": metadata.overview, "studio": metadata.studio, "series": metadata.series, "genres": metadata.genres });
+        let payload = json!({ "title": metadata.title, "overview": metadata.overview, "studio": metadata.studio, "series": metadata.series, "genres": metadata.genres });
+        if metadata.title.is_empty() && metadata.overview.is_empty() && metadata.studio.is_empty() && metadata.series.is_empty() && metadata.genres.is_empty() {
+            return TranslationOutcome::unchanged(metadata);
+        }
         let mut translated = None;
-        if let Some(endpoint) = openai_endpoint(config) {
-            let request = json!({ "model": if config.openai_model.trim().is_empty() { "gpt-4o-mini" } else { config.openai_model.trim() }, "temperature": 0.2, "messages": [{"role": "system", "content": "Translate overview, studio, series and genres into Simplified Chinese. Preserve facts and genre count. Return only JSON."}, {"role": "user", "content": payload.to_string()}] });
+        if let Some((endpoint, credential)) = openai_endpoint(config) {
+            let request = json!({ "model": if config.openai_model.trim().is_empty() { "gpt-4o-mini" } else { config.openai_model.trim() }, "temperature": 0.2, "messages": [{"role": "system", "content": "Translate nonempty title, overview, studio, series and genres into Simplified Chinese. Preserve the catalog number, facts and genre count. Return only JSON with the same keys. Do not invent values for empty fields."}, {"role": "user", "content": payload.to_string()}] });
             if let Ok(body) = serde_json::to_vec(&request) {
-                if let Ok(response) = self.transport.post_json(&endpoint, Some(config.openai_credential_id.as_str()), &body) {
+                if let Ok(response) = self.transport.post_json(&endpoint, credential, &body) {
                     if (200..300).contains(&response.status) { translated = parse_openai_content(&response.body); }
                 }
             }
         }
         if let Some(value) = translated {
-            apply_translation(metadata, &value);
-            return TranslationOutcome { translated: true, language: Some("zh-CN".into()) };
+            if apply_translation(metadata, &value) {
+                return TranslationOutcome { translated: true, language: Some("zh-CN".into()) };
+            }
         }
-        else if config.google_translate_fallback && !metadata.overview.trim().is_empty() {
-            if let Some(value) = self.translate_google(config, &metadata.overview) {
-                metadata.overview = value;
+        if config.google_translate_fallback {
+            let mut google_translated = false;
+            if !metadata.title.trim().is_empty() {
+                if let Some(value) = self.translate_google(config, &metadata.title) {
+                    if value != metadata.title {
+                        if metadata.original_title.is_empty() { metadata.original_title = metadata.title.clone(); }
+                        metadata.title = value;
+                        google_translated = true;
+                    }
+                }
+            }
+            if !metadata.overview.trim().is_empty() {
+                if let Some(value) = self.translate_google(config, &metadata.overview) {
+                    if value != metadata.overview {
+                        metadata.overview = value;
+                        google_translated = true;
+                    }
+                }
+            }
+            if google_translated {
                 return TranslationOutcome { translated: true, language: Some("zh-CN".into()) };
             }
         }
@@ -607,18 +725,49 @@ impl<T: Transport> Engine<T> {
     }
 }
 
+fn valid_provider_name(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 64 && value.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+}
 pub fn provider_filter(value: &str) -> Vec<String> {
     let mut values: Vec<_> = value.split(',').map(str::trim)
-        .filter(|value| !value.is_empty() && value.len() <= 64 && value.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_')))
+        .filter(|value| valid_provider_name(value))
         .map(str::to_ascii_lowercase).collect();
     values.sort();
     values.dedup();
     values
 }
-fn openai_endpoint(config: &Config) -> Option<String> {
-    if !config.openai_credential_id.eq_ignore_ascii_case("openai") { return None; }
-    let base = if config.openai_base_url.trim().is_empty() { "https://api.openai.com/v1" } else { config.openai_base_url.trim().trim_end_matches('/') };
-    (base == "https://api.openai.com/v1").then_some(format!("{base}/chat/completions"))
+fn openai_endpoint(config: &Config) -> Option<(String, Option<&str>)> {
+    let is_default_base = config.openai_base_url.trim().is_empty();
+    let base = if is_default_base { "https://api.openai.com/v1" } else { config.openai_base_url.trim().trim_end_matches('/') };
+    let url = Url::parse(base).ok()?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path().contains("..")
+        || url.path().contains("//")
+    {
+        return None;
+    }
+    let origin = url.origin().ascii_serialization();
+    let credential_id = if origin == "https://api.openai.com" {
+        "openai"
+    } else {
+        "openai-custom"
+    };
+    if !config.openai_credential_id.is_empty()
+        && !config.openai_credential_id.eq_ignore_ascii_case(credential_id)
+    {
+        return None;
+    }
+    if is_default_base && config.openai_credential_id.is_empty() {
+        return None;
+    }
+    let credential = (!config.openai_credential_id.is_empty())
+        .then_some(config.openai_credential_id.as_str());
+    Some((format!("{base}/chat/completions"), credential))
 }
 fn parse_openai_content(body: &[u8]) -> Option<Value> {
     let value: Value = serde_json::from_slice(body).ok()?;
@@ -626,25 +775,43 @@ fn parse_openai_content(body: &[u8]) -> Option<Value> {
     let content = content.strip_prefix("\u{60}\u{60}\u{60}json").or_else(|| content.strip_prefix("\u{60}\u{60}\u{60}")).unwrap_or(content).trim_end_matches('\u{60}').trim();
     serde_json::from_str(content).ok().filter(Value::is_object)
 }
-fn apply_translation(metadata: &mut CatalogMetadata, value: &Value) {
-    if let Some(text) = value.get("overview").and_then(Value::as_str).map(|value| text_content(value, MAX_TEXT_BYTES)).filter(|value| !value.is_empty()) { metadata.overview = text; }
+fn apply_translation(metadata: &mut CatalogMetadata, value: &Value) -> bool {
+    let mut changed = false;
+    if let Some(title) = value.get("title").and_then(Value::as_str).map(|value| text_content(value, MAX_TEXT_BYTES)).filter(|value| !value.is_empty() && !metadata.title.is_empty() && value != &metadata.title) {
+        if metadata.original_title.is_empty() { metadata.original_title = metadata.title.clone(); }
+        metadata.title = title;
+        changed = true;
+    }
+    if let Some(text) = value.get("overview").and_then(Value::as_str).map(|value| text_content(value, MAX_TEXT_BYTES)).filter(|value| !value.is_empty() && !metadata.overview.is_empty() && value != &metadata.overview) { metadata.overview = text; changed = true; }
     for (key, target) in [("studio", &mut metadata.studio), ("series", &mut metadata.series)] {
-        if let Some(text) = value.get(key).and_then(Value::as_str).map(|value| text_content(value, 512)).filter(|value| !value.is_empty()) { *target = text; }
+        if let Some(text) = value.get(key).and_then(Value::as_str).map(|value| text_content(value, 512)).filter(|value| !value.is_empty() && !target.is_empty() && value != target) { *target = text; changed = true; }
     }
     if let Some(genres) = value.get("genres").and_then(Value::as_array) {
         if genres.len() == metadata.genres.len() {
             for (target, source) in metadata.genres.iter_mut().zip(genres) {
-                if let Some(text) = source.as_str().map(|value| text_content(value, 512)).filter(|value| !value.is_empty()) { *target = text; }
+                if let Some(text) = source.as_str().map(|value| text_content(value, 512)).filter(|value| !value.is_empty() && value != target) { *target = text; changed = true; }
             }
         }
     }
+    changed
 }
 fn json_text(value: &Value, keys: &[&str]) -> String { keys.iter().find_map(|key| value.get(key).and_then(Value::as_str)).map(|value| text_content(value, MAX_TEXT_BYTES)).unwrap_or_default() }
 fn json_names(value: &Value, key: &str, keys: &[&str]) -> Vec<String> { value.get(key).and_then(Value::as_array).into_iter().flatten().take(MAX_LIST_ITEMS).filter_map(|item| keys.iter().find_map(|key| item.get(key).and_then(Value::as_str)).map(|value| text_content(value, 512)).filter(|value| !value.is_empty())).collect() }
 fn parse_html(bytes: &[u8]) -> Result<String, String> { String::from_utf8(bytes.to_vec()).map_err(|_| "catalog HTML is not UTF-8".into()) }
-fn challenge(html: &str) -> bool { let html = html.to_ascii_lowercase(); ["cf-chl-", "just a moment", "checking your browser", "captcha"].iter().any(|marker| html.contains(marker)) }
+fn challenge(html: &str) -> bool { let html = html.to_ascii_lowercase(); ["cf-chl-", "just a moment", "checking your browser", "captcha", "age verification"].iter().any(|marker| html.contains(marker)) }
 fn selector(value: &str) -> Option<Selector> { Selector::parse(value).ok() }
 fn select_text(html: &str, css: &str) -> Option<String> { let document = Html::parse_document(html); let selector = selector(css)?; document.select(&selector).next().map(|node| text_content(&node.text().collect::<String>(), MAX_TEXT_BYTES)).filter(|value| !value.is_empty()) }
+fn select_meta_description(html: &str) -> Option<String> {
+    let document = Html::parse_document(html);
+    for css in ["meta[property=og:description]", "meta[name=description]"] {
+        let selector = selector(css)?;
+        if let Some(value) = document.select(&selector).next().and_then(|node| node.value().attr("content")) {
+            let value = text_content(value, MAX_TEXT_BYTES);
+            if value.len() > 20 { return Some(value); }
+        }
+    }
+    None
+}
 fn text_content(value: &str, max: usize) -> String { let normalized = value.split_whitespace().collect::<Vec<_>>().join(" "); let mut size = 0; normalized.chars().take_while(|ch| { let next = size + ch.len_utf8(); if next <= max { size = next; true } else { false } }).collect() }
 fn append_texts(document: &Html, css: &str, output: &mut Vec<String>, limit: usize) { if let Some(selector) = selector(css) { for node in document.select(&selector).take(limit) { push_unique(output, text_content(&node.text().collect::<String>(), 512)); } } }
 fn push_unique(values: &mut Vec<String>, value: String) { if !value.is_empty() && values.len() < MAX_LIST_ITEMS && !values.contains(&value) { values.push(value); } }
@@ -684,7 +851,22 @@ fn url_has_userinfo(value: &str) -> bool {
         })
         .is_some_and(|authority| authority.contains('@'))
 }
-fn item_number_from_value(value: &Value) -> Option<String> { ["number", "dvd_id", "code", "source_id"].iter().find_map(|key| value.get(key).and_then(Value::as_str).and_then(extract_number)) }
+fn item_number_from_value(value: &Value) -> Option<String> { ["number", "dvd_id", "code", "source_id", "content_id"].iter().find_map(|key| value.get(key).and_then(Value::as_str).and_then(extract_number)) }
+fn catalog_id_matches(value: &str, number: &str) -> bool {
+    static CATALOG_ID: OnceLock<Regex> = OnceLock::new();
+    let pattern = CATALOG_ID.get_or_init(|| Regex::new(r"(?i)^([a-z]+)-?(\d+)$").unwrap());
+    let Some(actual) = pattern.captures(value.trim()) else { return false; };
+    let Some(expected) = pattern.captures(number.trim()) else { return false; };
+    actual[1].eq_ignore_ascii_case(&expected[1])
+        && actual[2].trim_start_matches('0') == expected[2].trim_start_matches('0')
+}
+fn item_number_matches(value: &Value, number: &str) -> bool {
+    ["number", "dvd_id", "code", "source_id", "content_id"].iter().any(|key| {
+        value.get(key).and_then(Value::as_str).is_some_and(|id| {
+            extract_number(id).as_deref() == Some(number) || catalog_id_matches(id, number)
+        })
+    })
+}
 fn path_part(value: &str) -> String { url::form_urlencoded::byte_serialize(value.as_bytes()).collect() }
 fn metatube_data<'a>(value: &'a Value, operation: &str) -> Result<&'a Value, String> {
     if value.get("error").is_some_and(|error| {

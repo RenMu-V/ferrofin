@@ -185,6 +185,34 @@ fn source_requests_use_the_credential_for_each_current_origin() {
 }
 
 #[test]
+fn r18_current_json_schema_maps_nested_metadata_and_poster() {
+    let response = serde_json::json!({"content_id":"huntc377","title":"Japanese title","maker":{"name":"Hunter"},"series":{"name":"Sample series"},"release_date":"2025-05-09","categories":[{"name":"Drama"}],"images":{"jacket_image":"https://pics.dmm.co.jp/digital/video/huntc00377/huntc00377pl.jpg"}}).to_string();
+    let config = source_only_config("r18dev", R18DEV, "r18dev");
+    let engine = Engine::new(MockTransport::get(vec![("r18.dev/videos/", 200, response.as_bytes())]));
+    let metadata = engine.scrape(&config, "HUNTC-377").unwrap().unwrap();
+    assert_eq!(metadata.title, "Japanese title");
+    assert_eq!(metadata.studio, "Hunter");
+    assert_eq!(metadata.series, "Sample series");
+    assert_eq!(metadata.genres, ["Drama"]);
+    assert!(metadata.poster_url.ends_with("huntc00377pl.jpg"));
+    assert!(metadata.overview.is_empty());
+}
+
+#[test]
+fn padded_source_catalog_ids_match_without_accepting_another_number() {
+    assert!(catalog_id_matches("huntc377", "HUNTC-377"));
+    assert!(!catalog_id_matches("huntc00378", "HUNTC-377"));
+}
+
+#[test]
+fn age_verification_page_is_not_accepted_as_javbus_metadata() {
+    let html = b"<title>Age Verification JavBus</title>";
+    let config = source_only_config("javbus", JAVBUS, "javbus");
+    let engine = Engine::new(MockTransport::get(vec![("www.javbus.com/ABP-123", 200, html)]));
+    assert!(engine.scrape(&config, "ABP-123").is_err());
+}
+
+#[test]
 fn mismatched_source_credentials_are_diagnosed_and_fall_back_to_anonymous() {
     for (source, origin, request_url, configured, expected) in [
         ("javbus", "https://javbus.com", "https://javbus.com/ABP-123", "javbus", "javbus_alt"),
@@ -220,6 +248,7 @@ fn alternate_origin_without_a_private_credential_can_scrape_anonymously() {
 
 const METATUBE_SEARCH_JSON: &[u8] = br#"{"data":[{"number":"ABP-123","provider":"javdb","id":"movie-123"}]}"#;
 const METATUBE_DETAIL_JSON: &[u8] = br#"{"data":{"number":"ABP-123","title":"MetaTube title"}}"#;
+const JAVBUS_WITHOUT_SYNOPSIS: &[u8] = br#"<h3>ABP-123 Sample Japanese title</h3><div class="bigImage"><img src="https://www.javbus.com/cover.jpg"></div>"#;
 
 fn metatube_only_config(base_url: &str, credential_id: &str) -> Config {
     let mut config = Config::default();
@@ -257,11 +286,12 @@ fn metatube_fixture_transport_with_detail(base: &str, detail: &[u8]) -> MockTran
 
 #[test]
 fn metatube_default_origin_keeps_existing_paths_and_uses_only_matching_id() {
-    const DETAIL: &[u8] = br#"{"data":{"number":"ABP-123","title":"MetaTube title","poster":"https://metatube/poster.jpg","thumb":"https://metatube/thumb.jpg"}}"#;
+    const DETAIL: &[u8] = br#"{"data":{"number":"ABP-123","title":"MetaTube title","summary":"MetaTube description","poster":"https://metatube/poster.jpg","thumb":"https://metatube/thumb.jpg"}}"#;
     let config = metatube_only_config(METATUBE, "metatube");
     let engine = Engine::new(metatube_fixture_transport_with_detail(METATUBE, DETAIL));
-    let metadata = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+    let metadata = engine.scrape(&config, "ABP-123").unwrap_or_else(|error| panic!("{error}: {:?}", recorded_requests(&engine))).unwrap_or_else(|| panic!("no metadata: {:?}", recorded_requests(&engine)));
     assert_eq!(metadata.title, "MetaTube title");
+    assert_eq!(metadata.overview, "MetaTube description");
     assert_eq!(metadata.poster_url, "https://metatube/poster.jpg");
     assert_eq!(metadata.thumb_url, "https://metatube/thumb.jpg");
     let requests = recorded_requests(&engine);
@@ -274,6 +304,43 @@ fn metatube_default_origin_keeps_existing_paths_and_uses_only_matching_id() {
     let engine = Engine::new(metatube_fixture_transport(METATUBE));
     assert!(engine.scrape(&config, "ABP-123").unwrap().is_some());
     assert!(recorded_requests(&engine).iter().all(|request| request.1.is_none()));
+}
+
+#[test]
+fn metatube_only_runs_as_a_missing_field_fallback_and_fills_the_synopsis() {
+    let mut config = source_only_config("javbus", JAVBUS, "javbus");
+    config.metatube_enabled = true;
+    config.metatube_credential_id = "metatube".into();
+    let mut transport = metatube_fixture_transport_with_detail(
+        METATUBE,
+        br#"{"data":{"number":"ABP-123","title":"MetaTube title","summary":"MetaTube Japanese synopsis","poster":"https://metatube/poster.jpg"}}"#,
+    );
+    transport.get_routes.insert(0, ("www.javbus.com/ABP-123".into(), Response { status: 200, body: JAVBUS_WITHOUT_SYNOPSIS.to_vec() }));
+    let engine = Engine::new(transport);
+    let metadata = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+    assert_eq!(metadata.title, "Sample Japanese title");
+    assert_eq!(metadata.overview, "MetaTube Japanese synopsis");
+    assert_eq!(metadata.poster_url, "https://www.javbus.com/cover.jpg");
+    assert_eq!(recorded_requests(&engine).len(), 3);
+
+    let mut complete = config;
+    complete.metatube_enabled = true;
+    let engine = Engine::new(MockTransport::get(vec![("www.javbus.com/ABP-123", 200, JAVBUS_HTML)]));
+    assert!(engine.scrape(&complete, "ABP-123").unwrap().is_some());
+    assert_eq!(recorded_requests(&engine).len(), 1, "MetaTube runs only when a key field is missing");
+}
+
+#[test]
+fn r18_falls_back_to_combined_cid_when_the_dvd_id_is_missing() {
+    let config = source_only_config("r18dev", R18DEV, "r18dev");
+    let engine = Engine::new(MockTransport::get(vec![
+        ("dvd_id=ABP-123", 404, b""),
+        ("combined=abp00123", 200, br#"{"dvd_id":"ABP-123","title_ja":"R18 title","comment_ja":"R18 synopsis"}"#),
+    ]));
+    let metadata = engine.scrape(&config, "ABP-123").unwrap_or_else(|error| panic!("{error}: {:?}", recorded_requests(&engine))).unwrap_or_else(|| panic!("no metadata: {:?}", recorded_requests(&engine)));
+    assert_eq!(metadata.title, "R18 title");
+    assert_eq!(metadata.overview, "R18 synopsis");
+    assert!(recorded_requests(&engine).iter().any(|(url, _, _)| url.contains("combined=abp00123")));
 }
 
 #[test]
@@ -400,24 +467,125 @@ fn poster_is_kept_when_description_is_missing() {
 
 #[test]
 fn openai_compatible_post_uses_credential_reference_and_translates_fields() {
-    let reply = r#"{"choices":[{"message":{"content":"{\"overview\":\"简体简介\",\"studio\":\"简体片商\",\"series\":\"简体系列\",\"genres\":[\"剧情\"]}"}}]}"#.as_bytes();
+    let reply = r#"{"choices":[{"message":{"content":"{\"title\":\"中文片名\",\"overview\":\"简体简介\",\"studio\":\"简体片商\",\"series\":\"简体系列\",\"genres\":[\"剧情\"]}"}}]}"#.as_bytes();
     let transport = MockTransport::default().with_post("api.openai.com/v1/chat/completions", 200, reply);
     let metadata = CatalogMetadata {
+        title: "原文片名".into(),
         overview: "日本語概要".into(), studio: "日本語片商".into(),
         series: "日本語系列".into(), genres: vec!["ドラマ".into()], ..Default::default()
     };
     let engine = Engine::new(transport);
     let mut translated = metadata;
-    engine.translate(&Config {
+    let outcome = engine.translate(&Config {
         openai_credential_id: "openai".into(),
         google_translate_fallback: false,
         ..Default::default()
     }, &mut translated);
+    assert!(outcome.translated);
+    assert_eq!(translated.title, "中文片名");
+    assert_eq!(translated.original_title, "原文片名");
     assert_eq!(translated.overview, "简体简介");
     assert_eq!(translated.genres, ["剧情"]);
     let requests = recorded_requests(&engine);
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].1.as_deref(), Some("openai"));
+    let payload: Value = serde_json::from_slice(&requests[0].2).unwrap();
+    assert!(payload["messages"][1]["content"].as_str().unwrap().contains("原文片名"));
+}
+
+#[test]
+fn translation_does_not_invent_missing_fields_or_report_empty_reply_as_success() {
+    let config = Config { openai_credential_id: "openai".into(), google_translate_fallback: false, ..Default::default() };
+    let engine = Engine::new(MockTransport::default());
+    let mut metadata = CatalogMetadata::default();
+    assert!(!engine.translate(&config, &mut metadata).translated);
+    assert!(recorded_requests(&engine).is_empty());
+
+    metadata.title = "原文".into();
+    let reply = r#"{"choices":[{"message":{"content":"{\"overview\":\"伪造简介\"}"}}]}"#.as_bytes();
+    let engine = Engine::new(MockTransport::default().with_post("api.openai.com/v1/chat/completions", 200, reply));
+    assert!(!engine.translate(&config, &mut metadata).translated);
+    assert_eq!(metadata.title, "原文");
+    assert!(metadata.overview.is_empty());
+}
+
+#[test]
+fn custom_openai_compatible_endpoint_uses_the_custom_origin_credential() {
+    let reply = r#"{"choices":[{"message":{"content":"{\"overview\":\"简体简介\",\"studio\":\"\",\"series\":\"\",\"genres\":[]}"}}]}"#.as_bytes();
+    let engine = Engine::new(
+        MockTransport::default().with_post(
+            "translate.example.net:8443/openai/v1/chat/completions",
+            200,
+            reply,
+        ),
+    );
+    let mut metadata = CatalogMetadata {
+        overview: "日本語概要".into(),
+        ..Default::default()
+    };
+    let outcome = engine.translate(
+        &Config {
+            openai_credential_id: "openai-custom".into(),
+            openai_base_url: "https://translate.example.net:8443/openai/v1".into(),
+            google_translate_fallback: false,
+            ..Default::default()
+        },
+        &mut metadata,
+    );
+    assert!(outcome.translated);
+    assert_eq!(metadata.overview, "简体简介");
+    let requests = recorded_requests(&engine);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, "https://translate.example.net:8443/openai/v1/chat/completions");
+    assert_eq!(requests[0].1.as_deref(), Some("openai-custom"));
+}
+
+#[test]
+fn custom_openai_compatible_endpoint_can_use_an_anonymous_origin_grant() {
+    let reply = r#"{"choices":[{"message":{"content":"{\"overview\":\"译文\"}"}}]}"#.as_bytes();
+    let engine = Engine::new(
+        MockTransport::default().with_post(
+            "translate.example.net/v1/chat/completions",
+            200,
+            reply,
+        ),
+    );
+    let mut metadata = CatalogMetadata {
+        overview: "Source".into(),
+        ..Default::default()
+    };
+    engine.translate(
+        &Config {
+            openai_base_url: "https://translate.example.net/v1".into(),
+            google_translate_fallback: false,
+            ..Default::default()
+        },
+        &mut metadata,
+    );
+    assert_eq!(metadata.overview, "译文");
+    assert_eq!(recorded_requests(&engine)[0].1, None);
+}
+
+#[test]
+fn custom_openai_compatible_url_rejects_non_https_and_url_credentials() {
+    for base in ["http://translate.example.net/v1", "https://user@translate.example.net/v1"] {
+        let engine = Engine::new(MockTransport::default());
+        let mut metadata = CatalogMetadata {
+            overview: "Source".into(),
+            ..Default::default()
+        };
+        engine.translate(
+            &Config {
+                openai_credential_id: "openai-custom".into(),
+                openai_base_url: base.into(),
+                google_translate_fallback: false,
+                ..Default::default()
+            },
+            &mut metadata,
+        );
+        assert!(recorded_requests(&engine).is_empty(), "{base}");
+        assert_eq!(metadata.overview, "Source");
+    }
 }
 
 #[test]
@@ -438,9 +606,13 @@ fn openai_without_a_configured_token_does_not_send_a_credential_id() {
 fn google_translation_is_a_fallback() {
     let google = r#"[[["Google译文","source"]],null,"ja"]"#.as_bytes();
     let engine = Engine::new(MockTransport::get(vec![("translate.googleapis.com", 200, google)]));
-    let mut metadata = CatalogMetadata { overview: "Japanese synopsis".into(), ..Default::default() };
-    engine.translate(&Config::default(), &mut metadata);
+    let mut metadata = CatalogMetadata { title: "Japanese title".into(), overview: "Japanese synopsis".into(), ..Default::default() };
+    let outcome = engine.translate(&Config::default(), &mut metadata);
+    assert!(outcome.translated);
+    assert_eq!(metadata.original_title, "Japanese title");
+    assert_eq!(metadata.title, "Google译文");
     assert_eq!(metadata.overview, "Google译文");
+    assert_eq!(recorded_requests(&engine).len(), 2);
 }
 
 #[test]
@@ -538,7 +710,7 @@ fn guest_defaults_and_schema_match_runtime_configuration() {
     let schema_json = schema_section.split("r#\"").nth(1).unwrap().split("\"#").next().unwrap();
     let schema: serde_json::Value = serde_json::from_str(schema_json).unwrap();
     assert_eq!(schema["additionalProperties"], true);
-    assert_eq!(schema["properties"]["OpenAICredentialId"]["enum"], serde_json::json!(["", "openai"]));
+    assert_eq!(schema["properties"]["OpenAICredentialId"]["enum"], serde_json::json!(["", "openai", "openai-custom"]));
     assert_eq!(schema["properties"]["OpenAIBaseUrl"]["type"], "string");
     assert_eq!(schema["properties"]["GoogleTranslateBaseUrl"]["type"], "string");
     assert_eq!(schema["properties"]["MetaTubeBaseUrl"]["type"], "string");

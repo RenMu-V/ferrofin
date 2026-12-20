@@ -144,6 +144,7 @@ interface metadata-v2 {
         cover,
         center-crop,
         smart-crop,
+        right-crop,
     }
 
     enum watermark-position {

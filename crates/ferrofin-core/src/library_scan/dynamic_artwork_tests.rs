@@ -17,7 +17,10 @@ use ferrofin_traits::{
 use uuid::Uuid;
 
 use super::{ArtworkCache, ArtworkPass, FetcherPolicy, ImageFetch, LibraryScanner};
-use crate::{file_system::FerrofinFileSystem, item_persistence_service::FerrofinItemPersistenceService, virtual_folder_manager::FerrofinVirtualFolderManager};
+use crate::{
+    file_system::FerrofinFileSystem, item_persistence_service::FerrofinItemPersistenceService,
+    virtual_folder_manager::FerrofinVirtualFolderManager,
+};
 
 #[derive(Default)]
 struct ArtworkRecorder {
@@ -58,7 +61,10 @@ impl DynamicMetadataProvider for ArtworkRecorder {
         if self.fail {
             return Err(ServiceError::backend("test image download failure"));
         }
-        Ok(wanted.iter().map(|kind| (*kind, self.png.clone())).collect())
+        Ok(wanted
+            .iter()
+            .map(|kind| (*kind, self.png.clone()))
+            .collect())
     }
 }
 
@@ -91,9 +97,21 @@ fn options() -> LibraryOptions {
             image_fetchers: vec!["ArtworkPlugin".to_owned()],
             image_fetcher_order: vec!["ArtworkPlugin".to_owned()],
             image_options: vec![
-                ImageOption { type_: ImageType::Primary, limit: 1, min_width: 0 },
-                ImageOption { type_: ImageType::Thumb, limit: 1, min_width: 0 },
-                ImageOption { type_: ImageType::Backdrop, limit: 3, min_width: 0 },
+                ImageOption {
+                    type_: ImageType::Primary,
+                    limit: 1,
+                    min_width: 0,
+                },
+                ImageOption {
+                    type_: ImageType::Thumb,
+                    limit: 1,
+                    min_width: 0,
+                },
+                ImageOption {
+                    type_: ImageType::Backdrop,
+                    limit: 3,
+                    min_width: 0,
+                },
             ],
             ..TypeOptions::default()
         }],
@@ -120,7 +138,10 @@ fn pass<'a>(
     ArtworkPass {
         entity,
         streams: &[],
-        policy: FetcherPolicy { options: Some(options), ..FetcherPolicy::default() },
+        policy: FetcherPolicy {
+            options: Some(options),
+            ..FetcherPolicy::default()
+        },
         embedded_images: Vec::new(),
         nfo_images: Vec::new(),
         remote: ImageFetch::All,
@@ -136,13 +157,18 @@ fn pass<'a>(
 #[tokio::test]
 async fn image_refresh_uses_settled_ids_and_declared_types_with_limits() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let provider = Arc::new(ArtworkRecorder { png: test_png(), ..Default::default() });
+    let provider = Arc::new(ArtworkRecorder {
+        png: test_png(),
+        ..Default::default()
+    });
     let scanner = scanner(tmp.path(), Arc::clone(&provider)).await;
     let id = Uuid::new_v4();
     let entity = item(id);
     let mut cache = ArtworkCache::default();
     let settled = vec![("MetaTube".to_owned(), "42".to_owned())];
-    cache.item_provider_ids.insert(entity.id.clone(), settled.clone());
+    cache
+        .item_provider_ids
+        .insert(entity.id.clone(), settled.clone());
     let cancel = super::ScanCancel::new();
     let library_options = options();
 
@@ -157,29 +183,52 @@ async fn image_refresh_uses_settled_ids_and_declared_types_with_limits() {
     assert!(!cut_short);
     let images = images.expect("downloaded artwork");
     for kind in [ImageType::Primary, ImageType::Thumb, ImageType::Backdrop] {
-        assert!(images.iter().any(|image| image.image_type == kind), "{kind:?}");
+        assert!(
+            images.iter().any(|image| image.image_type == kind),
+            "{kind:?}"
+        );
     }
-    assert_eq!(images.iter().filter(|image| image.image_type == ImageType::Backdrop).count(), 3);
-    assert!(images.iter().all(|image| std::path::Path::new(&image.path).is_file()));
-    assert_eq!(*provider.provider_ids.lock().expect("provider ids"), settled);
+    assert_eq!(
+        images
+            .iter()
+            .filter(|image| image.image_type == ImageType::Backdrop)
+            .count(),
+        3
+    );
+    assert!(
+        images
+            .iter()
+            .all(|image| std::path::Path::new(&image.path).is_file())
+    );
+    assert_eq!(
+        *provider.provider_ids.lock().expect("provider ids"),
+        settled
+    );
     assert_eq!(
         *provider.offered.lock().expect("offered"),
-        [ImageType::Primary, ImageType::Thumb, ImageType::Backdrop, ImageType::Backdrop, ImageType::Backdrop]
+        [
+            ImageType::Primary,
+            ImageType::Thumb,
+            ImageType::Backdrop,
+            ImageType::Backdrop,
+            ImageType::Backdrop
+        ]
     );
 }
 
 #[tokio::test]
 async fn failed_full_replacement_keeps_the_previous_art_and_ids() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let provider = Arc::new(ArtworkRecorder { fail: true, png: test_png(), ..Default::default() });
+    let provider = Arc::new(ArtworkRecorder {
+        fail: true,
+        png: test_png(),
+        ..Default::default()
+    });
     let scanner = scanner(tmp.path(), Arc::clone(&provider)).await;
     let id = Uuid::new_v4();
     let entity = item(id);
     let settled = vec![("MetaTube".to_owned(), "42".to_owned())];
-    let directory = ferrofin_providers::local_images::own_art_dir(
-        &tmp.path().join("metadata"),
-        id,
-    );
+    let directory = ferrofin_providers::local_images::own_art_dir(&tmp.path().join("metadata"), id);
     std::fs::create_dir_all(&directory).expect("art directory");
     let old_path = directory.join("poster.png");
     std::fs::write(&old_path, test_png()).expect("old poster");
@@ -193,7 +242,9 @@ async fn failed_full_replacement_keeps_the_previous_art_and_ids() {
     };
     let stored = [old.clone()];
     let mut cache = ArtworkCache::default();
-    cache.item_provider_ids.insert(entity.id.clone(), settled.clone());
+    cache
+        .item_provider_ids
+        .insert(entity.id.clone(), settled.clone());
     let cancel = super::ScanCancel::new();
     let library_options = options();
 
@@ -207,6 +258,14 @@ async fn failed_full_replacement_keeps_the_previous_art_and_ids() {
 
     assert!(old_path.is_file());
     assert_eq!(std::fs::read(&old_path).expect("old bytes"), test_png());
-    assert!(images.expect("stored artwork").iter().any(|image| image.path == old.path));
-    assert_eq!(*provider.provider_ids.lock().expect("provider ids"), settled);
+    assert!(
+        images
+            .expect("stored artwork")
+            .iter()
+            .any(|image| image.path == old.path)
+    );
+    assert_eq!(
+        *provider.provider_ids.lock().expect("provider ids"),
+        settled
+    );
 }

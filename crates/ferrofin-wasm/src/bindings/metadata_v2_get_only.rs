@@ -7,9 +7,7 @@
 use super::generated_metadata_v2::ferrofin::plugin::metadata_v2 as current;
 use super::generated_metadata_v2_get_only::ferrofin::plugin::metadata_v2 as get_only;
 
-pub(super) fn descriptor(
-    descriptor: get_only::PluginDescriptor,
-) -> current::PluginDescriptor {
+pub(super) fn descriptor(descriptor: get_only::PluginDescriptor) -> current::PluginDescriptor {
     current::PluginDescriptor {
         id: descriptor.id,
         name: descriptor.name,
@@ -189,35 +187,39 @@ pub(super) fn artwork(candidate: get_only::ArtworkCandidate) -> current::Artwork
         language: candidate.language,
         community_rating: candidate.community_rating,
         vote_count: candidate.vote_count,
-        processing: candidate.processing.map(|plan| current::ImageProcessingPlan {
-            max_width: plan.max_width,
-            max_height: plan.max_height,
-            fit: match plan.fit {
-                get_only::ImageFit::Contain => current::ImageFit::Contain,
-                get_only::ImageFit::Cover => current::ImageFit::Cover,
-                get_only::ImageFit::CenterCrop => current::ImageFit::CenterCrop,
-                get_only::ImageFit::SmartCrop => current::ImageFit::SmartCrop,
-            },
-            watermark: plan.watermark.map(|mark| current::Watermark {
-                text: mark.text,
-                // The frozen world has no overlay field. Do not invent pixels;
-                // the existing text renderer handles its watermark instead.
-                rgba_overlay: None,
-                position: match mark.position {
-                    get_only::WatermarkPosition::TopLeft => current::WatermarkPosition::TopLeft,
-                    get_only::WatermarkPosition::TopRight => current::WatermarkPosition::TopRight,
-                    get_only::WatermarkPosition::BottomLeft => {
-                        current::WatermarkPosition::BottomLeft
-                    }
-                    get_only::WatermarkPosition::BottomRight => {
-                        current::WatermarkPosition::BottomRight
-                    }
-                    get_only::WatermarkPosition::Center => current::WatermarkPosition::Center,
+        processing: candidate
+            .processing
+            .map(|plan| current::ImageProcessingPlan {
+                max_width: plan.max_width,
+                max_height: plan.max_height,
+                fit: match plan.fit {
+                    get_only::ImageFit::Contain => current::ImageFit::Contain,
+                    get_only::ImageFit::Cover => current::ImageFit::Cover,
+                    get_only::ImageFit::CenterCrop => current::ImageFit::CenterCrop,
+                    get_only::ImageFit::SmartCrop => current::ImageFit::SmartCrop,
                 },
-                opacity: mark.opacity,
-                margin_pixels: mark.margin_pixels,
+                watermark: plan.watermark.map(|mark| current::Watermark {
+                    text: mark.text,
+                    // The frozen world has no overlay field. Do not invent pixels;
+                    // the existing text renderer handles its watermark instead.
+                    rgba_overlay: None,
+                    position: match mark.position {
+                        get_only::WatermarkPosition::TopLeft => current::WatermarkPosition::TopLeft,
+                        get_only::WatermarkPosition::TopRight => {
+                            current::WatermarkPosition::TopRight
+                        }
+                        get_only::WatermarkPosition::BottomLeft => {
+                            current::WatermarkPosition::BottomLeft
+                        }
+                        get_only::WatermarkPosition::BottomRight => {
+                            current::WatermarkPosition::BottomRight
+                        }
+                        get_only::WatermarkPosition::Center => current::WatermarkPosition::Center,
+                    },
+                    opacity: mark.opacity,
+                    margin_pixels: mark.margin_pixels,
+                }),
             }),
-        }),
     }
 }
 

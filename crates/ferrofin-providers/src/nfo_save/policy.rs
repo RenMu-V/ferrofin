@@ -64,6 +64,18 @@ pub(super) fn save_path(row: &BaseItemEntity) -> Option<PathBuf> {
     }
 }
 
+/// The item's internal NFO location, using the same per-item directory as
+/// internally stored artwork. The media saver still supplies the canonical
+/// filename for the item's kind and path.
+pub(super) fn internal_path(
+    metadata_root: &Path,
+    item_id: uuid::Uuid,
+    sidecar_path: &Path,
+) -> Option<PathBuf> {
+    let file_name = sidecar_path.file_name()?;
+    Some(crate::local_images::own_art_dir(&metadata_root.join("library"), item_id).join(file_name))
+}
+
 /// A season whose `season.nfo` exists: `SeasonNfoSaver.IsEnabledFor` saves it
 /// on any update from `MetadataImport` up.
 fn existing_season(kind: NfoItemKind, path: &Path) -> bool {
@@ -236,6 +248,21 @@ mod tests {
             };
             assert_eq!(save_path(&row), None);
         }
+    }
+
+    #[test]
+    fn internal_nfo_uses_the_per_item_art_folder_and_sidecar_name() {
+        let id = uuid::Uuid::parse_str("01234567-89ab-cdef-0123-456789abcdef").unwrap();
+        assert_eq!(
+            internal_path(
+                Path::new("/var/lib/ferrofin/metadata"),
+                id,
+                Path::new("/media/Film/movie.nfo")
+            ),
+            Some(PathBuf::from(
+                "/var/lib/ferrofin/metadata/library/01/0123456789abcdef0123456789abcdef/movie.nfo"
+            ))
+        );
     }
 
     #[test]

@@ -4127,7 +4127,8 @@ impl LocalProviderManager {
             let mut positions = std::collections::HashMap::<ImageType, usize>::new();
             images.extend(stored.iter().filter_map(|image| {
                 let position = positions.entry(image.image_type).or_default();
-                let keep = *position >= acquired.get(&image.image_type).copied().unwrap_or_default();
+                let keep =
+                    *position >= acquired.get(&image.image_type).copied().unwrap_or_default();
                 *position += 1;
                 keep.then(|| image.clone())
             }));
@@ -4156,7 +4157,8 @@ impl LocalProviderManager {
             let mut positions = std::collections::HashMap::<ImageType, usize>::new();
             for old in stored {
                 let position = positions.entry(old.image_type).or_default();
-                let replaced = *position < acquired.get(&old.image_type).copied().unwrap_or_default();
+                let replaced =
+                    *position < acquired.get(&old.image_type).copied().unwrap_or_default();
                 *position += 1;
                 if replaced
                     && !images.iter().any(|kept| kept.path == old.path)
@@ -4283,10 +4285,15 @@ impl LocalProviderManager {
     ) -> bool {
         let mut saved = false;
         let mut declared = std::collections::HashSet::new();
-        let wanted: Vec<_> = provider.supported_image_types().into_iter()
+        let wanted: Vec<_> = provider
+            .supported_image_types()
+            .into_iter()
             .filter(|kind| declared.insert(*kind))
             .flat_map(|kind| {
-                let count = images.iter().filter(|image| image.image_type == kind).count();
+                let count = images
+                    .iter()
+                    .filter(|image| image.image_type == kind)
+                    .count();
                 std::iter::repeat_n(kind, policy.limit(kind).saturating_sub(count).min(32))
             })
             .collect();
@@ -4303,7 +4310,11 @@ impl LocalProviderManager {
         };
         for (kind, bytes) in contributed {
             if !wanted.contains(&kind)
-                || images.iter().filter(|image| image.image_type == kind).count() >= policy.limit(kind)
+                || images
+                    .iter()
+                    .filter(|image| image.image_type == kind)
+                    .count()
+                    >= policy.limit(kind)
             {
                 continue;
             }

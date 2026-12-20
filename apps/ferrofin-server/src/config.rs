@@ -192,6 +192,7 @@ struct FileConfig {
     ffmpeg_probe_size: Option<String>,
     max_transcodes: Option<u32>,
     max_transcodes_per_user: Option<u32>,
+    strm_local_roots: Option<Vec<PathBuf>>,
     library_roots: Option<Vec<PathBuf>>,
     server_name: Option<String>,
     log_level: Option<String>,
@@ -607,6 +608,10 @@ pub struct Config {
     /// `max_transcodes_per_user` in `config.toml` > `0`, clamped to
     /// [`TranscodeLimits::RANGE`].
     pub max_transcodes_per_user: u32,
+
+    /// Explicit local-media roots a `.strm` file may target. Targets must be
+    /// existing media files beneath one of these roots after canonicalization.
+    pub strm_local_roots: Vec<PathBuf>,
 
     /// Initial media library roots used to seed a fresh install.
     pub library_roots: Vec<PathBuf>,
@@ -1247,6 +1252,12 @@ impl Config {
             .or(file.library_roots)
             .unwrap_or_default();
 
+        let strm_local_roots = env
+            .var("FERROFIN_STRM_LOCAL_ROOTS")
+            .map(|s| split_list(&s))
+            .or(file.strm_local_roots)
+            .unwrap_or_default();
+
         let server_name = env
             .var("FERROFIN_SERVER_NAME")
             .or(file.server_name)
@@ -1357,6 +1368,7 @@ impl Config {
                 "bytes",
             ),
             library_roots,
+            strm_local_roots,
             server_name,
             log_level,
             log_format,
@@ -1847,6 +1859,7 @@ impl Config {
             ffmpeg_probe_size: DEFAULT_PROBE_SIZE,
             max_transcodes: 0,
             max_transcodes_per_user: 0,
+            strm_local_roots: Vec::new(),
             library_roots: Vec::new(),
             server_name: "ferrofin-test".to_owned(),
             log_level: "info".to_owned(),
@@ -2946,11 +2959,20 @@ mod tests {
 
     #[test]
     fn library_roots_split_on_path_separator() {
-        let env = FakeEnv::new().with("FERROFIN_LIBRARY_ROOTS", "/media/movies:/media/tv");
+        let env = FakeEnv::new()
+            .with("FERROFIN_LIBRARY_ROOTS", "/media/movies:/media/tv")
+            .with("FERROFIN_STRM_LOCAL_ROOTS", "/media/films:/media/archive");
         let cfg = Config::load_from(Cli::default(), &env).unwrap();
         assert_eq!(
             cfg.library_roots,
             vec![PathBuf::from("/media/movies"), PathBuf::from("/media/tv")]
+        );
+        assert_eq!(
+            cfg.strm_local_roots,
+            vec![
+                PathBuf::from("/media/films"),
+                PathBuf::from("/media/archive")
+            ]
         );
     }
 

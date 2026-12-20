@@ -11,12 +11,18 @@ pub(super) fn short_kind(item: &BaseItemEntity) -> &str {
 }
 
 fn filesystem(item: &BaseItemEntity) -> bool {
-    item.path
-        .as_deref()
-        .is_some_and(|path| Path::new(path).is_absolute())
-        && !item.channel_id.as_deref().is_some_and(|channel| {
-            !channel.is_empty() && uuid::Uuid::parse_str(channel).map_or(true, |id| !id.is_nil())
-        })
+    item.path.as_deref().is_some_and(|path| {
+        let path = Path::new(path);
+        path.is_absolute()
+            // Stream shortcuts point into another media source. Artwork stays
+            // in the item's internal metadata folder even when the mount is
+            // writable or the library opts into media-folder artwork.
+            && !path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("strm"))
+    }) && !item.channel_id.as_deref().is_some_and(|channel| {
+        !channel.is_empty() && uuid::Uuid::parse_str(channel).map_or(true, |id| !id.is_nil())
+    })
 }
 
 pub(super) fn eligible(
@@ -590,6 +596,11 @@ mod tests {
             &row("Episode", "/tv/episode.mkv", false),
             None,
             ImageType::Backdrop
+        ));
+        assert!(!eligible(
+            &row("Movie", "/media/Film.strm", false),
+            None,
+            ImageType::Primary
         ));
         let mut season = row("Season", "", true);
         season.path = None;

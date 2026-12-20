@@ -114,6 +114,10 @@ struct Harness {
 }
 
 async fn harness(strms: &[(&str, &str)]) -> Harness {
+    harness_with_roots(strms, &[]).await
+}
+
+async fn harness_with_roots(strms: &[(&str, &str)], local_roots: &[std::path::PathBuf]) -> Harness {
     let tmp = tempfile::tempdir().unwrap();
     let movies = tmp.path().join("movies");
     for (name, contents) in strms {
@@ -151,6 +155,7 @@ async fn harness(strms: &[(&str, &str)]) -> Harness {
         persistence.clone(),
     )
     .with_items(items)
+    .with_strm_local_roots(local_roots.to_vec())
     .with_probe(
         Arc::clone(&encoder) as Arc<dyn MediaEncoder>,
         Arc::new(FerrofinMediaStreamRepository::new(db.clone())) as Arc<dyn MediaStreamRepository>,
@@ -252,6 +257,39 @@ impl Harness {
 }
 
 const REMOTE: &str = "# the movie\n\nhttp://origin.example/stream/movie.mp4\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn scan_probes_a_local_target_only_under_an_explicit_media_root() {
+    let media = tempfile::tempdir().unwrap();
+    let target = media.path().join("Movie.mp4");
+    std::fs::write(&target, b"media").unwrap();
+    let h = harness_with_roots(
+        &[("Local (2020)", &format!("{}\n", target.display()))],
+        &[media.path().to_path_buf()],
+    )
+    .await;
+
+    h.scanner.scan_all().await.unwrap();
+
+    let data = h.data("Local (2020)").await;
+    assert_eq!(data["IsShortcut"], true);
+    assert_eq!(
+        data["ShortcutPath"],
+        target.canonicalize().unwrap().to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        h.probed(),
+        [(
+            target
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            MediaProtocol::File
+        )]
+    );
+    assert_eq!(h.stream_count("Local (2020)").await, 1);
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scan_records_the_shortcut_and_its_remote_target_without_probing_it() {

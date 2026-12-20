@@ -1,4 +1,4 @@
-//! Automatic NFO sidecar saving after a metadata or artwork update.
+//! Automatic NFO saving after a metadata or artwork update.
 //! Selection follows Jellyfin's ProviderManager and the per-kind NFO savers.
 
 mod mapping;
@@ -194,7 +194,9 @@ impl NfoSaver {
         {
             return Ok(());
         }
-        let path = self.output_path(item_id, read, sidecar_path.clone());
+        let path = self
+            .output_path(item_id, read, sidecar_path.clone())
+            .ok_or_else(|| ServiceError::backend("could not resolve the item NFO destination"))?;
         let lock = {
             let mut locks = self
                 .locks
@@ -219,7 +221,7 @@ impl NfoSaver {
             ));
         };
         if current_sidecar_path != sidecar_path
-            || self.output_path(item_id, &row, current_sidecar_path) != path
+            || self.output_path(item_id, &row, current_sidecar_path) != Some(path.clone())
         {
             return Err(ServiceError::backend(
                 "item path changed while waiting to save NFO",
@@ -253,41 +255,52 @@ impl NfoSaver {
         ) {
             return Ok(());
         }
-        self.write_document(item_id, &row, &options, &server.path_substitutions, path)
-            .await
+        let internal_path = self.internal_nfo_path(item_id, &sidecar_path);
+        let fallback = if path == sidecar_path {
+            internal_path.filter(|fallback| fallback != &path)
+        } else {
+            None
+        };
+        self.write_document(
+            item_id,
+            &row,
+            &options,
+            &server.path_substitutions,
+            path,
+            &sidecar_path,
+            fallback,
+        )
+        .await
     }
 
-    /// Movie and generic Video `.strm` items cannot keep metadata beside
-    /// their media mount. Their NFO shares the item's canonical internal art
-    /// directory, where the image saver persists plugin and uploaded artwork.
+    /// Video `.strm` items cannot keep metadata beside their media mount.
+    /// Their NFO shares the item's canonical internal art directory, where the
+    /// image saver persists plugin and uploaded artwork.
     fn output_path(
         &self,
         item_id: Uuid,
         row: &BaseItemEntity,
         sidecar_path: PathBuf,
-    ) -> PathBuf {
-        let is_strm_video = matches!(
-            policy::kind(row),
-            Some(NfoItemKind::Movie | NfoItemKind::Video)
-        )
-            && row
-                .path
-                .as_deref()
-                .is_some_and(|path| {
-                    Path::new(path)
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("strm"))
-                });
-        if !is_strm_video {
-            return sidecar_path;
-        }
-        let metadata_library = PathBuf::from(
+    ) -> Option<PathBuf> {
+        let metadata_root = PathBuf::from(
             self.configuration
                 .application_paths()
                 .internal_metadata_path(),
+        );
+        output_path_for_item(item_id, row, sidecar_path, &metadata_root)
+    }
+
+    fn internal_nfo_path(&self, item_id: Uuid, sidecar_path: &Path) -> Option<PathBuf> {
+        policy::internal_path(
+            Path::new(
+                &self
+                    .configuration
+                    .application_paths()
+                    .internal_metadata_path(),
+            ),
+            item_id,
+            sidecar_path,
         )
-        .join("library");
-        crate::local_images::own_art_dir(&metadata_library, item_id).join("movie.nfo")
     }
 
     async fn write_document(
@@ -297,6 +310,8 @@ impl NfoSaver {
         options: &XbmcMetadataOptions,
         substitutions: &[ferrofin_model::configuration::PathSubstitution],
         path: PathBuf,
+        sidecar_path: &Path,
+        fallback: Option<PathBuf>,
     ) -> Result<(), ServiceError> {
         let mut result = self
             .metadata(item_id, row, options.save_image_paths_in_nfo)
@@ -331,7 +346,7 @@ impl NfoSaver {
         let user = self.user_data(item_id, row, options).await?;
         // `BaseNfoSaver` reads the old document through `new StreamReader(fs,
         // Encoding.UTF8)`, so a Latin-1 or UTF-16 NFO merges instead of failing.
-        let old = match tokio::fs::read(&path).await {
+        let output_old = match tokio::fs::read(&path).await {
             Ok(old) => Some(ferrofin_util::stream_extensions::decode_stream_text(old)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => {
@@ -340,6 +355,22 @@ impl NfoSaver {
                     path.display()
                 )));
             }
+        };
+        // A stream item's legacy sidecar is import-only. Seed the internal
+        // document from it once, then let the newer internal copy take over.
+        let old = if output_old.is_none() && path.as_path() != sidecar_path {
+            match tokio::fs::read(sidecar_path).await {
+                Ok(old) => Some(ferrofin_util::stream_extensions::decode_stream_text(old)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(ServiceError::backend(format!(
+                        "read NFO {}: {error}",
+                        sidecar_path.display()
+                    )));
+                }
+            }
+        } else {
+            output_old.clone()
         };
         let xml = saver::complete_document(
             xml,
@@ -353,16 +384,24 @@ impl NfoSaver {
                 existing: old.as_deref(),
             },
         )?;
-        if old.as_deref() == Some(&xml) {
+        if output_old.as_deref() == Some(&xml) {
             return Ok(());
         }
         let _write = SelfWrite::begin(self.self_writes.as_ref(), path.to_string_lossy());
+        let self_writes = self.self_writes.clone();
         tokio::task::spawn_blocking(move || {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
+            // The stream shortcut selected an internal path up front. For an
+            // ordinary item, a read-only media mount falls back only on EROFS.
+            match ferrofin_util::file_helper::atomic_write_media(&path, xml.as_bytes()) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::ReadOnlyFilesystem
+                        && let Some(fallback) = fallback =>
+                {
+                    let _write = SelfWrite::begin(self_writes.as_ref(), fallback.to_string_lossy());
+                    ferrofin_util::file_helper::atomic_write(&fallback, xml.as_bytes())
+                }
+                result => result,
             }
-            // A media-folder file: Kodi or a share's other users read it.
-            ferrofin_util::file_helper::atomic_write_media(&path, xml.as_bytes())
         })
         .await
         .map_err(|error| ServiceError::backend(error.to_string()))?
@@ -592,6 +631,42 @@ impl NfoSaver {
     }
 }
 
+fn output_path_for_item(
+    item_id: Uuid,
+    row: &BaseItemEntity,
+    sidecar_path: PathBuf,
+    metadata_root: &Path,
+) -> Option<PathBuf> {
+    let is_strm_video = policy::kind(row).is_some_and(NfoItemKind::is_video)
+        && row.path.as_deref().is_some_and(|path| {
+            Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("strm"))
+        });
+    let internal = policy::internal_path(metadata_root, item_id, &sidecar_path);
+    if is_strm_video {
+        return internal;
+    }
+    let Some(internal) = internal else {
+        return Some(sidecar_path);
+    };
+    let internal_modified = std::fs::metadata(&internal)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .and_then(|metadata| metadata.modified().ok());
+    let sidecar_modified = std::fs::metadata(&sidecar_path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .and_then(|metadata| metadata.modified().ok());
+    if matches!((internal_modified, sidecar_modified), (Some(internal), Some(sidecar)) if internal > sidecar)
+        || (internal_modified.is_some() && sidecar_modified.is_none())
+    {
+        Some(internal)
+    } else {
+        Some(sidecar_path)
+    }
+}
+
 #[async_trait::async_trait]
 impl ferrofin_traits::library::UserDataSaveListener for NfoSaver {
     async fn user_data_saved(
@@ -626,6 +701,86 @@ impl ferrofin_traits::library::UserDataSaveListener for NfoSaver {
         // Save applies live owning-library saver selection and the source
         // filesystem/local-metadata eligibility before writing Nfo alone.
         self.save(item_id, ItemUpdateType::MetadataDownload).await
+    }
+}
+
+#[cfg(test)]
+mod output_path_tests {
+    use super::*;
+
+    #[test]
+    fn stream_movies_use_the_internal_item_folder_and_canonical_filename() {
+        let id = Uuid::parse_str("01234567-89ab-cdef-0123-456789abcdef").unwrap();
+        let row = BaseItemEntity {
+            type_: "MediaBrowser.Controller.Entities.Movies.Movie".into(),
+            path: Some("/media/Heat.strm".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            output_path_for_item(
+                id,
+                &row,
+                PathBuf::from("/media/movie.nfo"),
+                Path::new("/var/lib/ferrofin/metadata")
+            ),
+            Some(PathBuf::from(
+                "/var/lib/ferrofin/metadata/library/01/0123456789abcdef0123456789abcdef/movie.nfo"
+            ))
+        );
+        let local = BaseItemEntity {
+            path: Some("/media/Heat.mkv".into()),
+            ..row
+        };
+        assert_eq!(
+            output_path_for_item(
+                id,
+                &local,
+                PathBuf::from("/media/movie.nfo"),
+                Path::new("/var/lib/ferrofin/metadata")
+            ),
+            Some(PathBuf::from("/media/movie.nfo"))
+        );
+    }
+
+    #[test]
+    fn an_internal_nfo_saved_as_read_only_fallback_becomes_the_next_output() {
+        let id = Uuid::parse_str("01234567-89ab-cdef-0123-456789abcdef").unwrap();
+        let row = BaseItemEntity {
+            type_: "MediaBrowser.Controller.Entities.Movies.Movie".into(),
+            path: Some("/media/Heat.mkv".into()),
+            ..Default::default()
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let metadata = temp.path().join("metadata");
+        let sidecar = PathBuf::from("/media/movie.nfo");
+        let fallback = policy::internal_path(&metadata, id, &sidecar).unwrap();
+        std::fs::create_dir_all(fallback.parent().unwrap()).unwrap();
+        std::fs::write(&fallback, "<movie />").unwrap();
+        assert_eq!(
+            output_path_for_item(id, &row, sidecar, &metadata),
+            Some(fallback)
+        );
+    }
+
+    #[test]
+    fn stream_episodes_keep_their_sidecar_stem_in_internal_storage() {
+        let id = Uuid::parse_str("01234567-89ab-cdef-0123-456789abcdef").unwrap();
+        let row = BaseItemEntity {
+            type_: "MediaBrowser.Controller.Entities.TV.Episode".into(),
+            path: Some("/media/S01E02.strm".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            output_path_for_item(
+                id,
+                &row,
+                PathBuf::from("/media/S01E02.nfo"),
+                Path::new("/var/lib/ferrofin/metadata")
+            ),
+            Some(PathBuf::from(
+                "/var/lib/ferrofin/metadata/library/01/0123456789abcdef0123456789abcdef/S01E02.nfo"
+            ))
+        );
     }
 }
 

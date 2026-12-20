@@ -112,8 +112,8 @@ pub(crate) fn in_server_directories(
 }
 
 /// Publishes acquired artwork beside media when the owning library requests it.
-/// Inputs are complete staged images; an unwritable local destination retains
-/// that internal image as the ordinary ImageSaver fallback.
+/// Stream shortcuts always retain their staged image in internal metadata.
+/// An unwritable local destination also retains that internal image.
 pub struct ImageFileSaver {
     items: Arc<dyn ItemRepository>,
     folders: Arc<dyn VirtualFolderManager>,
@@ -342,6 +342,13 @@ impl ImageFileSaver {
         item: &BaseItemEntity,
         series: Option<&BaseItemEntity>,
     ) -> Result<bool, ServiceError> {
+        if item.path.as_deref().is_some_and(|path| {
+            Path::new(path)
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("strm"))
+        }) {
+            return Ok(false);
+        }
         // `IsSaveLocalMetadataEnabled`: these kinds override it to true
         // (`Genre.cs:55`, `MusicGenre.cs:63`, `Playlist.cs:126`, `Person.cs:89`,
         // `Studio.cs:62`, `Year.cs:54`, `BoxSet.cs:112`, `MusicArtist.cs:106`
@@ -796,6 +803,14 @@ mod tests {
         Primary,
         "/tv/Show/Season 1/e1-thumb.jpg",
         true
+    )]
+    #[case::beside_a_stream_shortcut(
+        "Movie",
+        "/media/Heat.strm",
+        false,
+        Primary,
+        "/media/poster.jpg",
+        false
     )]
     #[case::another_movies_folder(
         "Movie",

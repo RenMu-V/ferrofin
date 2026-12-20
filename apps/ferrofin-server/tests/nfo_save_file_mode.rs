@@ -98,9 +98,10 @@ async fn strm_nfo_and_uploaded_image_stay_in_the_internal_item_folder() {
     let movie_dir = movies.join("Streamed Film (2002)");
     std::fs::create_dir_all(&movie_dir).expect("movie dir");
     let strm = movie_dir.join("Streamed Film (2002).strm");
-    std::fs::write(&strm, "https://example.invalid/streamed-film.mkv").expect("strm file");
+    let strm_contents = "# test stream with no remote target\n";
+    std::fs::write(&strm, strm_contents).expect("strm file");
 
-    let (_wired, router, token) = scanned_server(temp.path(), &movies).await;
+    let (wired, router, token) = scanned_server(temp.path(), &movies).await;
     let items = json_of(
         call(
             &router,
@@ -115,19 +116,30 @@ async fn strm_nfo_and_uploaded_image_stay_in_the_internal_item_folder() {
     assert_eq!(items.len(), 1, "the test library has one movie");
     let id = items[0]["Id"].as_str().expect("id");
     let item_id = uuid::Uuid::parse_str(id).expect("UUID id");
-    let id_n = item_id.simple().to_string();
-    let internal_item_dir = temp
-        .path()
-        .join("data/metadata/library")
-        .join(&id_n[..2])
-        .join(id_n);
+    let metadata_root = PathBuf::from(
+        wired
+            .state
+            .config
+            .application_paths()
+            .internal_metadata_path(),
+    );
+    let internal_item_dir =
+        ferrofin_providers::local_images::own_art_dir(&metadata_root.join("library"), item_id);
     std::fs::create_dir_all(&internal_item_dir).expect("internal item dir");
     std::fs::write(
         internal_item_dir.join("movie.nfo"),
         r#"<movie><title>Old internal title</title><setting enabled="true" /></movie>"#,
     )
     .expect("existing internal NFO");
-    let (status, body) = call(
+    let original_mode = mode(&movie_dir);
+    std::fs::set_permissions(
+        &movie_dir,
+        std::fs::Permissions::from_mode(original_mode & !0o222),
+    )
+    .expect("make media folder read-only");
+    assert_eq!(mode(&movie_dir) & 0o222, 0, "media folder is read-only");
+
+    let (nfo_status, nfo_body) = call(
         &router,
         "POST",
         &format!("/Items/{id}"),
@@ -138,45 +150,12 @@ async fn strm_nfo_and_uploaded_image_stay_in_the_internal_item_folder() {
         })),
     )
     .await;
-    assert_eq!(
-        status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        String::from_utf8_lossy(&body)
-    );
-
-    let nfo = internal_item_dir.join("movie.nfo");
-    let text = std::fs::read_to_string(&nfo).expect("internal NFO");
-    assert!(text.contains("<title>Edited Stream Film</title>"), "{text}");
-    assert!(
-        text.contains("<plot>The streamed film has a fresh overview.</plot>"),
-        "{text}"
-    );
-    assert!(text.contains(r#"<setting enabled="true" />"#), "{text}");
-
-    // Neither the movie-folder path nor either file-adjacent STRM spelling is
-    // a destination for the NFO.
-    assert!(!movie_dir.join("movie.nfo").exists());
-    assert!(!movie_dir.join("Streamed Film (2002).strm.nfo").exists());
-    assert!(!strm.with_extension("nfo").exists());
-    let adjacent_nfos: Vec<_> = std::fs::read_dir(&movie_dir)
-        .expect("movie dir")
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            entry
-                .path()
-                .extension()
-                .and_then(|extension| extension.to_str())
-                .is_some_and(|extension| extension.eq_ignore_ascii_case("nfo"))
-        })
-        .collect();
-    assert!(adjacent_nfos.is_empty(), "NFO sidecar was created");
 
     let png = concat!(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/",
         "x8AAwMCAO+/mUkAAAAASUVORK5CYII=",
     );
-    let (status, body) = call_raw(
+    let (image_status, image_body) = call_raw(
         &router,
         "POST",
         &format!("/Items/{id}/Images/Primary"),
@@ -185,13 +164,10 @@ async fn strm_nfo_and_uploaded_image_stay_in_the_internal_item_folder() {
         png,
     )
     .await;
-    assert_eq!(
-        status,
-        StatusCode::NO_CONTENT,
-        "{}",
-        String::from_utf8_lossy(&body)
-    );
-    assert!(internal_item_dir.join("poster.png").is_file());
+    let nfo = internal_item_dir.join("movie.nfo");
+    let nfo_text = std::fs::read_to_string(&nfo);
+    let poster = internal_item_dir.join("poster.png");
+    let poster_exists = poster.is_file();
     let adjacent_images: Vec<_> = std::fs::read_dir(&movie_dir)
         .expect("movie dir")
         .filter_map(Result::ok)
@@ -207,7 +183,53 @@ async fn strm_nfo_and_uploaded_image_stay_in_the_internal_item_folder() {
                 })
         })
         .collect();
+    let adjacent_nfos: Vec<_> = std::fs::read_dir(&movie_dir)
+        .expect("movie dir")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("nfo"))
+        })
+        .collect();
+    std::fs::set_permissions(&movie_dir, std::fs::Permissions::from_mode(original_mode))
+        .expect("restore media folder permissions");
+
+    assert_eq!(
+        nfo_status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&nfo_body)
+    );
+    assert_eq!(
+        image_status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        String::from_utf8_lossy(&image_body)
+    );
+    let text = nfo_text.expect("internal NFO");
+    assert!(text.contains("<title>Edited Stream Film</title>"), "{text}");
+    assert!(
+        text.contains("<plot>The streamed film has a fresh overview.</plot>"),
+        "{text}"
+    );
+    assert!(text.contains(r#"<setting enabled="true" />"#), "{text}");
+    assert!(
+        text.contains(&format!("<poster>{}</poster>", poster.display())),
+        "the internal poster is referenced by the NFO: {text}"
+    );
+    assert!(
+        poster_exists,
+        "uploaded image stays in the internal item folder"
+    );
+    assert!(adjacent_nfos.is_empty(), "NFO sidecar was created");
     assert!(adjacent_images.is_empty(), "image escaped internal storage");
+    assert_eq!(
+        std::fs::read_to_string(&strm).expect("STRM remains unchanged"),
+        strm_contents
+    );
 }
 
 /// Boots the server on `root`, adds `movies` as a library that saves NFOs,

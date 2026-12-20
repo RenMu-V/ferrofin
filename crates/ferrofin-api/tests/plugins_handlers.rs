@@ -5,7 +5,10 @@
 //! recorded manager call or response body. Authentication always succeeds via the
 //! `authed_state_with_plugins` helper, so a route reaches its handler.
 
-use std::{collections::HashMap, sync::{Arc, Mutex}};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -142,13 +145,21 @@ impl PluginManager for RecordingPlugins {
         if id != known_id() && self.extra_plugin(id).is_none() {
             return Err(Self::not_found(id));
         }
-        Ok(self.private_data.lock().expect("private data lock").get(&id).cloned())
+        Ok(self
+            .private_data
+            .lock()
+            .expect("private data lock")
+            .get(&id)
+            .cloned())
     }
     async fn set_plugin_private_data(&self, id: Uuid, data: Vec<u8>) -> Result<(), ServiceError> {
         if id != known_id() && self.extra_plugin(id).is_none() {
             return Err(Self::not_found(id));
         }
-        self.private_data.lock().expect("private data lock").insert(id, data);
+        self.private_data
+            .lock()
+            .expect("private data lock")
+            .insert(id, data);
         Ok(())
     }
     async fn plugin_image(&self, id: Uuid) -> Result<Option<PluginImage>, ServiceError> {
@@ -283,9 +294,9 @@ async fn update_configuration_validates_json() {
 async fn http_origin_grants_are_admin_only_and_never_return_tokens() {
     let fake = Arc::new(RecordingPlugins::default());
     let uri = format!("/Plugins/{}/HttpOrigins", known_id());
-    let put = router(fake.clone())
+    let post = router(fake.clone())
         .oneshot(authed(
-            "PUT",
+            "POST",
             &uri,
             Body::from(serde_json::json!({
                 "Origins": [{"Origin": "https://API.Example:443", "CredentialIds": ["metatube"]}],
@@ -294,38 +305,57 @@ async fn http_origin_grants_are_admin_only_and_never_return_tokens() {
             }).to_string()),
         ))
         .await
-        .expect("PUT response");
-    assert_eq!(put.status(), StatusCode::OK);
-    let saved = body_string(put).await;
+        .expect("POST response");
+    assert_eq!(post.status(), StatusCode::OK);
+    let saved = body_string(post).await;
     assert!(saved.contains("https://api.example"), "{saved}");
     assert!(saved.contains("metatube"), "{saved}");
     assert!(saved.contains("RestartRequired"), "{saved}");
     assert!(!saved.contains("top-secret"), "secret leaked: {saved}");
 
     let private: serde_json::Value = serde_json::from_slice(
-        fake.private_data.lock().expect("private data").get(&known_id()).expect("saved data"),
-    ).expect("private JSON");
-    assert_eq!(private["httpCredentials"]["metatube"]["token"], "top-secret");
+        fake.private_data
+            .lock()
+            .expect("private data")
+            .get(&known_id())
+            .expect("saved data"),
+    )
+    .expect("private JSON");
+    assert_eq!(
+        private["httpCredentials"]["metatube"]["token"],
+        "top-secret"
+    );
 
     // Omitting Token preserves it only because the exact id+origin binding is unchanged.
     let preserve = router(fake.clone())
         .oneshot(authed(
             "PUT",
             &uri,
-            Body::from(serde_json::json!({
-                "Origins": [{"Origin": "https://api.example", "CredentialIds": ["metatube"]}],
-                "Credentials": [{"Id": "metatube", "Origin": "https://api.example"}],
-                "ClearCredentials": []
-            }).to_string()),
+            Body::from(
+                serde_json::json!({
+                    "Origins": [{"Origin": "https://api.example", "CredentialIds": ["metatube"]}],
+                    "Credentials": [{"Id": "metatube", "Origin": "https://api.example"}],
+                    "ClearCredentials": []
+                })
+                .to_string(),
+            ),
         ))
         .await
         .expect("preserve response");
     assert_eq!(preserve.status(), StatusCode::OK);
     assert!(!body_string(preserve).await.contains("top-secret"));
     let private: serde_json::Value = serde_json::from_slice(
-        fake.private_data.lock().expect("private data").get(&known_id()).expect("saved data"),
-    ).expect("private JSON");
-    assert_eq!(private["httpCredentials"]["metatube"]["token"], "top-secret");
+        fake.private_data
+            .lock()
+            .expect("private data")
+            .get(&known_id())
+            .expect("saved data"),
+    )
+    .expect("private JSON");
+    assert_eq!(
+        private["httpCredentials"]["metatube"]["token"],
+        "top-secret"
+    );
 
     let get = router(fake.clone())
         .oneshot(authed("GET", &uri, Body::empty()))
@@ -340,38 +370,61 @@ async fn http_origin_grants_are_admin_only_and_never_return_tokens() {
         .oneshot(authed(
             "PUT",
             &uri,
-            Body::from(serde_json::json!({
-                "Origins": [{"Origin": "https://api.example", "CredentialIds": []}],
-                "Credentials": [],
-                "ClearCredentials": ["metatube"]
-            }).to_string()),
+            Body::from(
+                serde_json::json!({
+                    "Origins": [{"Origin": "https://api.example", "CredentialIds": []}],
+                    "Credentials": [],
+                    "ClearCredentials": ["metatube"]
+                })
+                .to_string(),
+            ),
         ))
         .await
         .expect("clear response");
     assert_eq!(clear.status(), StatusCode::OK);
     let private: serde_json::Value = serde_json::from_slice(
-        fake.private_data.lock().expect("private data").get(&known_id()).expect("saved data"),
-    ).expect("private JSON");
+        fake.private_data
+            .lock()
+            .expect("private data")
+            .get(&known_id())
+            .expect("saved data"),
+    )
+    .expect("private JSON");
     assert_eq!(private["httpCredentials"], serde_json::json!({}));
 }
 
 #[tokio::test]
 async fn http_origin_grants_reject_wildcards_http_and_unbound_credentials() {
     for (origin, ids, credentials) in [
-        ("https://*.example.com", Vec::<&str>::new(), Vec::<serde_json::Value>::new()),
-        ("http://api.example", Vec::<&str>::new(), Vec::<serde_json::Value>::new()),
-        ("https://api.example", vec!["id"], Vec::<serde_json::Value>::new()),
+        (
+            "https://*.example.com",
+            Vec::<&str>::new(),
+            Vec::<serde_json::Value>::new(),
+        ),
+        (
+            "http://api.example",
+            Vec::<&str>::new(),
+            Vec::<serde_json::Value>::new(),
+        ),
+        (
+            "https://api.example",
+            vec!["id"],
+            Vec::<serde_json::Value>::new(),
+        ),
     ] {
         let fake = Arc::new(RecordingPlugins::default());
         let response = router(fake)
             .oneshot(authed(
                 "PUT",
                 &format!("/Plugins/{}/HttpOrigins", known_id()),
-                Body::from(serde_json::json!({
-                    "Origins": [{"Origin": origin, "CredentialIds": ids}],
-                    "Credentials": credentials,
-                    "ClearCredentials": []
-                }).to_string()),
+                Body::from(
+                    serde_json::json!({
+                        "Origins": [{"Origin": origin, "CredentialIds": ids}],
+                        "Credentials": credentials,
+                        "ClearCredentials": []
+                    })
+                    .to_string(),
+                ),
             ))
             .await
             .expect("response");
@@ -383,7 +436,11 @@ async fn http_origin_grants_reject_wildcards_http_and_unbound_credentials() {
 async fn http_origin_grant_reads_and_writes_require_admin() {
     let fake = Arc::new(RecordingPlugins::default());
     let uri = format!("/Plugins/{}/HttpOrigins", known_id());
-    for (method, body) in [("GET", Body::empty()), ("PUT", Body::from("{}"))] {
+    for (method, body) in [
+        ("GET", Body::empty()),
+        ("PUT", Body::from("{}")),
+        ("POST", Body::from("{}")),
+    ] {
         let response = user_router(fake.clone())
             .oneshot(authed(method, &uri, body))
             .await

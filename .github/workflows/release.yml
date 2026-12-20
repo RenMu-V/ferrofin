@@ -527,6 +527,34 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  javauto-plugin:
+    if: github.event_name == 'push' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-rc.')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067
+        with:
+          toolchain: 1.100.1
+          targets: wasm32-wasip2
+      - name: test and build JavautoOrganizer
+        run: |
+          set -eu
+          manifest=plugins/ferrofin-javautoorganizer-wasm/Cargo.toml
+          cargo test --locked --manifest-path "$manifest"
+          cargo build --release --locked --manifest-path "$manifest" --target wasm32-wasip2
+          version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' plugins/ferrofin-javautoorganizer-wasm/Cargo.toml | sed -n '1p')
+          install -D -m 0644 plugins/ferrofin-javautoorganizer-wasm/target/wasm32-wasip2/release/ferrofin_javautoorganizer_wasm.wasm "dist/ferrofin-javautoorganizer-${version}.wasm"
+          sha256sum "dist/ferrofin-javautoorganizer-${version}.wasm" > dist/SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ferrofin-javauto-plugin
+          path: dist/*
+          if-no-files-found: error
+
   # ── every archive and package the Release attaches, through `cargo audit bin` ──
   # The files as published (the .deb's binary included), each of which must carry its
   # cargo-auditable record. A vulnerable experimental binary blocks the release too: none
@@ -544,7 +572,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: ferrofin-*
+          pattern: '*'
           path: dist
           merge-multiple: true
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
@@ -571,8 +599,8 @@ jobs:
       !cancelled() && github.event_name == 'push' && startsWith(github.ref_name, 'v') &&
       !contains(github.ref_name, '-rc.') &&
       needs.docker-image.result == 'success' && needs.binaries.result == 'success' &&
-      needs.audit-binaries.result == 'success'
-    needs: [docker-image, binaries, audit-binaries]
+      needs.audit-binaries.result == 'success' && needs.javauto-plugin.result == 'success'
+    needs: [docker-image, binaries, audit-binaries, javauto-plugin]
     runs-on: ubuntu-latest
     permissions:
       contents: write # creates the Release
@@ -589,7 +617,7 @@ jobs:
           OUTPUT: release_notes.md
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          pattern: ferrofin-*
+          pattern: '*'
           path: dist
           merge-multiple: true
       - name: create the GitHub Release as a draft

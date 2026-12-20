@@ -8,8 +8,8 @@ use std::io::Read as _;
 use std::path::Path;
 use std::sync::Arc;
 
-use tracing::debug;
 use serde::Deserialize;
+use tracing::debug;
 use uuid::Uuid;
 
 use ferrofin_model::data::BaseItemKind;
@@ -165,9 +165,9 @@ fn canonical_http_origin(raw: &str, require_https: bool) -> Result<String, Strin
 fn valid_http_credential_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
-        && id.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
-        })
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 /// Merge admin-approved origins from `{private_data_dir}/{plugin_uuid}/private.json`
@@ -179,9 +179,7 @@ pub(crate) fn merge_private_http_policy(
     plugin_id: Uuid,
 ) -> Result<EgressPolicy, String> {
     let private = if let Some(directory) = private_data_dir {
-        let path = directory
-            .join(plugin_id.to_string())
-            .join("private.json");
+        let path = directory.join(plugin_id.to_string()).join("private.json");
         match std::fs::read(path) {
             Ok(bytes) => serde_json::from_slice::<PrivateHttpData>(&bytes)
                 .map_err(|_| "invalid private HTTP origin data")?,
@@ -319,7 +317,9 @@ impl EgressPolicy {
     #[must_use]
     pub fn claims_origin(&self, url: &reqwest::Url) -> bool {
         let origin = url.origin().ascii_serialization();
-        self.origins.as_ref().is_some_and(|origins| origins.contains_key(&origin))
+        self.origins
+            .as_ref()
+            .is_some_and(|origins| origins.contains_key(&origin))
             || self.artwork_origin_history.contains(&origin)
     }
 
@@ -424,7 +424,10 @@ pub struct GuestHttp {
 
 impl std::fmt::Debug for GuestHttp {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("GuestHttp").field("has_fixture", &self.fixture.is_some()).finish_non_exhaustive()
+        formatter
+            .debug_struct("GuestHttp")
+            .field("has_fixture", &self.fixture.is_some())
+            .finish_non_exhaustive()
     }
 }
 
@@ -1987,9 +1990,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use super::{
-        EgressPolicy, GuestHttp, http_fetch, http_post_json, merge_private_http_policy,
-    };
+    use super::{EgressPolicy, GuestHttp, http_fetch, http_post_json, merge_private_http_policy};
     use crate::bindings::types::HttpRequest;
     use uuid::Uuid;
 
@@ -2054,19 +2055,34 @@ mod tests {
             credential_ids: vec![],
         }])
         .unwrap();
-        let policy = merge_private_http_policy(static_policy, Some(directory.path()), plugin).unwrap();
+        let policy =
+            merge_private_http_policy(static_policy, Some(directory.path()), plugin).unwrap();
         policy
-            .check_origin(&reqwest::Url::parse("https://api.example/post").unwrap(), Some("metatube"))
+            .check_origin(
+                &reqwest::Url::parse("https://api.example/post").unwrap(),
+                Some("metatube"),
+            )
             .expect("approved credential binding");
         policy
-            .check_origin(&reqwest::Url::parse("https://static.example/lookup").unwrap(), None)
+            .check_origin(
+                &reqwest::Url::parse("https://static.example/lookup").unwrap(),
+                None,
+            )
             .expect("static guest declaration remains active");
         let revoked = reqwest::Url::parse("https://revoked.example/post").unwrap();
         assert!(policy.claims_origin(&revoked));
-        assert!(policy.check_origin(&revoked, None).is_err(), "history is not egress");
-        assert!(policy
-            .check_origin(&reqwest::Url::parse("https://api.example:444/post").unwrap(), Some("metatube"))
-            .is_err());
+        assert!(
+            policy.check_origin(&revoked, None).is_err(),
+            "history is not egress"
+        );
+        assert!(
+            policy
+                .check_origin(
+                    &reqwest::Url::parse("https://api.example:444/post").unwrap(),
+                    Some("metatube")
+                )
+                .is_err()
+        );
 
         std::fs::write(
             private_dir.join("private.json"),
@@ -2099,7 +2115,9 @@ mod tests {
                 }
                 request.extend_from_slice(&chunk[..count]);
                 let text = String::from_utf8_lossy(&request);
-                let Some(header_end) = text.find("\r\n\r\n") else { continue };
+                let Some(header_end) = text.find("\r\n\r\n") else {
+                    continue;
+                };
                 let content_length = text[..header_end]
                     .lines()
                     .find_map(|line| {
@@ -2115,7 +2133,10 @@ mod tests {
             }
             let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
             assert!(request.starts_with("post / "), "{request}");
-            assert!(request.contains("content-type: application/json"), "{request}");
+            assert!(
+                request.contains("content-type: application/json"),
+                "{request}"
+            );
             assert!(!request.contains("authorization:"), "{request}");
             assert!(request.ends_with("{}"), "{request}");
             stream
@@ -2138,32 +2159,36 @@ mod tests {
         assert_eq!(response.body, b"ok");
         server.join().unwrap();
 
-        assert!(http_post_json(
-            &client,
-            "test",
-            1,
-            true,
-            &policy,
-            Duration::from_secs(3),
-            "http://127.0.0.1:9/".into(),
-            None,
-            b"{}".to_vec(),
-        )
-        .unwrap_err()
-        .contains("body exceeds"));
-        assert!(http_post_json(
-            &client,
-            "test",
-            1024,
-            true,
-            &policy,
-            Duration::from_secs(3),
-            "http://127.0.0.1:9/".into(),
-            None,
-            b"{}".to_vec(),
-        )
-        .unwrap_err()
-        .contains("undeclared HTTP origin"));
+        assert!(
+            http_post_json(
+                &client,
+                "test",
+                1,
+                true,
+                &policy,
+                Duration::from_secs(3),
+                "http://127.0.0.1:9/".into(),
+                None,
+                b"{}".to_vec(),
+            )
+            .unwrap_err()
+            .contains("body exceeds")
+        );
+        assert!(
+            http_post_json(
+                &client,
+                "test",
+                1024,
+                true,
+                &policy,
+                Duration::from_secs(3),
+                "http://127.0.0.1:9/".into(),
+                None,
+                b"{}".to_vec(),
+            )
+            .unwrap_err()
+            .contains("undeclared HTTP origin")
+        );
     }
 
     #[test]

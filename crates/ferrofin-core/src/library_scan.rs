@@ -47,6 +47,7 @@ use ferrofin_naming::video::video_resolver;
 use ferrofin_providers::library_options::fetcher_names;
 use ferrofin_providers::local_images::{
     file_date_modified, first_of_each_singular_type, local_image_infos, merge_local_images,
+    own_art_dir,
 };
 #[cfg(test)]
 use ferrofin_providers::metadata_merge::audio_sort_name;
@@ -57,8 +58,9 @@ use ferrofin_providers::metadata_merge::{
 };
 use ferrofin_providers::provider_manager::{is_shared_album_artwork, parse_ymd};
 use ferrofin_providers::{
-    EpisodeLocalImageProvider, FsDirectoryService, ImageItem, ImageItemKind, LocalImageProvider,
-    RemoteImage, TmdbClient, TmdbDetails, TmdbImage, TmdbKind,
+    EpisodeLocalImageProvider, FsDirectoryService, ImageItem, ImageItemKind,
+    InternalMetadataFolderImageProvider, LocalImageProvider, RemoteImage, TmdbClient, TmdbDetails,
+    TmdbImage, TmdbKind,
 };
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::filesystem::FileSystem;
@@ -96,6 +98,9 @@ struct ArtworkCache {
     /// reads ([`discover_local_images`]); `None` lists each item's folders
     /// afresh.
     dirs: Option<Arc<DirectoryCache>>,
+    /// The per-item artwork root, also searched for internally stored local
+    /// images. Remote image providers and image uploads already publish here.
+    metadata_dir: Option<DirectoryPath>,
     /// Series item id → its stored `DisplayOrder` (raw; empty when it has
     /// none), read once per pass for its seasons and episodes.
     display_orders: HashMap<String, String>,
@@ -211,17 +216,28 @@ struct ArtworkCache {
 
 impl ArtworkCache {
     /// [`discover_local_images`] over the run's listings, or over listings
-    /// of its own when the run has none, with a season's series folder from
-    /// [`series_folders`](Self::series_folders).
+    /// of its own when the run has none, plus its internal item-art folder,
+    /// with a season's series folder from [`series_folders`](Self::series_folders).
     fn discover_local_images(&self, entity: &BaseItemEntity) -> Vec<ItemImageInfo> {
         let series_folder = entity
             .series_id
             .as_ref()
             .and_then(|id| self.series_folders.get(id))
             .and_then(Option::as_deref);
+        let metadata_root = self.metadata_dir.as_ref().map(DirectoryPath::resolve);
         match &self.dirs {
-            Some(dirs) => discover_local_images(entity, series_folder, dirs.as_ref()),
-            None => discover_local_images(entity, series_folder, &FsDirectoryService::new()),
+            Some(dirs) => discover_local_images_with_internal(
+                entity,
+                series_folder,
+                dirs.as_ref(),
+                metadata_root.as_deref(),
+            ),
+            None => discover_local_images_with_internal(
+                entity,
+                series_folder,
+                &FsDirectoryService::new(),
+                metadata_root.as_deref(),
+            ),
         }
     }
 }
@@ -1887,7 +1903,11 @@ impl<'a> ProbePipeline<'a> {
     /// only its target (`FFProbeVideoInfo`: `!item.IsShortcut ||
     /// EnableRemoteContentProbe`), so its probe is dropped here — and with
     /// `remote` the item instead probes the target the file names.
-    fn with_remote_content_probe(mut self, remote: bool) -> Self {
+    fn with_remote_content_probe(
+        mut self,
+        remote: bool,
+        local_roots: &[std::path::PathBuf],
+    ) -> Self {
         for (index, item) in self.planned.iter().enumerate() {
             let Some(path) = item.entity.path.as_deref().filter(|p| shortcut::is_strm(p)) else {
                 continue;
@@ -1895,11 +1915,11 @@ impl<'a> ProbePipeline<'a> {
             if self.eligible.get(index).copied().flatten().is_none() {
                 continue;
             }
-            // Blocking, but only a remote-probe refresh (one playback) reads here.
-            let target = remote
-                .then(|| std::fs::read_to_string(path).ok())
-                .flatten()
-                .and_then(|contents| shortcut::remote_target(&contents));
+            let contents = std::fs::read_to_string(path).ok();
+            let target = contents.as_deref().and_then(|contents| {
+                shortcut::local_target(contents, local_roots)
+                    .or_else(|| remote.then(|| shortcut::remote_target(contents)).flatten())
+            });
             match target {
                 Some(target) => {
                     self.shortcuts.insert(index, target);
@@ -3461,7 +3481,11 @@ fn lyrics_changed(
 /// NFO a webhook drops in after the plan pass listed the folder is read in
 /// this scan, as upstream's `GetXmlFile` → `IDirectoryService.GetFile`
 /// stats a path it has not seen exist (it memoises only files it found).
-fn nfo_file(entity: &BaseItemEntity, policy: FetcherPolicy<'_>) -> Option<LocalMetadataFile> {
+fn nfo_file(
+    entity: &BaseItemEntity,
+    policy: FetcherPolicy<'_>,
+    metadata_root: Option<&Path>,
+) -> Option<LocalMetadataFile> {
     if item_type_lookup::kind_from_type_name(&entity.type_) == Some(BaseItemKind::Playlist) {
         // A playlist folder's `PlaylistXmlProvider` monitors its
         // `playlist.xml` (`BaseXmlProvider.HasChanged`). A playlist file's
@@ -3495,7 +3519,7 @@ fn nfo_file(entity: &BaseItemEntity, policy: FetcherPolicy<'_>) -> Option<LocalM
         return None;
     }
     let kind = nfo_kind_of(&entity.type_)?;
-    nfo_groups(entity, kind)
+    nfo_groups_with_internal(entity, kind, metadata_root)
         .into_iter()
         .filter_map(|(_, candidates)| {
             candidates.into_iter().find_map(|candidate| {
@@ -4793,6 +4817,7 @@ pub struct LibraryScanner {
     /// which is what lets the web client choose direct play (and the transcoder
     /// build its arguments). Absent in unit tests, which don't need ffmpeg.
     media_encoder: Option<Arc<dyn MediaEncoder>>,
+    strm_local_roots: Vec<std::path::PathBuf>,
     /// Where probed streams are stored (paired with `media_encoder`).
     media_streams: Option<Arc<dyn MediaStreamRepository>>,
     /// How many ffprobe processes the scan keeps in flight
@@ -5151,6 +5176,7 @@ impl LibraryScanner {
             persistence,
             id_derivation: item_type_lookup::IdDerivation::LegacyLowercase,
             media_encoder: None,
+            strm_local_roots: Vec::new(),
             media_streams: None,
             probe_concurrency: default_probe_concurrency(),
             probe_slots: Arc::new(tokio::sync::Semaphore::new(default_probe_concurrency())),
@@ -5825,6 +5851,13 @@ impl LibraryScanner {
         self.media_encoder = Some(media_encoder);
         self.media_streams = Some(media_streams);
         self.chapters = Some(chapters);
+        self
+    }
+
+    /// Enables automatic probing of local shortcut media within these roots.
+    #[must_use]
+    pub fn with_strm_local_roots(mut self, roots: Vec<std::path::PathBuf>) -> Self {
+        self.strm_local_roots = roots;
         self
     }
 
@@ -9129,7 +9162,7 @@ impl LibraryScanner {
         {
             state.art_cache.album_gains.entry(album).or_insert(gain);
         }
-        Self::apply_shortcut(&mut entity, plan.probe).await;
+        Self::apply_shortcut(&mut entity, plan.probe, &self.strm_local_roots).await;
         // "Identify → Apply" (`POST /Items/RemoteSearch/Apply`): the chosen
         // result rides on the options of the items the refresh covers.
         // `ApplySearchResult` (`MetadataService.cs:272-293`) hands a season or
@@ -10674,6 +10707,7 @@ impl LibraryScanner {
         // small (clippy's `large_futures` ceiling is the tripwire).
         let mut art_cache = Box::new(ArtworkCache {
             dirs: run.dirs.cloned(),
+            metadata_dir: self.metadata_dir.clone(),
             series_tvdb: tvdb_cache(tvdb_duration),
             episode_tvdb_still: tvdb_cache(tvdb_duration),
             ..ArtworkCache::default()
@@ -12196,7 +12230,7 @@ impl LibraryScanner {
             planned,
             self.probe_concurrency,
         )
-        .with_remote_content_probe(options.enable_remote_content_probe)
+        .with_remote_content_probe(options.enable_remote_content_probe, &self.strm_local_roots)
         .sharing(Arc::clone(&self.probe_slots))
         .with_fanout(self.scan_fanout.clone())
     }
@@ -12249,6 +12283,7 @@ impl LibraryScanner {
             is_virtual_item: row.is_virtual_item,
             is_locked: row.is_locked,
         });
+        let metadata_root = self.metadata_dir.as_ref().map(DirectoryPath::resolve);
         let facts = Self::file_facts(
             item,
             entity,
@@ -12256,6 +12291,7 @@ impl LibraryScanner {
             links,
             refresh.externals.as_ref(),
             policy,
+            metadata_root.as_deref(),
         );
         let backfill = stored.is_some_and(|row| self.wants_backfill(row, policy));
         let mut plan = crate::refresh_plan::plan_item_refresh(
@@ -12295,6 +12331,7 @@ impl LibraryScanner {
         links: Option<&StoredItemLinks>,
         externals: Option<&ExternalProbeSeam>,
         policy: FetcherPolicy<'_>,
+        metadata_root: Option<&Path>,
     ) -> FileFacts {
         let data = crate::item_data::parse_data(entity.data.as_deref());
         let probe = match probe_request(entity) {
@@ -12322,7 +12359,7 @@ impl LibraryScanner {
             timestamp_unprobed: matches!(probe, ProbeKind::Video { .. })
                 && externals.is_some()
                 && timestamp_unprobed(stored),
-            local_metadata: nfo_file(entity, policy),
+            local_metadata: nfo_file(entity, policy, metadata_root),
             supports_cumulative_run_time: matches!(
                 kind,
                 Some(BaseItemKind::MusicAlbum | BaseItemKind::MusicArtist)
@@ -12433,7 +12470,11 @@ impl LibraryScanner {
     /// `IsShortcut`, `ProbeProvider.FetchShortcutInfo` `ShortcutPath`), written
     /// into its `Data`. The target is read only when the probe runs; a file with
     /// no usable remote line leaves the target the item already had.
-    async fn apply_shortcut(entity: &mut BaseItemEntity, probing: bool) {
+    async fn apply_shortcut(
+        entity: &mut BaseItemEntity,
+        probing: bool,
+        local_roots: &[std::path::PathBuf],
+    ) {
         let Some(path) = entity
             .path
             .clone()
@@ -12444,7 +12485,7 @@ impl LibraryScanner {
             return;
         };
         let mut fields = vec![("IsShortcut", Some(serde_json::json!(true)))];
-        if probing && let Some(target) = shortcut::read_target(&path).await {
+        if let Some(target) = shortcut::read_target(&path, local_roots, probing).await {
             fields.push(("ShortcutPath", Some(serde_json::json!(target))));
         }
         if let Some(data) = crate::item_data::merge_data_fields(entity.data.as_deref(), &fields) {
@@ -12629,9 +12670,14 @@ impl LibraryScanner {
         let Some(kind) = nfo_kind_of(&entity.type_) else {
             return LocalNfo::default();
         };
-        // Providers run in order and the first sidecar that reads wins.
+        let metadata_root = self.metadata_dir.as_ref().map(DirectoryPath::resolve);
+        // The local media NFO and per-item internal NFO are one local reader.
+        // A newer internal export wins over an older media copy, while a
+        // newer user-managed sidecar remains authoritative.
         let mut found = None;
-        'groups: for (source, candidates) in nfo_groups(entity, kind) {
+        'groups: for (source, candidates) in
+            nfo_groups_with_internal(entity, kind, metadata_root.as_deref())
+        {
             for cand in candidates {
                 // `new StreamReader(fs, Encoding.UTF8)`: BOM-aware and lossy, so
                 // a Latin-1 or UTF-16 NFO still reads.
@@ -14917,7 +14963,10 @@ impl LibraryScanner {
                     entity,
                     &mut images,
                     policy,
-                    art_cache.item_provider_ids.get(&entity.id).map_or(&[], Vec::as_slice),
+                    art_cache
+                        .item_provider_ids
+                        .get(&entity.id)
+                        .map_or(&[], Vec::as_slice),
                 );
                 cut_short |= cancel.unless_cancelled(dynamic).await.is_none();
             } else {
@@ -15201,7 +15250,10 @@ impl LibraryScanner {
                         entity,
                         images,
                         selected,
-                        cache.item_provider_ids.get(&entity.id).map_or(&[], Vec::as_slice),
+                        cache
+                            .item_provider_ids
+                            .get(&entity.id)
+                            .map_or(&[], Vec::as_slice),
                     )
                     .await;
                 }
@@ -15534,15 +15586,21 @@ impl LibraryScanner {
         sources.sort_by_key(|p| policy.image_order(&lookup.kind, p.name()));
         for provider in sources {
             let mut declared = std::collections::HashSet::new();
-            let wanted: Vec<_> = provider.supported_image_types().into_iter()
+            let wanted: Vec<_> = provider
+                .supported_image_types()
+                .into_iter()
                 .filter(|kind| declared.insert(*kind))
                 .flat_map(|kind| {
-                    let count = images.iter().filter(|image| image.image_type == kind).count();
+                    let count = images
+                        .iter()
+                        .filter(|image| image.image_type == kind)
+                        .count();
                     let remaining = preferences.limit(kind).saturating_sub(count).min(32);
-                    (policy.replace_images || existing_art_file(&item_dir, &art_stem(entity, kind)).is_none())
-                        .then(|| std::iter::repeat_n(kind, remaining))
-                        .into_iter()
-                        .flatten()
+                    (policy.replace_images
+                        || existing_art_file(&item_dir, &art_stem(entity, kind)).is_none())
+                    .then(|| std::iter::repeat_n(kind, remaining))
+                    .into_iter()
+                    .flatten()
                 })
                 .collect();
             if wanted.is_empty() {
@@ -15563,7 +15621,10 @@ impl LibraryScanner {
             };
             for (kind, bytes) in contributed {
                 if !wanted.contains(&kind)
-                    || images.iter().filter(|image| image.image_type == kind).count()
+                    || images
+                        .iter()
+                        .filter(|image| image.image_type == kind)
+                        .count()
                         >= preferences.limit(kind)
                 {
                     continue;
@@ -15584,14 +15645,19 @@ impl LibraryScanner {
                 };
                 let download = ferrofin_providers::ArtworkDownload {
                     bytes,
-                    content_type: ferrofin_model::net::mime_types::get_mime_type(
-                        &format!("image.{ext}"),
-                    ).to_owned(),
+                    content_type: ferrofin_model::net::mime_types::get_mime_type(&format!(
+                        "image.{ext}"
+                    ))
+                    .to_owned(),
                     content_length: None,
                 };
-                match off_runtime(|| artwork::write_acquired_image(&item_dir, &lookup.kind, kind, &download)) {
+                match off_runtime(|| {
+                    artwork::write_acquired_image(&item_dir, &lookup.kind, kind, &download)
+                }) {
                     Ok(image) => images.push(image),
-                    Err(err) => tracing::warn!(%err, item_id = %entity.id, "failed to write plugin artwork"),
+                    Err(err) => {
+                        tracing::warn!(%err, item_id = %entity.id, "failed to write plugin artwork")
+                    }
                 }
             }
         }
@@ -23473,6 +23539,55 @@ fn nfo_groups(
     groups
 }
 
+/// Adds the NFO saved in the item's internal artwork folder to the same local
+/// reader. The newer copy wins, with the established media-side candidate
+/// order retained on ties.
+fn nfo_groups_with_internal(
+    entity: &BaseItemEntity,
+    kind: ferrofin_providers::xbmc::item::NfoItemKind,
+    metadata_root: Option<&Path>,
+) -> Vec<(NfoSource, Vec<PathBuf>)> {
+    let mut groups = nfo_groups(entity, kind);
+    let Some(root) = metadata_root else {
+        return groups;
+    };
+    let Ok(id) = Uuid::parse_str(&entity.id) else {
+        return groups;
+    };
+    let Some((_, candidates)) = groups.first_mut() else {
+        return groups;
+    };
+    let Some(file_name) = candidates.first().and_then(|path| path.file_name()) else {
+        return groups;
+    };
+    let internal = own_art_dir(root, id).join(file_name);
+    let sidecar_modified = candidates.iter().find_map(|path| {
+        let metadata = std::fs::metadata(path).ok()?;
+        metadata
+            .is_file()
+            .then(|| metadata.modified().ok())
+            .flatten()
+    });
+    let internal_modified = std::fs::metadata(&internal)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .and_then(|metadata| metadata.modified().ok());
+    let internal_is_newest = match (internal_modified, sidecar_modified) {
+        (Some(internal), Some(sidecar)) => internal > sidecar,
+        (Some(_), None) => true,
+        _ => false,
+    };
+    if candidates.contains(&internal) {
+        return groups;
+    }
+    if internal_is_newest {
+        candidates.insert(0, internal);
+    } else {
+        candidates.push(internal);
+    }
+    groups
+}
+
 /// `MovieNfoSaver.GetMovieSavePaths` (`MovieNfoSaver.cs:47-69`), which
 /// `BaseVideoNfoProvider.GetXmlFile` reads for a movie, a video and a music
 /// video alike, in order: a DVD's `VIDEO_TS/VIDEO_TS.nfo`; `movie.nfo` — a
@@ -26658,6 +26773,15 @@ fn discover_local_images<D: ferrofin_providers::DirectoryService>(
     series_folder: Option<&str>,
     dir: &D,
 ) -> Vec<ItemImageInfo> {
+    discover_local_images_with_internal(entity, series_folder, dir, None)
+}
+
+fn discover_local_images_with_internal<D: ferrofin_providers::DirectoryService>(
+    entity: &BaseItemEntity,
+    series_folder: Option<&str>,
+    dir: &D,
+    metadata_root: Option<&Path>,
+) -> Vec<ItemImageInfo> {
     let item = if image_item_kind(&entity.type_) == ImageItemKind::Season {
         Some(season_image_item(entity, series_folder))
     } else {
@@ -26666,13 +26790,24 @@ fn discover_local_images<D: ferrofin_providers::DirectoryService>(
     let Some(item) = item else {
         return Vec::new();
     };
-    first_of_each_singular_type(local_image_infos(if item.kind == ImageItemKind::Episode {
+    let mut found = if item.kind == ImageItemKind::Episode {
         EpisodeLocalImageProvider::get_images(&item, dir)
     } else if LocalImageProvider::supports(&item) {
         LocalImageProvider::get_images(&item, dir)
     } else {
         Vec::new()
-    }))
+    };
+    if InternalMetadataFolderImageProvider::supports(&item)
+        && let (Some(root), Ok(id)) = (metadata_root, Uuid::parse_str(&entity.id))
+    {
+        let internal = own_art_dir(root, id);
+        found.extend(InternalMetadataFolderImageProvider::get_images(
+            &item,
+            &internal.to_string_lossy(),
+            dir,
+        ));
+    }
+    first_of_each_singular_type(local_image_infos(found))
 }
 
 /// The item as the local image providers see it: its kind, name, path,
@@ -29247,6 +29382,7 @@ mod tests {
     #[allow(clippy::too_many_lines)]
     #[test]
     fn nfo_candidates_match_jellyfin_search_order() {
+        use ferrofin_model::entities::ImageType;
         use ferrofin_providers::xbmc::item::NfoItemKind;
         let at = |path: &str, is_folder: bool, data: Option<&str>, mixed: bool| {
             ferrofin_db::entities::base_items::BaseItemEntity {
@@ -29362,6 +29498,38 @@ mod tests {
                 super::NfoSource::SeriesSeason,
                 paths(&["/tv/Series/Season 01/tvshow.nfo", "/tv/Series/tvshow.nfo"])
             )
+        );
+
+        // A stream shortcut's internal NFO is under the same per-item folder
+        // as its artwork. It participates in the NFO mtime trigger and reader.
+        let tmp = tempfile::tempdir().unwrap();
+        let id = Uuid::parse_str("01234567-89ab-cdef-0123-456789abcdef").unwrap();
+        let root = tmp.path().join("library");
+        let mut stream = at("/media/Heat.strm", false, None, false);
+        stream.id = id.simple().to_string();
+        stream.type_ = "MediaBrowser.Controller.Entities.Movies.Movie".into();
+        let internal = super::own_art_dir(&root, id).join("movie.nfo");
+        std::fs::create_dir_all(internal.parent().unwrap()).unwrap();
+        std::fs::write(&internal, "<movie><title>Heat</title></movie>").unwrap();
+        let groups = super::nfo_groups_with_internal(&stream, NfoItemKind::Movie, Some(&root));
+        assert_eq!(groups[0].1.first(), Some(&internal));
+        assert!(super::nfo_file(&stream, super::FetcherPolicy::default(), Some(&root)).is_some());
+
+        // Local images beside the shortcut remain available as input, while
+        // conventional images in the item's internal folder are adopted too.
+        let internal_poster = super::own_art_dir(&root, id).join("poster.png");
+        std::fs::write(&internal_poster, b"image").unwrap();
+        let images = super::discover_local_images_with_internal(
+            &stream,
+            None,
+            &super::FsDirectoryService::new(),
+            Some(&root),
+        );
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].image_type, ImageType::Primary);
+        assert_eq!(
+            images[0].path,
+            internal_poster.to_string_lossy().into_owned()
         );
     }
 
@@ -43451,7 +43619,10 @@ mod tests {
                 true
             }
             fn supported_image_types(&self) -> Vec<ferrofin_model::entities::ImageType> {
-                vec![ferrofin_model::entities::ImageType::Primary, ferrofin_model::entities::ImageType::Backdrop]
+                vec![
+                    ferrofin_model::entities::ImageType::Primary,
+                    ferrofin_model::entities::ImageType::Backdrop,
+                ]
             }
             async fn lookup(
                 &self,
