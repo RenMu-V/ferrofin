@@ -16154,6 +16154,10 @@ impl LibraryScanner {
                     let Some(image_type) = parse_art_file_stem(&path) else {
                         continue;
                     };
+                    let path_text = path.to_string_lossy();
+                    if images.iter().any(|image| image.path == path_text.as_ref()) {
+                        continue;
+                    }
                     let multiple =
                         matches!(image_type, ImageType::Backdrop | ImageType::Screenshot);
                     if !multiple
@@ -16163,7 +16167,7 @@ impl LibraryScanner {
                     }
                     here.insert(image_type);
                     images.push(ItemImageInfo {
-                        path: path.to_string_lossy().into_owned(),
+                        path: path_text.into_owned(),
                         image_type,
                         date_modified: file_date_modified(&path),
                         width: 0,
