@@ -274,6 +274,11 @@ criteria = "safe-to-deploy"
 version = "0.10.1"
 criteria = "safe-to-deploy"
 
+[[exemptions.core_maths]]
+version = "0.1.1"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
 [[exemptions.cpp_demangle]]
 version = "0.5.1"
 criteria = "safe-to-deploy"
@@ -285,6 +290,71 @@ criteria = "safe-to-deploy"
 [[exemptions.cpufeatures]]
 version = "0.2.17"
 criteria = "safe-to-deploy"
+
+[[exemptions.cranelift-assembler-x64]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-assembler-x64-meta]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-bforest]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-bitset]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-codegen]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-codegen-meta]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-codegen-shared]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-control]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-entity]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-frontend]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-isle]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-native]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.cranelift-srcgen]]
+version = "0.137.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
 
 [[exemptions.crc]]
 version = "3.4.0"
@@ -490,6 +560,11 @@ criteria = "safe-to-deploy"
 version = "0.12.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.fontdue]]
+version = "0.9.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
 [[exemptions.form_urlencoded]]
 version = "1.2.3"
 criteria = "safe-to-deploy"
@@ -552,6 +627,11 @@ notes = "2026-11-20: new to the workspace with openidconnect 4.1.0, the Single S
 [[exemptions.h2]]
 version = "0.4.20"
 criteria = "safe-to-deploy"
+
+[[exemptions.hashbrown]]
+version = "0.15.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
 
 [[exemptions.hashbrown]]
 version = "0.16.1"
@@ -1190,6 +1270,16 @@ criteria = "safe-to-deploy"
 version = "0.14.4"
 criteria = "safe-to-deploy"
 
+[[exemptions.pulley-interpreter]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.pulley-macros]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
 [[exemptions.pxfm]]
 version = "0.1.30"
 criteria = "safe-to-deploy"
@@ -1700,6 +1790,11 @@ criteria = "safe-to-deploy"
 version = "0.3.23"
 criteria = "safe-to-deploy"
 
+[[exemptions.ttf-parser]]
+version = "0.25.1"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
 [[exemptions.tungstenite]]
 version = "0.29.0"
 criteria = "safe-to-deploy"
@@ -1799,6 +1894,76 @@ criteria = "safe-to-deploy"
 [[exemptions.wasm-streams]]
 version = "0.5.0"
 criteria = "safe-to-deploy"
+
+[[exemptions.wasmtime]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-environ]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-component-macro]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-component-util]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-core]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-cranelift]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-fiber]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-jit-debug]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-jit-icache-coherence]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-unwinder]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-versioned-export-macros]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-internal-wit-bindgen]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-wasi]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
+
+[[exemptions.wasmtime-wasi-io]]
+version = "50.0.5"
+criteria = "safe-to-deploy"
+notes = "2026-12-20: required by the Wasmtime 50.0.5 security upgrade or Javauto artwork support; no imported audit covers this exact version yet; replace with upstream audit when available."
 
 [[exemptions.web-sys]]
 version = "0.3.107"
