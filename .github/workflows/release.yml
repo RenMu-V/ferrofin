@@ -13,9 +13,8 @@ name: Release
 # branch (feature releases) or on main (patch releases of the version already out) — it
 # requires green CI on the commit, derives the next version from Conventional
 # Commits, and pushes the tag; the tag push then re-triggers this workflow to
-# build and publish. Requires the RELEASE_TOKEN secret: a PAT with
-# contents:write, because tags pushed with the default GITHUB_TOKEN do NOT
-# trigger workflows.
+# build and publish. Without a RELEASE_TOKEN PAT, explicitly dispatch the tag
+# build because tags pushed with GITHUB_TOKEN do not trigger push workflows.
 on:
   push:
     tags: ["v*.*.*", "chart-v*.*.*"]
@@ -79,16 +78,16 @@ jobs:
     needs: release-advisories
     runs-on: ubuntu-latest
     permissions:
-      contents: read # the tag push uses RELEASE_TOKEN, not GITHUB_TOKEN
-      actions: read # the gate lists CI runs with `gh run list`
+      contents: write
+      actions: write
     steps:
-      # This checkout deliberately keeps RELEASE_TOKEN in the git config: the
+      # This checkout deliberately keeps the release token in the git config: the
       # last step pushes the release tag with it. Nothing else in this job
       # uploads artifacts, so the token cannot leak through one.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5 # zizmor: ignore[artipacked]
         with:
           fetch-depth: 0 # full history + tags to derive the bump from commits
-          token: ${{ secrets.RELEASE_TOKEN }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
       - name: require green CI on this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -104,6 +103,8 @@ jobs:
       - name: derive next version and push the tag
         env:
           FORCE_VERSION: ${{ inputs.force_version }}
+          HAVE_RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN != '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           git config user.email "ci@mangoleafstudios.com"
@@ -112,13 +113,16 @@ jobs:
           echo "Releasing ${NEW} (tagging ${GITHUB_SHA})"
           git tag -a "$NEW" -m "release $NEW"
           git push origin "$NEW"
+          if [ "$HAVE_RELEASE_TOKEN" != true ]; then
+            gh workflow run "$GITHUB_WORKFLOW" --ref "$NEW"
+          fi
 
   # ── server image → GHCR (+ Docker Hub when its secrets are configured) ──
   # One leg per platform, each on a runner of that architecture, so nothing is emulated. A leg
   # builds the Dockerfile, audits the binary, pushes the image by digest (no tag yet) and
   # boots what it pushed. docker-image, below, tags the two digests once both legs passed.
   docker-image-arch:
-    if: github.event_name == 'push' && startsWith(github.ref_name, 'v')
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     strategy:
       fail-fast: false # one tag's run shows what is wrong on each platform
       matrix:
@@ -209,7 +213,7 @@ jobs:
           docker exec smoke test -s /usr/share/doc/ferrofin/THIRD-PARTY-NOTICES.txt \
             || { echo "the image ships no third-party notices"; exit 1; }
           docker rm -f smoke
-      # Upgrade check: a populated install of the PREVIOUS release and of v1.0.0, the oldest,
+      # Upgrade check: a populated install of the PREVIOUS and oldest available releases
       # must keep its user data under this one. v1.0.0 shipped with a modified released
       # migration and locked every existing install out; a fresh-database boot cannot see that,
       # this can. Each start release adopts a synthetic Jellyfin 10.11.8 fixture built here
@@ -225,15 +229,19 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           set -eu
-          prev=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName')
+          releases=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
+            --jq '[.[] | .tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))]')
+          prev=$(jq -r '.[0] // ""' <<< "$releases")
           if [ -z "$prev" ]; then echo "no previous release to upgrade from"; exit 0; fi
           img="ghcr.io/$GITHUB_REPOSITORY"
           echo "previous release: $prev"
           starts="--from $img:$prev"
-          [ "$prev" = v1.0.0 ] || starts="$starts --from $img:v1.0.0"
+          oldest=$(jq -r '.[-1]' <<< "$releases")
+          [ "$prev" = "$oldest" ] || starts="$starts --from $img:$oldest"
           # The image build's cache is not needed again; the fixture and three images are.
           docker builder prune --all --force >/dev/null
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-pil python3-icu
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get install -y --no-install-recommends python3-pil python3-icu
           python3 gates/adoption/synthetic.py build --fixtures "$RUNNER_TEMP/adoption" --only jellyfin-10.11.8
           # shellcheck disable=SC2086 # starts is a list of --from arguments
           python3 gates/adoption/synthetic.py upgrade --fixtures "$RUNNER_TEMP/adoption" \
@@ -257,7 +265,7 @@ jobs:
   # Tags the two platforms' digests as one image: :vX.Y.Z, and :latest for a final release.
   # Skipped when a leg of docker-image-arch failed, so no tag exists unless both passed.
   docker-image:
-    if: github.event_name == 'push' && startsWith(github.ref_name, 'v')
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     needs: [docker-image-arch]
     runs-on: ubuntu-latest
     permissions:
@@ -308,7 +316,7 @@ jobs:
   # so CI is the test environment) and a failure here never blocks the release;
   # audit-binaries failing on one of their binaries does.
   binaries:
-    if: github.event_name == 'push' && startsWith(github.ref_name, 'v')
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     strategy:
       fail-fast: false
       matrix:
@@ -361,7 +369,9 @@ jobs:
       # Windows images already). Its x86-64 SIMD is assembled with nasm, which the script
       # makes a hard requirement; aarch64 uses Neon intrinsics.
       - if: contains(matrix.target, 'linux')
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake nasm
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get install -y --no-install-recommends cmake nasm
       - if: matrix.target == 'x86_64-pc-windows-msvc'
         shell: bash
         run: |
@@ -530,7 +540,7 @@ jobs:
           if-no-files-found: error
 
   javauto-plugin:
-    if: github.event_name == 'push' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-rc.')
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-rc.')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -563,7 +573,7 @@ jobs:
   # is published with a known vulnerability deny.toml has not accepted. A job of its own,
   # so the tool it installs never runs beside github-release's contents: write.
   audit-binaries:
-    if: github.event_name == 'push' && startsWith(github.ref_name, 'v')
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     needs: binaries
     runs-on: ubuntu-latest
     permissions:
@@ -598,7 +608,7 @@ jobs:
   #   It stays a draft until the github-release-notes skill writes the real notes and publishes it.
   github-release:
     if: >-
-      !cancelled() && github.event_name == 'push' && startsWith(github.ref_name, 'v') &&
+      !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, 'v') &&
       !contains(github.ref_name, '-rc.') &&
       needs.docker-image.result == 'success' && needs.binaries.result == 'success' &&
       needs.audit-binaries.result == 'success' && needs.javauto-plugin.result == 'success'
@@ -636,7 +646,7 @@ jobs:
     # (docker-image skipped — nothing image-side to wait for). On a vX.Y.Z tag a skipped
     # docker-image means a platform's leg failed and no image was tagged: no chart then.
     if: >-
-      !cancelled() && github.event_name == 'push' &&
+      !cancelled() && github.ref_type == 'tag' &&
       (startsWith(github.ref_name, 'chart-v') ||
        (startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-rc.') &&
         needs.docker-image.result == 'success'))

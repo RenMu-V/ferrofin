@@ -319,10 +319,11 @@ from.
    publishing. Labelling the old commit's results with `MEASURED_BEFORE_TAG=1` is a last resort
    the owner agrees to.
 
-The workflow needs the repository secret `RELEASE_TOKEN`: a fine-grained personal
-access token for this repository with **Contents: read and write**. Tags pushed with the
-default `GITHUB_TOKEN` do not trigger workflows, so without it the tag push publishes
-nothing.
+The workflow uses the built-in `GITHUB_TOKEN` to push the release tag and explicitly
+dispatch its build. The release job requires **Contents: read and write** and
+**Actions: read and write**. Optionally configure `RELEASE_TOKEN`, a fine-grained
+personal access token with **Contents: read and write**, to trigger the build from
+the tag push instead. Both paths require successful CI on the tagged commit.
 
 ## Cutting a release candidate `vX.Y.Z-rc.N`
 
