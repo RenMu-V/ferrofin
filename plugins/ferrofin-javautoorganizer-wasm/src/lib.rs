@@ -675,10 +675,43 @@ impl<T: Transport> Engine<T> {
         }
         let mut translated = None;
         if let Some((endpoint, credential)) = openai_endpoint(config) {
-            let request = json!({ "model": if config.openai_model.trim().is_empty() { "gpt-4o-mini" } else { config.openai_model.trim() }, "temperature": 0.2, "messages": [{"role": "system", "content": "Translate nonempty title, overview, studio, series and genres into Simplified Chinese. Preserve the catalog number, facts and genre count. Return only JSON with the same keys. Do not invent values for empty fields."}, {"role": "user", "content": payload.to_string()}] });
+            let mut request = json!({ "model": if config.openai_model.trim().is_empty() { "gpt-4o-mini" } else { config.openai_model.trim() }, "temperature": 0.2, "messages": [{"role": "system", "content": "Translate nonempty title, overview, studio, series and genres into Simplified Chinese. Preserve the catalog number, facts and genre count. Return only JSON with the same keys. Do not invent values for empty fields."}, {"role": "user", "content": payload.to_string()}] });
             if let Ok(body) = serde_json::to_vec(&request) {
                 if let Ok(response) = self.transport.post_json(&endpoint, credential, &body) {
-                    if (200..300).contains(&response.status) { translated = parse_openai_content(&response.body); }
+                    if (200..300).contains(&response.status) {
+                        translated = parse_openai_content(&response.body);
+                    } else if response.status == 400 && requires_tool_choice(&response.body) {
+                        request["tools"] = json!([{
+                            "type": "function",
+                            "function": {
+                                "name": "translate_metadata",
+                                "description": "Return the supplied metadata translated into Simplified Chinese without inventing empty fields.",
+                                "parameters": {
+                                    "type": "object",
+                                    "properties": {
+                                        "title": {"type": "string"},
+                                        "overview": {"type": "string"},
+                                        "studio": {"type": "string"},
+                                        "series": {"type": "string"},
+                                        "genres": {"type": "array", "items": {"type": "string"}}
+                                    },
+                                    "required": ["title", "overview", "studio", "series", "genres"],
+                                    "additionalProperties": false
+                                }
+                            }
+                        }]);
+                        request["tool_choice"] = json!({
+                            "type": "function",
+                            "function": {"name": "translate_metadata"}
+                        });
+                        if let Ok(body) = serde_json::to_vec(&request) {
+                            if let Ok(response) = self.transport.post_json(&endpoint, credential, &body) {
+                                if (200..300).contains(&response.status) {
+                                    translated = parse_openai_content(&response.body);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -771,9 +804,23 @@ fn openai_endpoint(config: &Config) -> Option<(String, Option<&str>)> {
 }
 fn parse_openai_content(body: &[u8]) -> Option<Value> {
     let value: Value = serde_json::from_slice(body).ok()?;
-    let content = value.pointer("/choices/0/message/content")?.as_str()?.trim();
+    let message = value.pointer("/choices/0/message")?;
+    let content = message
+        .get("content")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            message
+                .pointer("/tool_calls/0/function/arguments")
+                .and_then(Value::as_str)
+        })?;
+    let content = content.trim();
     let content = content.strip_prefix("\u{60}\u{60}\u{60}json").or_else(|| content.strip_prefix("\u{60}\u{60}\u{60}")).unwrap_or(content).trim_end_matches('\u{60}').trim();
     serde_json::from_str(content).ok().filter(Value::is_object)
+}
+fn requires_tool_choice(body: &[u8]) -> bool {
+    let error = String::from_utf8_lossy(body).to_ascii_lowercase();
+    error.contains("requires a non-empty 'tools' array")
+        || error.contains("requires a non-empty \"tools\" array")
 }
 fn apply_translation(metadata: &mut CatalogMetadata, value: &Value) -> bool {
     let mut changed = false;

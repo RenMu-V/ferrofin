@@ -15,7 +15,7 @@ for 1.4.0 and earlier predate this format, and 1.4.1's notes sit in the 1.4.0 se
 targets only when the canonical target remains inside an explicitly configured root; without a
 root, local targets remain untrusted and are not followed.
 
-**JavautoOrganizer:** the bundled WASM plugin is version `0.2.1`. Save its settings after upgrading.
+**JavautoOrganizer:** the bundled WASM plugin is version `0.2.2`. Save its settings after upgrading.
 Custom MetaTube or OpenAI-compatible origins and credentials are stored separately from plugin
 settings; the server must restart after an origin or credential change before the new origin is
 used.

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 struct MockTransport {
     get_routes: Vec<(String, Response)>,
     get_errors: Vec<(String, String)>,
-    post_routes: Vec<(String, Response)>,
+    post_routes: RefCell<Vec<(String, Response)>>,
     requests: RefCell<Vec<(String, Option<String>, Vec<u8>)>>,
 }
 
@@ -25,7 +25,7 @@ impl MockTransport {
     }
 
     fn with_post(mut self, needle: &str, status: u16, body: &[u8]) -> Self {
-        self.post_routes.push((needle.into(), Response { status, body: body.to_vec() }));
+        self.post_routes.get_mut().push((needle.into(), Response { status, body: body.to_vec() }));
         self
     }
 }
@@ -43,8 +43,9 @@ impl Transport for MockTransport {
 
     fn post_json(&self, url: &str, credential_id: Option<&str>, body: &[u8]) -> Result<Response, String> {
         self.requests.borrow_mut().push((url.into(), credential_id.map(str::to_owned), body.to_vec()));
-        self.post_routes.iter().find(|(needle, _)| url.contains(needle))
-            .map(|(_, response)| response.clone())
+        let mut routes = self.post_routes.borrow_mut();
+        routes.iter().position(|(needle, _)| url.contains(needle))
+            .map(|index| routes.remove(index).1)
             .ok_or_else(|| "mock route missing".into())
     }
 }
@@ -538,6 +539,39 @@ fn custom_openai_compatible_endpoint_uses_the_custom_origin_credential() {
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].0, "https://translate.example.net:8443/openai/v1/chat/completions");
     assert_eq!(requests[0].1.as_deref(), Some("openai-custom"));
+}
+
+#[test]
+fn tool_only_openai_compatible_endpoint_retries_with_a_translation_tool() {
+    let endpoint = "api.openai.com/v1/chat/completions";
+    let error = br#"{"error":{"message":"The toolcall model requires a non-empty 'tools' array; it can only respond with a tool choice"}}"#;
+    let reply = r#"{"choices":[{"message":{"content":null,"tool_calls":[{"type":"function","function":{"name":"translate_metadata","arguments":"{\"title\":\"中文片名\",\"overview\":\"\",\"studio\":\"\",\"series\":\"\",\"genres\":[]}"}}]}}]}"#;
+    let engine = Engine::new(
+        MockTransport::default()
+            .with_post(endpoint, 400, error)
+            .with_post(endpoint, 200, reply.as_bytes()),
+    );
+    let mut metadata = CatalogMetadata {
+        title: "おはようございます".into(),
+        ..Default::default()
+    };
+    let outcome = engine.translate(
+        &Config {
+            openai_credential_id: "openai".into(),
+            google_translate_fallback: false,
+            ..Default::default()
+        },
+        &mut metadata,
+    );
+    assert!(outcome.translated);
+    assert_eq!(metadata.title, "中文片名");
+    let requests = recorded_requests(&engine);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].1.as_deref(), Some("openai"));
+    assert_eq!(requests[1].1.as_deref(), Some("openai"));
+    let tool_request: Value = serde_json::from_slice(&requests[1].2).unwrap();
+    assert_eq!(tool_request["tool_choice"]["function"]["name"], "translate_metadata");
+    assert_eq!(tool_request["tools"][0]["function"]["name"], "translate_metadata");
 }
 
 #[test]
