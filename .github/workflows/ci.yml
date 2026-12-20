@@ -8,6 +8,7 @@ on:
     # benchmark-report), so no release commit runs CI twice.
     branches: [main, "release/**"]
   pull_request:
+  workflow_dispatch:
 
 permissions: {} # each job grants only what it needs
 
