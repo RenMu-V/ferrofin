@@ -17,6 +17,10 @@ unmaintained = "all"
 unsound = "all"
 yanked = "deny"
 ignore = [
+    # ttf-parser is unmaintained, but RustSec lists no fixed version and fontdue 0.9.5
+    # still depends on it. It only parses the embedded watermark font; remove this when
+    # fontdue replaces it with a maintained parser.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: no safe upgrade exists; fontdue 0.9.5 still depends on it for watermark rendering" },
     # A proc-macro lofty (tag and lyrics reading) builds with; every 0.25 release, 0.25.5
     # included, depends on it. Not a vulnerability, and no code of it ships in the binary.
     { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained proc-macro of lofty 0.25, no fixed release" },
