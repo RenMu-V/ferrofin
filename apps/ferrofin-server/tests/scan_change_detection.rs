@@ -2680,9 +2680,8 @@ async fn movie_metadata_survives_provider_outage(h: &Harness) {
     assert_eq!(image.status(), reqwest::StatusCode::OK);
     assert!(!image.bytes().await.expect("poster body").is_empty());
 
-    // Jellyfin's ItemRefreshController sets RemoveOldMetadata when replacing
-    // metadata. Combined with ReplaceAllImages, MetadataService calls
-    // RemoveImages BEFORE fetching, so an outage leaves the cached poster gone.
+    // A failed full refresh keeps the cached poster: a remote provider outage
+    // must not make the existing image disappear.
     let mark = h.mark().await;
     h.post(
         &format!(
@@ -2700,7 +2699,10 @@ async fn movie_metadata_survives_provider_outage(h: &Harness) {
         "still cooling down"
     );
     let after_removal = h.item(&alpha).await;
-    assert!(after_removal["ImageTags"]["Primary"].is_null());
+    assert_eq!(
+        after_removal["ImageTags"]["Primary"], before["ImageTags"]["Primary"],
+        "failed replacement must preserve the existing poster"
+    );
     assert_eq!(after_removal["Overview"], before["Overview"]);
     assert_eq!(after_removal["People"], before["People"]);
 }
