@@ -245,14 +245,15 @@ fn every_editable_setting_saves_what_a_hand_written_line_holds() {
             }
             (_, SettingKind::CountOrAuto) => json!(2),
             // As `sample`, unquoted.
-            (_, SettingKind::Text | SettingKind::Secret | SettingKind::Choice) => {
+            (
+                _,
+                SettingKind::Text | SettingKind::Secret | SettingKind::Path | SettingKind::Choice,
+            ) => {
                 json!(sample(spec).trim_matches('"'))
             }
             (_, SettingKind::Url) => json!("http://sample.invalid"),
+            (_, SettingKind::PathList) => serde_json::from_str(&sample(spec)).expect("a path list"),
             (_, SettingKind::NumberList) => json!([0.5, 1.0]),
-            (_, SettingKind::Path | SettingKind::PathList) => {
-                panic!("{}: no editable row holds paths", spec.key)
-            }
         };
         let data = DataDir::new(&[]);
         let keys = saved(&data, &env, &[(spec.key, value)])
@@ -269,8 +270,7 @@ fn every_editable_setting_saves_what_a_hand_written_line_holds() {
     assert!(seen > 30, "only {seen} editable rows");
 }
 
-/// No editable row holds paths yet; the kinds convert all the same, so a row
-/// that becomes editable needs no change here.
+/// Path kinds convert to TOML regardless of whether any path rows are editable.
 #[test]
 fn path_kinds_convert_to_toml() {
     assert_eq!(
