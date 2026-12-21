@@ -15080,14 +15080,18 @@ impl LibraryScanner {
         // `ValidateImages`' set: an image full refresh adds the art dir and
         // the kept images only after its fetch, so they are added here.
         let local_changed = judge_local_images
-            && (removed || {
-                let mut local = images.clone();
-                if fetch == ImageFetch::All {
-                    self.append_art_dir_images(entity, &mut local);
-                    keep_stored_images(&mut local, keepable, &self.virtual_paths);
-                }
-                image_files_changed(&local, stored)
-            });
+            && (removed
+                || (remove_existing
+                    && fetch == ImageFetch::All
+                    && stored.is_some_and(|images| !images.is_empty()))
+                || {
+                    let mut local = images.clone();
+                    if fetch == ImageFetch::All {
+                        self.append_art_dir_images(entity, &mut local);
+                        keep_stored_images(&mut local, keepable, &self.virtual_paths);
+                    }
+                    image_files_changed(&local, stored)
+                });
         // The NFO's artwork URLs, before any image provider runs.
         // TODO(parity, open work item — gl-1818): an album's or an artist's
         // are not saved. Un-defer path: save them in the music pass, before
