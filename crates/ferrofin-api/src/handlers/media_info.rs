@@ -984,9 +984,14 @@ fn direct_stream_url_from_stream(
     stream: &ferrofin_model::dlna::StreamInfo,
     token: Option<&str>,
 ) -> Option<String> {
-    stream
-        .is_direct_stream()
-        .then(|| stream.to_url(None, token, None))
+    if !stream.is_direct_stream() {
+        return None;
+    }
+    let url = stream.to_url(None, token, None);
+    Some(
+        url.replacen("/videos/", "/Videos/", 1)
+            .replacen("/audio/", "/Audio/", 1),
+    )
 }
 
 /// `MediaInfoHelper.SetDeviceSpecificData`'s choice of negotiation: an audio
@@ -2395,8 +2400,8 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::video(DlnaProfileType::Video, "videos")]
-    #[case::audio(DlnaProfileType::Audio, "audio")]
+        #[case::video(DlnaProfileType::Video, "Videos")]
+        #[case::audio(DlnaProfileType::Audio, "Audio")]
     fn direct_stream_url_is_static_for_direct_play_and_direct_stream(
         #[case] media_type: DlnaProfileType,
         #[case] route: &str,
