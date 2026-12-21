@@ -2353,7 +2353,7 @@ mod tests {
                     );
                     if let Some(url) = &source.direct_stream_url {
                         assert!(url.contains("Static=true"), "{url}");
-                        assert!(url.contains("/videos/"), "{url}");
+                        assert!(url.contains("/Videos/"), "{url}");
                     }
                     let url = source.transcoding_url.as_deref().unwrap_or_default();
                     assert_eq!(

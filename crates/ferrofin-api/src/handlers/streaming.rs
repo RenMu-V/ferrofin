@@ -919,30 +919,30 @@ mod remote_static_tests {
             .await
             .expect("bind");
         let url = format!("http://{}/media.mkv", listener.local_addr().expect("addr"));
-        let app = axum::Router::new().route(
-            "/media.mkv",
-            axum::routing::get(|origin_headers: HeaderMap| async move {
-                assert_eq!(origin_headers[header::RANGE], "bytes=2-5");
-                let matches = origin_headers[header::IF_RANGE] == "\"current\"";
-                let mut response = Response::builder()
-                    .status(if matches {
-                        StatusCode::PARTIAL_CONTENT
-                    } else {
-                        StatusCode::OK
-                    })
-                    .header(header::ACCEPT_RANGES, "bytes")
-                    .header(header::ETAG, "\"current\"")
-                    .header(header::LAST_MODIFIED, "Mon, 21 Dec 2026 12:00:00 GMT");
-                if matches {
-                    response = response.header(header::CONTENT_RANGE, "bytes 2-5/10");
-                }
-                response
-                    .body(Body::from(if matches { "2345" } else { "0123456789" }))
-                    .expect("response")
-            }),
-        );
         let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.expect("serve");
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut origin_request = Vec::new();
+            loop {
+                let mut buffer = [0_u8; 4096];
+                let read = stream.read(&mut buffer).await.expect("request");
+                origin_request.extend_from_slice(&buffer[..read]);
+                if origin_request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let origin_request = String::from_utf8_lossy(&origin_request).to_ascii_lowercase();
+            assert!(origin_request.contains("range: bytes=2-5"), "{origin_request}");
+            let matches = origin_request.contains("if-range: \"current\"");
+            let (status, content_range, body) = if matches {
+                ("206 Partial Content", "Content-Range: bytes 2-5/10\r\n", "2345")
+            } else {
+                ("200 OK", "", "0123456789")
+            };
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{content_range}ETag: \"current\"\r\nLast-Modified: Mon, 21 Dec 2026 12:00:00 GMT\r\nConnection: close\r\n\r\n{body}",
+                body.len(),
+            );
+            stream.write_all(response.as_bytes()).await.expect("response");
         });
         let request = Request::builder()
             .header(header::RANGE, "bytes=2-5")
@@ -966,7 +966,7 @@ mod remote_static_tests {
             .await
             .expect("body");
         assert_eq!(body.as_ref(), expected_body.as_bytes());
-        server.abort();
+        server.await.expect("origin response");
     }
 
     /// An origin that accepts one connection, reads the request, then sends
