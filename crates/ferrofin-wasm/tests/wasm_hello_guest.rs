@@ -237,6 +237,7 @@ async fn real_guest_loads_runs_and_reports_rss() {
             kind: "Movie".to_owned(),
             name: "Big Buck Bunny".to_owned(),
             production_year: None,
+            video_dimensions: None,
             path: None,
             provider_ids: vec![("Imdb".to_owned(), "tt1254207".to_owned())],
         })

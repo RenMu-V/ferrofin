@@ -1,8 +1,8 @@
-use crate::{item_number, migrate_config_json, watermark_spec, CatalogMetadata, Config, Engine, Response, Transport};
+use crate::{badges, item_number, migrate_config_json, watermark_spec, CatalogMetadata, Config, Engine, Response, Transport, WatermarkMode};
 
 wit_bindgen::generate!({
     path: "wit/ferrofin-plugin-v0.6.wit",
-    world: "metadata-provider-v2-config-pages",
+    world: "metadata-provider-v2-video-artwork",
 });
 
 use ferrofin::plugin::http;
@@ -36,13 +36,17 @@ impl Guest for JavautoOrganizer {
     }
 
     fn default_config() -> String {
-        r#"{"Enabled":true,"TranslateEnabled":true,"OpenAICredentialId":"","OpenAIBaseUrl":"","OpenAIModel":"gpt-4o-mini","GoogleTranslateFallback":true,"GoogleTranslateBaseUrl":"https://translate.googleapis.com/translate_a/single","MetaTubeEnabled":false,"MetaTubeBaseUrl":"https://metatube","MetaTubeCredentialId":"","MetaTubeProviderFilter":"","MetaTubePreferredProvider":"","WatermarkEnabled":true,"WatermarkText":"无码","WatermarkPosition":"top-left","WatermarkOpacity":0.85,"WatermarkMarginPixels":12,"SourceConfigs":{}}"#.into()
+        r#"{"Enabled":true,"TranslateEnabled":true,"OpenAICredentialId":"","OpenAIBaseUrl":"","OpenAIModel":"gpt-4o-mini","GoogleTranslateFallback":true,"GoogleTranslateBaseUrl":"https://translate.googleapis.com/translate_a/single","MetaTubeEnabled":false,"MetaTubeBaseUrl":"https://metatube","MetaTubeCredentialId":"","MetaTubeProviderFilter":"","MetaTubePreferredProvider":"","WatermarkEnabled":true,"WatermarkMode":"automatic","WatermarkText":"无码","WatermarkThumb":true,"WatermarkCrackModel":true,"WatermarkBadgeTypes":["subtitle","leak","cracked","uncensored","4k","8k"],"WatermarkStyle":"pill_row","WatermarkFont":"rounded","WatermarkCustomGlyphs":"","WatermarkPosition":"top-left","WatermarkOpacity":0.85,"WatermarkMarginPixels":12,"SourceConfigs":{}}"#.into()
     }
 
     fn config_pages() -> Vec<ConfigPage> {
         vec![ConfigPage {
             name: "javauto-organizer.html".into(),
-            content: include_bytes!("../web/javauto-organizer.html").to_vec(),
+            content: include_str!("../web/javauto-organizer.html")
+                .replace("/* badge-preview */", include_str!("../web/badge-preview.js"))
+                .replace("/* badge-layout */ null", badges::LAYOUT)
+                .replace("/* badge-fonts */ null", badges::FONTS)
+                .into_bytes(),
             enable_in_main_menu: false,
         }]
     }
@@ -91,7 +95,14 @@ impl Guest for JavautoOrganizer {
                     "MetaTubeProviderFilter":{"type":"string","maxLength":512},
                     "MetaTubePreferredProvider":{"type":"string","maxLength":64,"pattern":"^[a-zA-Z0-9_-]*$"},
                     "WatermarkEnabled":{"type":"boolean"},
+                    "WatermarkMode":{"enum":["automatic","text",null]},
                     "WatermarkText":{"type":"string","maxLength":64},
+                    "WatermarkThumb":{"type":"boolean"},
+                    "WatermarkCrackModel":{"type":"boolean"},
+                    "WatermarkBadgeTypes":{"type":"array","maxItems":6,"uniqueItems":true,"items":{"enum":["subtitle","leak","cracked","uncensored","4k","8k"]}},
+                    "WatermarkStyle":{"enum":["pill_row","glass","ribbon","capsule","gold","cute_glass"]},
+                    "WatermarkFont":{"enum":["rounded","heavy","serif","sans","gothic","custom"]},
+                    "WatermarkCustomGlyphs":{"type":"string","maxLength":40000},
                     "WatermarkPosition":{"enum":["top-left","top-right","bottom-left","bottom-right","center"]},
                     "WatermarkOpacity":{"type":"number","minimum":0,"maximum":1},
                     "WatermarkMarginPixels":{"type":"integer","minimum":0,"maximum":256},
@@ -163,6 +174,15 @@ impl Guest for JavautoOrganizer {
     }
 
     fn artwork_candidates_v2(context: LookupContext, wanted: Vec<String>, config_json: String) -> Result<Vec<ArtworkCandidate>, String> {
+        Self::artwork_candidates_with_video(context, wanted, config_json, None)
+    }
+
+    fn artwork_candidates_with_video(
+        context: LookupContext,
+        wanted: Vec<String>,
+        config_json: String,
+        video_dimensions: Option<(u32, u32)>,
+    ) -> Result<Vec<ArtworkCandidate>, String> {
         if !matches!(context.item_kind.as_str(), "Movie" | "Video") {
             return Ok(Vec::new());
         }
@@ -172,14 +192,19 @@ impl Guest for JavautoOrganizer {
         let Some(metadata) = Engine::new(HostTransport).scrape(&config, &number)? else { return Ok(Vec::new()); };
         let wants_primary = wanted.is_empty() || wanted.iter().any(|kind| kind.eq_ignore_ascii_case("Primary"));
         let wants_thumb = wanted.is_empty() || wanted.iter().any(|kind| kind.eq_ignore_ascii_case("Thumb"));
-        let processing = image_processing(&config, ImageFit::SmartCrop);
+        let watermark = artwork_watermark(
+            &config,
+            context.filename.as_deref().unwrap_or_default(),
+            &number,
+            video_dimensions,
+        );
         let mut candidates = Vec::new();
         if wants_primary && !metadata.poster_url.is_empty() {
             candidates.push(ArtworkCandidate {
                 id: format!("{number}:primary"), kind: ImageKind::Primary, url: metadata.poster_url.clone(),
                 thumbnail_url: (!metadata.thumb_url.is_empty()).then_some(metadata.thumb_url.clone()),
                 width: None, height: None, language: Some("zh-CN".into()),
-                community_rating: None, vote_count: None, processing: image_processing(&config, ImageFit::RightCrop),
+                community_rating: None, vote_count: None, processing: image_processing(ImageFit::RightCrop, watermark.clone()),
             });
         }
         if wants_thumb {
@@ -188,7 +213,8 @@ impl Guest for JavautoOrganizer {
                 candidates.push(ArtworkCandidate {
                     id: format!("{number}:thumb"), kind: ImageKind::Thumb, url,
                     thumbnail_url: None, width: None, height: None, language: Some("zh-CN".into()),
-                    community_rating: None, vote_count: None, processing,
+                    community_rating: None, vote_count: None,
+                    processing: image_processing(ImageFit::Contain, watermark.filter(|_| config.watermark_thumb)),
                 });
             }
         }
@@ -257,10 +283,38 @@ fn to_metadata_result(number: &str, metadata: CatalogMetadata, language: Option<
     }
 }
 
-fn image_processing(config: &Config, fit: ImageFit) -> Option<ImageProcessingPlan> {
-    let watermark = watermark_spec(config).map(|spec| Watermark {
-        text: spec.text,
-        rgba_overlay: None,
+fn artwork_watermark(
+    config: &Config,
+    filename: &str,
+    number: &str,
+    video_dimensions: Option<(u32, u32)>,
+) -> Option<Watermark> {
+    let spec = watermark_spec(config)?;
+    let (text, rgba_overlay) = match config.effective_watermark_mode() {
+        WatermarkMode::Text => {
+            let text = spec.text.trim();
+            if text.is_empty() || text.len() > 64 || text.chars().any(char::is_control) {
+                return None;
+            }
+            (text.to_owned(), None)
+        }
+        WatermarkMode::Automatic => {
+            let badges = badges::detect(
+                filename,
+                number,
+                video_dimensions,
+                config.watermark_crack_model,
+                &config.watermark_badge_types,
+            );
+            let (width, height, pixels) = badges::render(
+                &badges, config.watermark_style, spec.position, &config.watermark_font, &config.watermark_custom_glyphs,
+            )?;
+            (String::new(), Some(RgbaOverlay { width, height, pixels }))
+        }
+    };
+    Some(Watermark {
+        text,
+        rgba_overlay,
         position: match spec.position {
             crate::WatermarkPosition::TopRight => WatermarkPosition::TopRight,
             crate::WatermarkPosition::BottomLeft => WatermarkPosition::BottomLeft,
@@ -270,7 +324,10 @@ fn image_processing(config: &Config, fit: ImageFit) -> Option<ImageProcessingPla
         },
         opacity: spec.opacity,
         margin_pixels: spec.margin_pixels,
-    });
+    })
+}
+
+fn image_processing(fit: ImageFit, watermark: Option<Watermark>) -> Option<ImageProcessingPlan> {
     Some(ImageProcessingPlan {
         max_width: Some(1600),
         max_height: Some(2400),

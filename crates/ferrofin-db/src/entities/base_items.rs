@@ -210,6 +210,16 @@ pub struct BaseItemEntity {
     pub width: Option<i64>,
 }
 
+impl BaseItemEntity {
+    /// Main video stream dimensions recorded by the media probe.
+    #[must_use]
+    pub fn video_dimensions(&self) -> Option<(u32, u32)> {
+        let width = u32::try_from(self.width?).ok()?;
+        let height = u32::try_from(self.height?).ok()?;
+        (width != 0 && height != 0).then_some((width, height))
+    }
+}
+
 /// A row of the `BaseItemImageInfos` table — one image attached to an item.
 ///
 /// `ImageType` (`ImageInfoImageType`) is stored as an `INTEGER` discriminant

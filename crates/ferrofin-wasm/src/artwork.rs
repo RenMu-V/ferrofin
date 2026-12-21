@@ -126,11 +126,18 @@ impl WasmMetadataProvider {
                 ..Default::default()
             });
             let names: Vec<_> = wanted.iter().map(|kind| format!("{kind:?}")).collect();
+            let video_dimensions = item.video_dimensions;
             let candidates = self
                 .plugin
                 .runtime
                 .metadata_v2(move |instance, store| {
-                    instance.call_artwork_candidates_v2(store, &context, &names, &config)
+                    instance.call_artwork_candidates_v2(
+                        store,
+                        context,
+                        names,
+                        config,
+                        video_dimensions,
+                    )
                 })
                 .await
                 .map_err(ServiceError::backend)?;
@@ -304,20 +311,25 @@ fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String
         }
         let mut overlay = RgbaImage::from_raw(rgba.width, rgba.height, rgba.pixels.clone())
             .ok_or("invalid RGBA overlay pixels")?;
-        let margin = mark.margin_pixels;
-        if u64::from(rgba.width) + 2 * u64::from(margin) > u64::from(w)
-            || u64::from(rgba.height) + 2 * u64::from(margin) > u64::from(h)
-        {
-            return Err("watermark does not fit".into());
+        let mut margin = mark.margin_pixels;
+        if rgba.width + 2 * margin > w || rgba.height + 2 * margin > h {
+            margin = margin.min(w.min(h) / 4);
+            let (available_width, available_height) = (w - 2 * margin, h - 2 * margin);
+            if rgba.width > available_width || rgba.height > available_height {
+                overlay = image::DynamicImage::ImageRgba8(overlay)
+                    .thumbnail(available_width, available_height)
+                    .into_rgba8();
+            }
         }
+        let (overlay_width, overlay_height) = overlay.dimensions();
         let (left, top) = match mark.position {
             Position::TopLeft => (margin, margin),
-            Position::TopRight => (w - rgba.width - margin, margin),
-            Position::BottomLeft => (margin, h - rgba.height - margin),
-            Position::BottomRight => (w - rgba.width - margin, h - rgba.height - margin),
-            Position::Center => ((w - rgba.width) / 2, (h - rgba.height) / 2),
+            Position::TopRight => (w - overlay_width - margin, margin),
+            Position::BottomLeft => (margin, h - overlay_height - margin),
+            Position::BottomRight => (w - overlay_width - margin, h - overlay_height - margin),
+            Position::Center => ((w - overlay_width) / 2, (h - overlay_height) / 2),
         };
-        for (x, y, pixel) in overlay.enumerate_pixels_mut() {
+        for (x, y, pixel) in overlay.enumerate_pixels() {
             let mut foreground = *pixel;
             foreground.0[3] = (f32::from(foreground.0[3]) * mark.opacity).round() as u8;
             image.get_pixel_mut(left + x, top + y).blend(&foreground);
@@ -545,6 +557,29 @@ mod tests {
             .write_to(&mut buffer, image::ImageFormat::Png)
             .unwrap();
         buffer.into_inner()
+    }
+
+    #[test]
+    fn rgba_badge_scales_to_fit_small_artwork() {
+        let mut image = image::RgbaImage::from_pixel(40, 60, image::Rgba([0, 0, 0, 255]));
+        let overlay = image::RgbaImage::from_pixel(160, 80, image::Rgba([200, 0, 0, 255]));
+        let mark = wire::Watermark {
+            text: String::new(),
+            rgba_overlay: Some(wire::RgbaOverlay {
+                width: overlay.width(),
+                height: overlay.height(),
+                pixels: overlay.into_raw(),
+            }),
+            position: wire::WatermarkPosition::BottomRight,
+            opacity: 0.5,
+            margin_pixels: 12,
+        };
+        super::watermark(&mut image, &mark).unwrap();
+        let [red, green, blue, alpha] = image.get_pixel(29, 49).0;
+        assert_eq!([red, green, blue], [100, 0, 0]);
+        assert!(alpha >= 254);
+        assert_eq!(image.get_pixel(29, 50).0, [0, 0, 0, 255]);
+        assert_eq!(image.get_pixel(0, 0).0, [0, 0, 0, 255]);
     }
 
     #[test]

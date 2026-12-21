@@ -261,3 +261,13 @@ world metadata-provider-v2-config-pages {
     export metadata-lookup-v2: func(context: lookup-context, config-json: string) -> result<option<metadata-result>, string>;
     export artwork-candidates-v2: func(context: lookup-context, wanted: list<string>, config-json: string) -> result<list<artwork-candidate>, string>;
 }
+
+/// Adds an optional artwork export while preserving the original config-pages exports.
+world metadata-provider-v2-video-artwork {
+    include metadata-provider-v2-config-pages;
+    use metadata-v2.{lookup-context as video-lookup-context, artwork-candidate as video-artwork-candidate};
+
+    /// The optional tuple contains the main video stream's (width, height) in pixels.
+    export artwork-candidates-with-video: func(context: video-lookup-context, wanted: list<string>,
+        config-json: string, video-dimensions: option<tuple<u32, u32>>) -> result<list<video-artwork-candidate>, string>;
+}

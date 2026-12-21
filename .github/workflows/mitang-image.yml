@@ -1,0 +1,69 @@
+name: Mitang Docker Hub
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mitang-docker-hub
+  cancel-in-progress: false
+
+jobs:
+  javauto-wasm:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@7e38f4b43b4db5c8dd498af069a4f6196df1d067
+        with:
+          toolchain: 1.100.1
+          targets: wasm32-wasip2
+      - name: test and build JavautoOrganizer
+        run: |
+          set -eu
+          manifest=plugins/ferrofin-javautoorganizer-wasm/Cargo.toml
+          cargo test --locked --manifest-path "$manifest"
+          node --test plugins/ferrofin-javautoorganizer-wasm/web/javauto-organizer.test.js
+          cargo build --release --locked --manifest-path "$manifest" --target wasm32-wasip2
+          mkdir -p dist
+          install -m 0644 plugins/ferrofin-javautoorganizer-wasm/target/wasm32-wasip2/release/ferrofin_javautoorganizer_wasm.wasm dist/ferrofin_javautoorganizer.wasm
+          sha256sum dist/ferrofin_javautoorganizer.wasm > dist/SHA256SUMS
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: javautoorganizer-wasm
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  docker-image:
+    needs: javauto-wasm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: build and push the private Mitang image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        with:
+          context: .
+          platforms: linux/amd64
+          outputs: type=image,name=docker.io/${{ secrets.DOCKERHUB_USERNAME }}/ferrofin,push=true
+          tags: |
+            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/ferrofin:mitang
+            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/ferrofin:mitang-${{ github.sha }}
+          build-args: |
+            SERVICE_VERSION=mitang
+            SOURCE_COMMIT=${{ github.sha }}

@@ -266,6 +266,7 @@ fn dynamic_lookup(
         kind: work.kind.type_name().to_owned(),
         name: name.to_owned(),
         production_year: item.production_year.and_then(|y| i32::try_from(y).ok()),
+        video_dimensions: None,
         path: item.path.clone(),
         provider_ids: ids.to_vec(),
     }

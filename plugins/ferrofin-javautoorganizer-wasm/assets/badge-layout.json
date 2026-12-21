@@ -1,0 +1,24 @@
+{
+  "styles": {
+    "pill_row":   { "size": 24, "padX": 16, "padY": 8, "gap": 10, "radius": 40, "border": 0, "shadow": 95 },
+    "cute_glass": { "size": 20, "padX": 11, "padY": 6, "gap":  7, "radius":  8, "border": 2, "shadow": 80 },
+    "ribbon":     { "size": 19, "padX":  0, "padY": 0, "gap":  6, "radius":  0, "border": 2, "shadow": 0 },
+    "glass":      { "size": 20, "padX": 10, "padY": 5, "gap":  7, "radius":  6, "border": 2, "shadow": 110 },
+    "capsule":    { "size": 20, "padX": 10, "padY": 5, "gap":  7, "radius": 40, "border": 0, "shadow": 110 },
+    "gold":       { "size": 20, "padX": 10, "padY": 5, "gap":  7, "radius":  6, "border": 2, "shadow": 110 }
+  },
+  "colors": {
+    "classic": {
+      "subtitle": [220, 38, 38, 235], "leak": [147, 51, 234, 235], "cracked": [229, 57, 53, 240],
+      "uncensored": [245, 158, 11, 235], "4k": [37, 99, 235, 235], "8k": [14, 165, 233, 235]
+    },
+    "pill_row": {
+      "subtitle": [76, 175, 80, 242], "leak": [147, 51, 234, 242], "cracked": [229, 57, 53, 242],
+      "uncensored": [245, 124, 0, 242], "4k": [37, 99, 235, 242], "8k": [2, 132, 199, 242]
+    },
+    "cute_glass": {
+      "subtitle": [16, 185, 129, 200], "leak": [168, 85, 247, 200], "cracked": [244, 63, 94, 200],
+      "uncensored": [249, 115, 22, 200], "4k": [59, 130, 246, 200], "8k": [14, 165, 233, 200]
+    }
+  }
+}

@@ -12970,6 +12970,7 @@ impl LibraryScanner {
             kind: short.to_owned(),
             name: lookup.name(row).unwrap_or_default(),
             production_year: lookup.year(row),
+            video_dimensions: None,
             path: row.path.clone(),
             provider_ids: known_ids.to_vec(),
         };
@@ -15628,6 +15629,7 @@ impl LibraryScanner {
                 .to_owned(),
             name: entity.name.clone().unwrap_or_default(),
             production_year: entity.production_year.and_then(|y| i32::try_from(y).ok()),
+            video_dimensions: entity.video_dimensions(),
             path: entity.path.clone(),
             // The cache already holds this pass's settled ids. On an image-only
             // refresh these are the stored ids. Never resolve a translated title.

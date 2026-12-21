@@ -539,6 +539,8 @@ pub struct DynamicMetadataLookup {
     pub name: String,
     /// Release year, when known.
     pub production_year: Option<i32>,
+    /// Probed (width, height) of the main video stream, when requesting artwork.
+    pub video_dimensions: Option<(u32, u32)>,
     /// Filesystem path, when the item has one.
     pub path: Option<String>,
     /// External ids known so far, as (provider name, id) pairs: the item's

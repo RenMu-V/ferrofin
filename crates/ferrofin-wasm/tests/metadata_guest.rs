@@ -414,7 +414,7 @@ impl ferrofin_wasm::capabilities::GuestHttpFixture for JavautoHttpFixture {
 }
 
 fn javauto_fixture_poster() -> Vec<u8> {
-    let image = image::RgbaImage::from_pixel(512, 800, image::Rgba([12, 20, 32, 255]));
+    let image = image::RgbaImage::from_pixel(1200, 800, image::Rgba([12, 20, 32, 255]));
     let mut png = std::io::Cursor::new(Vec::new());
     image.write_to(&mut png, image::ImageFormat::Png).unwrap();
     png.into_inner()
@@ -489,7 +489,7 @@ async fn real_javautoorganizer_component_uses_host_http_policy_and_processing() 
         host.registered_plugins(),
         private_dir.clone(),
     ));
-    let config = serde_json::json!({
+    let mut config = serde_json::json!({
         "Enabled":true,
         "TranslateEnabled":true,
         "OpenAICredentialId":"openai",
@@ -560,11 +560,16 @@ async fn real_javautoorganizer_component_uses_host_http_policy_and_processing() 
         .await
         .expect("host image downloads");
     assert_eq!(images.len(), 2);
-    for (_, bytes) in &images {
+    for (kind, bytes) in &images {
         let pixels = image::load_from_memory(bytes)
             .expect("processed image")
             .into_rgba8();
-        assert_eq!(pixels.dimensions(), (512, 768));
+        let expected_dimensions = match kind {
+            ImageType::Primary => (540, 800),
+            ImageType::Thumb => (1200, 800),
+            _ => panic!("unexpected artwork kind {kind:?}"),
+        };
+        assert_eq!(pixels.dimensions(), expected_dimensions);
         assert!(
             pixels.enumerate_pixels().any(|(x, y, pixel)| {
                 x < 400 && y < 120 && pixel[0] > 220 && pixel[1] > 220 && pixel[2] > 220
@@ -572,39 +577,74 @@ async fn real_javautoorganizer_component_uses_host_http_policy_and_processing() 
             "the host must apply the Chinese watermark processing plan"
         );
     }
-    let requests = fixture.requests.lock().unwrap();
-    assert!(
-        requests
+    {
+        let requests = fixture.requests.lock().unwrap();
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("/v1/movies/search"))
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("/v1/chat/completions"))
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("/v1/images/primary/"))
+        );
+        assert!(
+            requests
+                .iter()
+                .any(|request| request.contains("/v1/images/thumb/"))
+        );
+        let image_requests = requests
             .iter()
-            .any(|request| request.contains("/v1/movies/search"))
-    );
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.contains("/v1/chat/completions"))
-    );
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.contains("/v1/images/primary/"))
-    );
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.contains("/v1/images/thumb/"))
-    );
-    let image_requests = requests
-        .iter()
-        .filter(|request| request.contains("/v1/images/"))
-        .collect::<Vec<_>>();
-    assert_eq!(image_requests.len(), 2, "one download per selected image");
-    assert!(
-        image_requests
-            .iter()
-            .all(|request| { request.starts_with("GET https://pics.dmm.co.jp/v1/images/") }),
-        "automatic image downloads must use the declared public CDN: {image_requests:?}"
-    );
+            .filter(|request| request.contains("/v1/images/"))
+            .collect::<Vec<_>>();
+        assert_eq!(image_requests.len(), 2, "one download per selected image");
+        assert!(
+            image_requests
+                .iter()
+                .all(|request| { request.starts_with("GET https://pics.dmm.co.jp/v1/images/") }),
+            "automatic image downloads must use the declared public CDN: {image_requests:?}"
+        );
+    }
     assert!(plugin_private_dir.starts_with(root.path()));
+
+    config["WatermarkMode"] = serde_json::json!("automatic");
+    manager
+        .set_plugin_configuration(
+            JAVAUTO_ID.parse().unwrap(),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .await
+        .expect("automatic watermark config accepted");
+    let provider = host.metadata_providers().pop().expect("Javauto provider");
+    let mut lookup = DynamicMetadataLookup {
+        path: Some("/movies/ABP-123-8K.strm".to_owned()),
+        ..lookup
+    };
+    let mut posters = Vec::new();
+    for dimensions in [
+        None,
+        Some((1920, 1080)),
+        Some((2560, 1440)),
+        Some((3840, 1600)),
+        Some((4320, 7680)),
+    ] {
+        lookup.video_dimensions = dimensions;
+        let mut images = provider
+            .images(&lookup, &[ImageType::Primary])
+            .await
+            .expect("resolution-aware artwork call");
+        posters.push(images.pop().expect("resolution-aware poster").1);
+    }
+    assert_eq!(posters[0], posters[1], "1080p adds no resolution badge");
+    assert_ne!(posters[1], posters[2], "2K adds a badge");
+    assert_eq!(posters[2], posters[3], "2K and 4K use the same badge");
+    assert_ne!(posters[3], posters[4], "8K uses a different badge");
 }
 
 async fn assert_api(manager: Arc<FerrofinPluginManager>) {

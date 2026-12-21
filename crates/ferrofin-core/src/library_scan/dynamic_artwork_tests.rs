@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use ferrofin_db::entities::base_items::BaseItemEntity;
 use ferrofin_model::{
     configuration::{ImageOption, LibraryOptions, TypeOptions},
-    entities::ImageType,
+    entities::{ImageType, MediaStreamType},
+    entities_media::MediaStream,
 };
 use ferrofin_traits::{
     error::ServiceError,
@@ -25,6 +26,7 @@ use crate::{
 struct ArtworkRecorder {
     offered: Arc<Mutex<Vec<ImageType>>>,
     provider_ids: Arc<Mutex<Vec<(String, String)>>>,
+    video_dimensions: Mutex<Option<(u32, u32)>>,
     fail: bool,
     png: Vec<u8>,
 }
@@ -57,6 +59,7 @@ impl DynamicMetadataProvider for ArtworkRecorder {
     ) -> Result<Vec<(ImageType, Vec<u8>)>, ServiceError> {
         *self.offered.lock().expect("offered") = wanted.to_vec();
         *self.provider_ids.lock().expect("provider ids") = item.provider_ids.clone();
+        *self.video_dimensions.lock().expect("video dimensions") = item.video_dimensions;
         if self.fail {
             return Err(ServiceError::backend("test image download failure"));
         }
@@ -167,7 +170,15 @@ async fn image_refresh_uses_settled_ids_and_declared_types_with_limits() {
     });
     let scanner = scanner(tmp.path(), Arc::clone(&provider)).await;
     let id = Uuid::new_v4();
-    let entity = item(id);
+    let mut entity = item(id);
+    let mut probe = super::MediaInfo::default();
+    probe.media_source.media_streams.push(MediaStream {
+        stream_type: MediaStreamType::Video,
+        width: Some(2560),
+        height: Some(1440),
+        ..Default::default()
+    });
+    LibraryScanner::apply_probe(&mut entity, Some(&probe), false, FetcherPolicy::default());
     let mut cache = ArtworkCache::default();
     let settled = vec![("MetaTube".to_owned(), "42".to_owned())];
     cache
@@ -207,6 +218,10 @@ async fn image_refresh_uses_settled_ids_and_declared_types_with_limits() {
     assert_eq!(
         *provider.provider_ids.lock().expect("provider ids"),
         settled
+    );
+    assert_eq!(
+        *provider.video_dimensions.lock().expect("video dimensions"),
+        Some((2560, 1440))
     );
     assert_eq!(
         *provider.offered.lock().expect("offered"),

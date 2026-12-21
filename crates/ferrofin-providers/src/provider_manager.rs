@@ -1300,6 +1300,7 @@ impl RemoteSearchProvider for DynamicSearchAdapter {
                         kind: search.kind.clone(),
                         name: search.title.clone().unwrap_or_default(),
                         production_year: search.year,
+                        video_dimensions: None,
                         provider_ids: search.provider_ids.clone(),
                         path: None,
                     },
@@ -4057,6 +4058,7 @@ impl LocalProviderManager {
                 .and_then(|year| i32::try_from(year).ok()),
             path: row.path.clone(),
             provider_ids: ids.to_vec(),
+            video_dimensions: row.video_dimensions(),
         };
         let mut saved = false;
         // One provider at a time, as `ItemImageProvider.RefreshImages`: each
@@ -5117,6 +5119,7 @@ impl LocalProviderManager {
                     .and_then(|year| i32::try_from(year).ok()),
                 path: entity.path.clone(),
                 provider_ids: ids.to_vec(),
+                video_dimensions: entity.video_dimensions(),
             };
             for provider in dynamic_sources.iter().copied().filter(dynamic_allowed) {
                 let mut candidates = match provider
@@ -6183,6 +6186,7 @@ impl ProviderManager for LocalProviderManager {
                         .and_then(|year| i32::try_from(year).ok()),
                     path: entity.path.clone(),
                     provider_ids: self.stored_provider_ids(item_id).await,
+                    video_dimensions: entity.video_dimensions(),
                 };
                 let mut selected = None;
                 for provider in &self.dynamic_image_providers {

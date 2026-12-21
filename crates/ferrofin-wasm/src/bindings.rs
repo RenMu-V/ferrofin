@@ -85,11 +85,22 @@ pub mod metadata_v2 {
         generated_metadata_v2_get_only, metadata_v2_get_only as get_only,
     };
     use wasmtime::Store;
-    use wasmtime::component::{Component, Linker};
+    use wasmtime::component::{Component, Linker, TypedFunc};
 
     type BaseWorld = generated_metadata_v2::MetadataProviderV2;
     type ConfigPagesWorld = generated_metadata_v2_config_pages::MetadataProviderV2ConfigPages;
+    type ConfigPagesIndices =
+        generated_metadata_v2_config_pages::MetadataProviderV2ConfigPagesIndices;
     type GetOnlyWorld = generated_metadata_v2_get_only::MetadataProviderV2;
+    type VideoArtwork = TypedFunc<
+        (
+            metadata_v2::LookupContext,
+            Vec<String>,
+            String,
+            Option<(u32, u32)>,
+        ),
+        (Result<Vec<metadata_v2::ArtworkCandidate>, String>,),
+    >;
 
     enum World {
         Base(BaseWorld),
@@ -100,6 +111,7 @@ pub mod metadata_v2 {
     /// The 0.6 metadata adapter over the supported world shapes.
     pub struct MetadataProviderV2 {
         world: World,
+        video_artwork: Option<VideoArtwork>,
     }
 
     impl MetadataProviderV2 {
@@ -129,11 +141,13 @@ pub mod metadata_v2 {
             match generated_metadata_v2::MetadataProviderV2Pre::new(pre.clone()) {
                 Ok(pre) => pre.instantiate(store).map(|world| Self {
                     world: World::Base(world),
+                    video_artwork: None,
                 }),
                 Err(current_error) => {
                     match generated_metadata_v2_get_only::MetadataProviderV2Pre::new(pre) {
                         Ok(pre) => pre.instantiate(store).map(|world| Self {
                             world: World::GetOnly(world),
+                            video_artwork: None,
                         }),
                         Err(get_only_error) => Err(wasmtime::Error::msg(format!(
                             "component exports neither supported non-UI 0.6 metadata world; \
@@ -153,8 +167,17 @@ pub mod metadata_v2 {
             component: &Component,
             linker: &Linker<HostState>,
         ) -> wasmtime::Result<Self> {
-            ConfigPagesWorld::instantiate(store, component, linker).map(|world| Self {
+            let pre = linker.instantiate_pre(component)?;
+            let indices = ConfigPagesIndices::new(&pre)?;
+            let instance = pre.instantiate(&mut *store)?;
+            let world = indices.load(&mut *store, &instance)?;
+            let video_artwork = instance
+                .get_func(&mut *store, "artwork-candidates-with-video")
+                .map(|function| function.typed(&*store))
+                .transpose()?;
+            Ok(Self {
                 world: World::ConfigPages(world),
+                video_artwork,
             })
         }
 
@@ -382,18 +405,24 @@ pub mod metadata_v2 {
         pub fn call_artwork_candidates_v2(
             &self,
             store: &mut Store<HostState>,
-            context: &metadata_v2::LookupContext,
-            wanted: &Vec<String>,
-            config_json: &String,
+            context: metadata_v2::LookupContext,
+            wanted: Vec<String>,
+            config_json: String,
+            video_dimensions: Option<(u32, u32)>,
         ) -> wasmtime::Result<Result<Vec<metadata_v2::ArtworkCandidate>, String>> {
+            if let Some(function) = &self.video_artwork {
+                let (result,) =
+                    function.call(store, (context, wanted, config_json, video_dimensions))?;
+                return Ok(result);
+            }
             match &self.world {
                 World::Base(world) => {
-                    world.call_artwork_candidates_v2(store, context, wanted, config_json)
+                    world.call_artwork_candidates_v2(store, &context, &wanted, &config_json)
                 }
                 World::ConfigPages(world) => {
-                    let context = context_to_config_pages(context);
+                    let context = context_to_config_pages(&context);
                     world
-                        .call_artwork_candidates_v2(store, &context, wanted, config_json)
+                        .call_artwork_candidates_v2(store, &context, &wanted, &config_json)
                         .map(|result| {
                             result.map(|candidates| {
                                 candidates
@@ -404,9 +433,9 @@ pub mod metadata_v2 {
                         })
                 }
                 World::GetOnly(world) => {
-                    let context = get_only::context(context);
+                    let context = get_only::context(&context);
                     world
-                        .call_artwork_candidates_v2(store, &context, wanted, config_json)
+                        .call_artwork_candidates_v2(store, &context, &wanted, &config_json)
                         .map(|result| {
                             result.map(|candidates| {
                                 candidates.into_iter().map(get_only::artwork).collect()
