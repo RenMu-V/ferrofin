@@ -141,6 +141,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: normalize repository name for OCI
+        id: image-name
+        run: echo "repository=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - name: free runner disk (~25 GB of preinstalled toolchains)
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -181,7 +184,7 @@ jobs:
         id: push
         with:
           context: .
-          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=ghcr.io/${{ steps.image-name.outputs.repository }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
             SERVICE_VERSION=${{ github.ref_name }}
       # Prove the pushed image boots and reports the tag (the registry is private
@@ -189,9 +192,10 @@ jobs:
       - name: boot the pushed image
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
+          IMAGE_REPOSITORY: ${{ steps.image-name.outputs.repository }}
         run: |
           set -eu
-          img="ghcr.io/$GITHUB_REPOSITORY@$DIGEST"
+          img="ghcr.io/$IMAGE_REPOSITORY@$DIGEST"
           docker pull "$img"
           docker run -d --name smoke -p 8096:8096 "$img"
           # The server binds at once and answers 503 to everything but its probes until
@@ -227,13 +231,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ steps.push.outputs.digest }}
+          IMAGE_REPOSITORY: ${{ steps.image-name.outputs.repository }}
         run: |
           set -eu
           releases=$(gh release list --exclude-drafts --exclude-pre-releases --limit 100 --json tagName \
             --jq '[.[] | .tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))]')
           prev=$(jq -r '.[0] // ""' <<< "$releases")
           if [ -z "$prev" ]; then echo "no previous release to upgrade from"; exit 0; fi
-          img="ghcr.io/$GITHUB_REPOSITORY"
+          img="ghcr.io/$IMAGE_REPOSITORY"
           echo "previous release: $prev"
           starts="--from $img:$prev"
           oldest=$(jq -r '.[-1]' <<< "$releases")
@@ -274,6 +279,9 @@ jobs:
       HAVE_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' }}
     steps:
       - uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4
+      - name: normalize repository name for OCI
+        id: image-name
+        run: echo "repository=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4
         with:
           registry: ghcr.io
@@ -289,10 +297,11 @@ jobs:
           DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
           AMD64: ${{ needs.docker-image-arch.outputs.amd64 }}
           ARM64: ${{ needs.docker-image-arch.outputs.arm64 }}
+          IMAGE_REPOSITORY: ${{ steps.image-name.outputs.repository }}
         run: |
           set -eu
           ver="$GITHUB_REF_NAME"
-          src="ghcr.io/$GITHUB_REPOSITORY"
+          src="ghcr.io/$IMAGE_REPOSITORY"
           [ -n "$AMD64" ] && [ -n "$ARM64" ] || { echo "a platform's digest is missing"; exit 1; }
           images="$src"
           [ -n "$DH_USER" ] && images="$images docker.io/$DH_USER/ferrofin"
@@ -669,8 +678,9 @@ jobs:
             chart-v*) VER="${GITHUB_REF_NAME#chart-v}" ;; # chart-only release
             v*)       VER="${GITHUB_REF_NAME#v}" ;;       # app release republishes the chart
           esac
+          repository="${GITHUB_REPOSITORY,,}"
           helm registry login ghcr.io -u "$GITHUB_ACTOR" -p "$GH_TOKEN"
           # Chart version is bare semver (Helm requires it). appVersion keeps the v
           # so the chart's default image.tag (= appVersion) matches the image tag.
           helm package charts/ferrofin --version "$VER" --app-version "v${VER}" --destination /tmp
-          helm push "/tmp/ferrofin-${VER}.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY}/charts"
+          helm push "/tmp/ferrofin-${VER}.tgz" "oci://ghcr.io/${repository}/charts"

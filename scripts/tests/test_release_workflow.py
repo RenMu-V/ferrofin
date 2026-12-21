@@ -56,6 +56,26 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('oldest=$(jq -r', upgrade)
         self.assertNotIn('--from $img:v1.0.0', upgrade)
 
+    def test_oci_image_names_are_lowercase(self):
+        arch_steps = self.workflow['jobs']['docker-image-arch']['steps']
+        normalize_arch = next(step for step in arch_steps if step.get('id') == 'image-name')
+        self.assertIn('${GITHUB_REPOSITORY,,}', normalize_arch['run'])
+        push = next(step for step in arch_steps if step.get('id') == 'push')
+        self.assertIn('steps.image-name.outputs.repository', push['with']['outputs'])
+        boot = next(step for step in arch_steps if step.get('name') == 'boot the pushed image')
+        self.assertEqual(boot['env']['IMAGE_REPOSITORY'], '${{ steps.image-name.outputs.repository }}')
+
+        image_steps = self.workflow['jobs']['docker-image']['steps']
+        normalize_image = next(step for step in image_steps if step.get('id') == 'image-name')
+        self.assertIn('${GITHUB_REPOSITORY,,}', normalize_image['run'])
+        tag = next(step for step in image_steps if step.get('name', '').startswith('tag the image'))
+        self.assertEqual(tag['env']['IMAGE_REPOSITORY'], '${{ steps.image-name.outputs.repository }}')
+        self.assertIn('src="ghcr.io/$IMAGE_REPOSITORY"', tag['run'])
+
+        chart = next(step for step in self.workflow['jobs']['helm-chart']['steps'] if step.get('name') == 'package and push the chart')
+        self.assertIn('repository="${GITHUB_REPOSITORY,,}"', chart['run'])
+        self.assertIn('oci://ghcr.io/${repository}/charts', chart['run'])
+
 
 if __name__ == '__main__':
     unittest.main()
