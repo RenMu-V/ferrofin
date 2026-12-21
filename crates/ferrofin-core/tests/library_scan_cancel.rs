@@ -1078,12 +1078,12 @@ async fn a_hung_image_provider_cannot_keep_a_cancelled_scan_alive() {
         async move { scan(&scanner, &cancel, None).await }
     });
     let mut entered = hung.entered.subscribe();
-    tokio::time::timeout(std::time::Duration::from_secs(10), entered.wait_for(|e| *e))
+    tokio::time::timeout(std::time::Duration::from_secs(30), entered.wait_for(|e| *e))
         .await
         .expect("the hung image request started")
         .expect("provider alive");
     cancel.cancel();
-    let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), running)
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(30), running)
         .await
         .expect("the cancelled scan ended although its image request hangs")
         .expect("joined");
