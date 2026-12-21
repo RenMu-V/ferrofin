@@ -37,7 +37,7 @@ use ferrofin_core::{
     LibraryScanner,
 };
 use ferrofin_db::Database;
-use ferrofin_model::configuration::{LibraryOptions, MediaPathInfo};
+use ferrofin_model::configuration::{LibraryOptions, MediaPathInfo, TypeOptions};
 use ferrofin_model::entities::{CollectionTypeOptions, ImageType};
 use ferrofin_providers::TmdbClient;
 use ferrofin_traits::error::ServiceError;
@@ -52,6 +52,13 @@ use uuid::Uuid;
 /// Builds a one-movie library (media file + a poster beside it) and wires a
 /// scanner over an in-memory database.
 async fn one_movie_library(root: &Path) -> (LibraryScanner, Database) {
+    one_movie_library_with_image_fetchers(root, Vec::new()).await
+}
+
+async fn one_movie_library_with_image_fetchers(
+    root: &Path,
+    image_fetchers: Vec<String>,
+) -> (LibraryScanner, Database) {
     let media = root.join("movies");
     let folder = media.join("Movie 0001 (2020)");
     std::fs::create_dir_all(&folder).expect("fixture dirs");
@@ -65,18 +72,23 @@ async fn one_movie_library(root: &Path) -> (LibraryScanner, Database) {
     let vf: Arc<dyn VirtualFolderManager> = Arc::new(
         FerrofinVirtualFolderManager::new(root.join("views")).with_item_store(persistence.clone()),
     );
-    vf.add_virtual_folder(
-        "Movies",
-        Some(CollectionTypeOptions::movies),
-        &LibraryOptions {
-            path_infos: vec![MediaPathInfo {
-                path: media.to_string_lossy().into_owned(),
-            }],
-            ..LibraryOptions::default()
-        },
-    )
-    .await
-    .expect("add library");
+    let mut options = LibraryOptions {
+        path_infos: vec![MediaPathInfo {
+            path: media.to_string_lossy().into_owned(),
+        }],
+        ..LibraryOptions::default()
+    };
+    if !image_fetchers.is_empty() {
+        options.type_options.push(TypeOptions {
+            type_: Some("Movie".to_owned()),
+            metadata_fetchers: vec!["TheMovieDb".to_owned()],
+            image_fetchers,
+            ..TypeOptions::default()
+        });
+    }
+    vf.add_virtual_folder("Movies", Some(CollectionTypeOptions::movies), &options)
+        .await
+        .expect("add library");
 
     let items: Arc<dyn ItemRepository> = Arc::new(FerrofinItemRepository::new(
         db.clone(),
@@ -527,7 +539,14 @@ async fn overview_and_stamp(db: &Database) -> (Option<String>, Option<String>) {
 /// [`one_movie_library`] with TheMovieDb on a stand-in that edits the movie
 /// at its first request once armed, scanned once (unarmed).
 async fn movie_with_tmdb(root: &Path) -> (LibraryScanner, Database, Arc<EditDuringFetch>) {
-    let (scanner, db) = one_movie_library(root).await;
+    movie_with_tmdb_and_image_fetchers(root, Vec::new()).await
+}
+
+async fn movie_with_tmdb_and_image_fetchers(
+    root: &Path,
+    image_fetchers: Vec<String>,
+) -> (LibraryScanner, Database, Arc<EditDuringFetch>) {
+    let (scanner, db) = one_movie_library_with_image_fetchers(root, image_fetchers).await;
     let lane = Arc::new(EditDuringFetch {
         db: db.clone(),
         runtime: tokio::runtime::Handle::current(),
@@ -836,7 +855,7 @@ impl DynamicMetadataProvider for CancelOnArt {
         true
     }
     fn supported_image_types(&self) -> Vec<ImageType> {
-        vec![ImageType::Primary]
+        vec![ImageType::Backdrop]
     }
     async fn lookup(
         &self,
@@ -871,7 +890,8 @@ async fn date_last_saved(db: &Database) -> Option<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cancel_in_the_artwork_pass_still_saves_an_item_whose_lock_is_free() {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let (scanner, db, lane) = movie_with_tmdb(tmp.path()).await;
+    let (scanner, db, lane) =
+        movie_with_tmdb_and_image_fetchers(tmp.path(), vec!["cancel-on-art".to_owned()]).await;
     let saved = date_last_saved(&db).await;
     let providers = locking_providers(&db).await;
     let cancel = ScanCancel::new();
