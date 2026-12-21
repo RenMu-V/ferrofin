@@ -1,4 +1,4 @@
-name: Mitang Docker Hub
+name: ferrofin Docker Hub
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: mitang-docker-hub
+  group: ferrofin-docker-hub
   cancel-in-progress: false
 
 jobs:
@@ -33,7 +33,7 @@ jobs:
           cargo build --release --locked --manifest-path "$manifest" --target wasm32-wasip2
           mkdir -p dist
           install -m 0644 plugins/ferrofin-javautoorganizer-wasm/target/wasm32-wasip2/release/ferrofin_javautoorganizer_wasm.wasm dist/ferrofin_javautoorganizer.wasm
-          sha256sum dist/ferrofin_javautoorganizer.wasm > dist/SHA256SUMS
+          (cd dist && sha256sum ferrofin_javautoorganizer.wasm > SHA256SUMS)
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: javautoorganizer-wasm
@@ -55,15 +55,15 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: build and push the private Mitang image
+      - name: build and push the ferrofin Docker Hub image
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
         with:
           context: .
           platforms: linux/amd64
           outputs: type=image,name=docker.io/${{ secrets.DOCKERHUB_USERNAME }}/ferrofin,push=true
           tags: |
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/ferrofin:mitang
-            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/ferrofin:mitang-${{ github.sha }}
+            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/ferrofin:latest
+            docker.io/${{ secrets.DOCKERHUB_USERNAME }}/ferrofin:${{ github.sha }}
           build-args: |
-            SERVICE_VERSION=mitang
+            SERVICE_VERSION=self-hosted-${{ github.sha }}
             SOURCE_COMMIT=${{ github.sha }}
