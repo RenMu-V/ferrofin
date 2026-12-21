@@ -14944,6 +14944,10 @@ impl LibraryScanner {
             && self
                 .remove_item_images(entity, stored, dirs.as_deref())
                 .await;
+        if remove_existing && fetch == ImageFetch::All {
+            self.remove_beside_item_images(entity, stored, dirs.as_deref())
+                .await;
+        }
         let remote = fetch != ImageFetch::None;
         let short = entity.type_.rsplit('.').next().unwrap_or(&entity.type_);
         // A photo's own file IS its Primary image (C# `PhotoProvider` sets it
@@ -16161,6 +16165,40 @@ impl LibraryScanner {
             &folders,
             &entity.id,
             beside.as_ref(),
+        );
+        if let Some(dirs) = dirs {
+            for image in stored.iter().filter(|image| !kept.contains(image)) {
+                dirs.invalidate(&image.path);
+            }
+        }
+        removed
+    }
+
+    async fn remove_beside_item_images(
+        &self,
+        entity: &BaseItemEntity,
+        stored: Option<&[ItemImageInfo]>,
+        dirs: Option<&DirectoryCache>,
+    ) -> bool {
+        let (Some(saver), Some(stored)) = (
+            &self.image_saver,
+            stored.filter(|images| !images.is_empty()),
+        ) else {
+            return false;
+        };
+        let beside = saver.beside_art(entity).await.unwrap_or_else(|err| {
+            tracing::warn!(%err, item_id = %entity.id, "could not tell whether the item's art is saved beside it");
+            None
+        });
+        let Some(beside) = beside else {
+            return false;
+        };
+        let mut kept = stored.to_vec();
+        let removed = ferrofin_providers::local_images::remove_images(
+            &mut kept,
+            &[],
+            &entity.id,
+            Some(&beside),
         );
         if let Some(dirs) = dirs {
             for image in stored.iter().filter(|image| !kept.contains(image)) {
