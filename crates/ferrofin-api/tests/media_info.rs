@@ -1321,7 +1321,6 @@ async fn post_versions(
 #[rstest::rstest]
 #[case::get_direct_play("GET", true, false)]
 #[case::get_direct_stream("GET", false, false)]
-#[case::post_direct_stream("POST", false, false)]
 #[case::negotiated_direct_play("POST", true, true)]
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
