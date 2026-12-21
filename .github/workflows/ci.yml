@@ -116,7 +116,7 @@ jobs:
           df -h /
           du -sh target || true # absent when the job failed before building
 
-  # Every workspace test once, split three ways by nextest's hash partitioning, plus the
+  # Every workspace test once, split five ways by nextest's hash partitioning, plus the
   # doctests in partition 1.
   lint-tests:
     if: *not-release-pr
@@ -129,7 +129,7 @@ jobs:
     strategy:
       fail-fast: false # one failing partition must not hide another's result
       matrix:
-        partition: [1, 2, 3] # the nextest step's "/3" is this list's length
+        partition: [1, 2, 3, 4, 5] # the nextest step's "/5" is this list's length
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -168,7 +168,7 @@ jobs:
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11 # zizmor: ignore[cache-poisoning] -- CI publishes no artifact; the cache only speeds up checks
         with:
           version: v0.16.0
-      # No per-partition key: the three partitions build the same thing, so they share one entry.
+      # No per-partition key: the partitions build the same thing, so they share one entry.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2 # zizmor: ignore[cache-poisoning] -- CI publishes no artifact; the cache only speeds up checks
         with:
           save-if: ${{ github.event_name == 'push' }} # PR runs only read (see SCCACHE_GHA_RW_MODE)
@@ -185,7 +185,7 @@ jobs:
       # threads-in-one-process model.
       - env:
           PARTITION: ${{ matrix.partition }}
-        run: FERROFIN_WASM_GUEST_TESTS=1 cargo nextest run --locked --workspace --partition "hash:$PARTITION/3"
+        run: FERROFIN_WASM_GUEST_TESTS=1 cargo nextest run --locked --workspace --partition "hash:$PARTITION/5"
       - if: matrix.partition == 1
         run: cargo test --locked --workspace --doc # nextest cannot run doctests
       - name: sccache stats
