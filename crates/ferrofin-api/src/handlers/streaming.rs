@@ -381,12 +381,14 @@ async fn serve_remote_static(
     if let Some(user_agent) = user_agent {
         upstream = upstream.header(header::USER_AGENT, user_agent);
     }
-    if let Some(range) = request
-        .headers()
-        .get(header::RANGE)
-        .filter(|range| !range.is_empty())
-    {
-        upstream = upstream.header(header::RANGE, range.as_bytes());
+    for name in [header::RANGE, header::IF_RANGE] {
+        if let Some(value) = request
+            .headers()
+            .get(&name)
+            .filter(|value| !value.is_empty())
+        {
+            upstream = upstream.header(name, value.as_bytes());
+        }
     }
     let response = tokio::time::timeout(headers_timeout, upstream.send())
         .await
@@ -418,7 +420,12 @@ async fn serve_remote_static(
             HeaderValue::from_static(if supports_range { "bytes" } else { "none" })
         }),
     );
-    for name in [header::CONTENT_RANGE, header::CONTENT_LENGTH] {
+    for name in [
+        header::CONTENT_RANGE,
+        header::CONTENT_LENGTH,
+        header::ETAG,
+        header::LAST_MODIFIED,
+    ] {
         if let Some(value) = headers.get(&name) {
             builder = builder.header(name, value);
         }
@@ -898,6 +905,69 @@ mod remote_static_tests {
     /// Long enough for every relay below to finish, short enough that one
     /// with no deadline fails here instead of hanging the run.
     const GUARD: Duration = Duration::from_secs(5);
+
+    #[rstest::rstest]
+    #[case::matching("\"current\"", StatusCode::PARTIAL_CONTENT, "2345")]
+    #[case::stale("\"previous\"", StatusCode::OK, "0123456789")]
+    #[tokio::test]
+    async fn a_remote_range_keeps_its_validator(
+        #[case] validator: &'static str,
+        #[case] expected_status: StatusCode,
+        #[case] expected_body: &str,
+    ) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}/media.mkv", listener.local_addr().expect("addr"));
+        let app = axum::Router::new().route(
+            "/media.mkv",
+            axum::routing::get(|origin_headers: HeaderMap| async move {
+                assert_eq!(origin_headers[header::RANGE], "bytes=2-5");
+                let matches = origin_headers[header::IF_RANGE] == "\"current\"";
+                let mut response = Response::builder()
+                    .status(if matches {
+                        StatusCode::PARTIAL_CONTENT
+                    } else {
+                        StatusCode::OK
+                    })
+                    .header(header::ACCEPT_RANGES, "bytes")
+                    .header(header::ETAG, "\"current\"")
+                    .header(header::LAST_MODIFIED, "Mon, 21 Dec 2026 12:00:00 GMT");
+                if matches {
+                    response = response.header(header::CONTENT_RANGE, "bytes 2-5/10");
+                }
+                response
+                    .body(Body::from(if matches { "2345" } else { "0123456789" }))
+                    .expect("response")
+            }),
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve");
+        });
+        let request = Request::builder()
+            .header(header::RANGE, "bytes=2-5")
+            .header(header::IF_RANGE, validator)
+            .body(Body::empty())
+            .expect("request");
+        let response = serve_remote_static(&url, None, request, GUARD)
+            .await
+            .expect("relayed");
+        assert_eq!(response.status(), expected_status);
+        assert_eq!(response.headers()[header::ETAG], "\"current\"");
+        assert_eq!(
+            response.headers()[header::LAST_MODIFIED],
+            "Mon, 21 Dec 2026 12:00:00 GMT"
+        );
+        assert_eq!(
+            response.headers().get(header::CONTENT_RANGE).is_some(),
+            expected_status == StatusCode::PARTIAL_CONTENT
+        );
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        assert_eq!(body.as_ref(), expected_body.as_bytes());
+        server.abort();
+    }
 
     /// An origin that accepts one connection, reads the request, then sends
     /// `head` (nothing when it is empty) and each of `chunks` 100 ms apart,

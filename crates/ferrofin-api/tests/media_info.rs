@@ -1318,6 +1318,123 @@ async fn post_versions(
     post_playback(state, item_id, Some(body)).await
 }
 
+#[rstest::rstest]
+#[case::get_direct_play("GET", true, false)]
+#[case::get_direct_stream("GET", false, false)]
+#[case::post_direct_stream("POST", false, false)]
+#[case::negotiated_direct_play("POST", true, true)]
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn a_direct_stream_url_serves_ranges_without_rebuilding_the_url(
+    #[case] method: &str,
+    #[case] direct_play: bool,
+    #[case] negotiate: bool,
+) {
+    let media = tempfile::NamedTempFile::new().expect("temp media");
+    std::fs::write(media.path(), b"0123456789").expect("write media");
+    let item_id = Uuid::from_u128(0xABCD);
+    let source = MediaSourceInfo {
+        path: Some(media.path().to_str().expect("media path").to_owned()),
+        supports_direct_play: direct_play,
+        ..version("source-1", "aac")
+    };
+    let router = create_router(versions_state(
+        item_id,
+        versioned(vec![source]),
+        Arc::new(ferrofin_api::test_support::FakeDevices),
+    ));
+    let body = if negotiate {
+        serde_json::json!({
+            "DeviceProfile": web_profile(),
+            "MediaSourceId": "source-1",
+        })
+    } else {
+        serde_json::json!({})
+    };
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(format!("/Items/{item_id}/PlaybackInfo"))
+                .header("X-Emby-Token", "valid")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .expect("playback request"),
+        )
+        .await
+        .expect("playback response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let playback = json_body(response).await;
+    let source = &playback["MediaSources"][0];
+    assert_eq!(source["SupportsDirectPlay"], direct_play);
+    assert_eq!(source["SupportsDirectStream"], true);
+    let url = source["DirectStreamUrl"].as_str().expect("direct URL");
+    assert_eq!(url_param(url, "Static"), Some("true"));
+    assert_eq!(url_param(url, "MediaSourceId"), Some("source-1"));
+    assert_eq!(
+        url_param(url, "PlaySessionId"),
+        playback["PlaySessionId"].as_str()
+    );
+    for (method, range, status, content_range, expected) in [
+        (
+            "GET",
+            "bytes=2-5",
+            StatusCode::PARTIAL_CONTENT,
+            "bytes 2-5/10",
+            "2345",
+        ),
+        (
+            "GET",
+            "bytes=7-",
+            StatusCode::PARTIAL_CONTENT,
+            "bytes 7-9/10",
+            "789",
+        ),
+        (
+            "GET",
+            "bytes=-3",
+            StatusCode::PARTIAL_CONTENT,
+            "bytes 7-9/10",
+            "789",
+        ),
+        (
+            "GET",
+            "bytes=10-",
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            "bytes */10",
+            "",
+        ),
+        (
+            "HEAD",
+            "bytes=2-5",
+            StatusCode::PARTIAL_CONTENT,
+            "bytes 2-5/10",
+            "",
+        ),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(url)
+                    .header("X-Emby-Token", "valid")
+                    .header(header::RANGE, range)
+                    .body(Body::empty())
+                    .expect("stream request"),
+            )
+            .await
+            .expect("stream response");
+        assert_eq!(response.status(), status, "{method} {range}");
+        assert_eq!(response.headers()[header::CONTENT_RANGE], content_range);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("stream body");
+        assert_eq!(body.as_ref(), expected.as_bytes(), "{method} {range}");
+    }
+}
+
 #[tokio::test]
 async fn posted_media_source_id_returns_only_that_version_with_the_picked_tracks() {
     // jellyfin-web's version picker posts the alternate's id with the tracks

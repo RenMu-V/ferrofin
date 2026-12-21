@@ -80,6 +80,14 @@ Checked against a real Jellyfin server by the retired v2 runtime diff:
     downloaded, keep working.
 - **Sessions & playback** — sessions, playstate reporting, remote control, capabilities, and
   the **WebSocket push** messages clients rely on (`UserDataChanged`, session updates, …).
+  PlaybackInfo also exposes an optional Ferrofin `DirectStreamUrl` extension for playable
+  file and HTTP sources. Both DirectPlay and DirectStream URLs include `Static=true`,
+  the media-source id and play-session id. Clients that construct their own progressive
+  direct URLs must also set `Static=true`; omitting it keeps the normal transcoding
+  behavior. This extension does not change third-party clients that ignore the field.
+  Local static streams support byte ranges, suffixes, HEAD and `If-Range`. HTTP sources
+  forward `Range` and `If-Range` and retain the origin's status and validators; an origin
+  that ignores Range still returns its full `200` response, not a fabricated `206`.
 - **Playlists & collections** — create/edit/reorder/share and membership, in Jellyfin's
   `LinkedChildren` table. A playlist's owner and shares live in Ferrofin's permission tables,
   imported once from Jellyfin's `Data` JSON and written back to it on every change.
