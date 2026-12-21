@@ -14940,6 +14940,7 @@ impl LibraryScanner {
         // acquisition. Ordinary full image refreshes keep old files until a
         // replacement succeeds, so a failed provider does not blank the item.
         let removed = remove_existing
+            && fetch == ImageFetch::None
             && self
                 .remove_item_images(entity, stored, dirs.as_deref())
                 .await;
@@ -15115,7 +15116,7 @@ impl LibraryScanner {
         if remote || cut_short {
             self.append_art_dir_images(entity, &mut images);
         }
-        if !remote {
+        if !remote || fetch == ImageFetch::All {
             keep_stored_images(&mut images, keepable, &self.virtual_paths);
         }
         adopt_stored_image_metadata(&mut images, &art_cache.stored_images);

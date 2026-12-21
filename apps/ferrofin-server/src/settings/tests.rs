@@ -315,6 +315,7 @@ const TABS: &[(Group, &[&str])] = &[
         Group::Library,
         &[
             "scan_probe_concurrency",
+            "strm_local_roots",
             "scan_progress_every",
             "scan_directory_cache_records",
             "scan_directory_cache_idle_secs",

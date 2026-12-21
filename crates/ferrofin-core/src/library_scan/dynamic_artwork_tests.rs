@@ -68,8 +68,12 @@ impl DynamicMetadataProvider for ArtworkRecorder {
 }
 
 fn test_png() -> Vec<u8> {
+    test_png_with_color([20, 30, 40, 255])
+}
+
+fn test_png_with_color(color: [u8; 4]) -> Vec<u8> {
     let mut encoded = std::io::Cursor::new(Vec::new());
-    image::RgbaImage::from_pixel(2, 2, image::Rgba([20, 30, 40, 255]))
+    image::RgbaImage::from_pixel(2, 2, image::Rgba(color))
         .write_to(&mut encoded, image::ImageFormat::Png)
         .expect("encode png");
     encoded.into_inner()
@@ -139,6 +143,7 @@ fn pass<'a>(
         streams: &[],
         policy: FetcherPolicy {
             options: Some(options),
+            replace_images: remove_existing,
             ..FetcherPolicy::default()
         },
         embedded_images: Vec::new(),
@@ -263,6 +268,59 @@ async fn failed_full_replacement_keeps_the_previous_art_and_ids() {
             .iter()
             .any(|image| image.path == old.path)
     );
+    assert_eq!(
+        *provider.provider_ids.lock().expect("provider ids"),
+        settled
+    );
+}
+
+#[tokio::test]
+async fn successful_full_replacement_updates_the_previous_art() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let new_png = test_png();
+    let provider = Arc::new(ArtworkRecorder {
+        png: new_png.clone(),
+        ..Default::default()
+    });
+    let scanner = scanner(tmp.path(), Arc::clone(&provider)).await;
+    let id = Uuid::new_v4();
+    let entity = item(id);
+    let settled = vec![("MetaTube".to_owned(), "42".to_owned())];
+    let directory = ferrofin_providers::local_images::own_art_dir(&tmp.path().join("metadata"), id);
+    std::fs::create_dir_all(&directory).expect("art directory");
+    let old_path = directory.join("poster.png");
+    std::fs::write(&old_path, test_png_with_color([220, 30, 40, 255])).expect("old poster");
+    let old = ItemImageInfo {
+        path: old_path.to_string_lossy().into_owned(),
+        image_type: ImageType::Primary,
+        date_modified: chrono::Utc::now(),
+        width: 2,
+        height: 2,
+        blur_hash: None,
+    };
+    let stored = [old];
+    let mut cache = ArtworkCache::default();
+    cache
+        .item_provider_ids
+        .insert(entity.id.clone(), settled.clone());
+    let cancel = super::ScanCancel::new();
+    let library_options = options();
+
+    let (images, _, _) = scanner
+        .collect_artwork(
+            id,
+            pass(&entity, &library_options, Some(&stored), &cancel, true),
+            &mut cache,
+        )
+        .await;
+
+    assert_eq!(
+        std::fs::read(&old_path).expect("replacement poster"),
+        new_png
+    );
+    assert!(images.expect("replacement artwork").iter().any(|image| {
+        image.image_type == ImageType::Primary && image.path == old_path.to_string_lossy()
+    }));
     assert_eq!(
         *provider.provider_ids.lock().expect("provider ids"),
         settled

@@ -586,6 +586,18 @@ pub static SETTINGS: &[SettingSpec] = &[
         ..ROW
     },
     SettingSpec {
+        key: "strm_local_roots",
+        env: Some("FERROFIN_STRM_LOCAL_ROOTS"),
+        label: "Local STRM media roots",
+        group: Group::Library,
+        kind: SettingKind::PathList,
+        default: "none",
+        description: "Mounted media directories local .strm targets may use for probing and playback.",
+        note: "Only existing audio and video files whose canonical paths stay under one of these roots are accepted.",
+        running: |c| json!(c.strm_local_roots),
+        ..ROW
+    },
+    SettingSpec {
         key: "scan_progress_every",
         env: Some("FERROFIN_SCAN_PROGRESS_EVERY"),
         env_read: PARSED_U32,

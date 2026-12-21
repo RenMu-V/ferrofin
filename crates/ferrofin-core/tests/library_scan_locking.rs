@@ -835,6 +835,9 @@ impl DynamicMetadataProvider for CancelOnArt {
     fn library_gated(&self) -> bool {
         true
     }
+    fn supported_image_types(&self) -> Vec<ImageType> {
+        vec![ImageType::Primary]
+    }
     async fn lookup(
         &self,
         _item: &DynamicMetadataLookup,
