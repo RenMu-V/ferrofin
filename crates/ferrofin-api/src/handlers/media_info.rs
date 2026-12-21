@@ -523,6 +523,31 @@ async fn playback_info(
         }
     }
 
+    let is_audio = item
+        .as_ref()
+        .is_some_and(|item| item.media_type.as_deref() == Some("Audio"));
+    let media_type = if is_audio {
+        DlnaProfileType::Audio
+    } else {
+        DlnaProfileType::Video
+    };
+    let token = auth.token.as_ref().map(Secret::expose);
+    for source in &mut media_sources {
+        if source.direct_stream_url.is_none() {
+            source.direct_stream_url = direct_stream_url_from_source(
+                source,
+                item_id,
+                media_type,
+                auth.device_id.as_deref(),
+                &play_session_id,
+                token,
+                request.selection,
+                request.flags.enable_direct_play,
+                request.flags.enable_direct_stream,
+            );
+        }
+    }
+
     Ok(PlaybackInfoResponse {
         media_sources,
         play_session_id: Some(play_session_id),
@@ -897,7 +922,7 @@ struct StreamSelection {
 /// The play decision summary for one source, fed to the metrics recorder
 /// (`PlaybackSessions`): the final method plus the negotiated targets.
 struct StreamDecision {
-    /// `DirectPlay` | `Transcode` (what the client will actually do).
+    /// `DirectPlay` | `DirectStream` | `Transcode` (what the client will actually do).
     play_method: &'static str,
     /// Comma-joined `TranscodeReason` names; empty for direct play.
     transcode_reasons: String,
@@ -922,6 +947,63 @@ impl StreamDecision {
             target_audio_codec: stream.audio_codecs.first().cloned(),
         }
     }
+
+    fn direct_stream(stream: &ferrofin_model::dlna::StreamInfo) -> Self {
+        Self {
+            play_method: "DirectStream",
+            transcode_reasons: ferrofin_model::session::transcode_reasons_unique_names(
+                stream.transcode_reasons,
+            )
+            .join(","),
+            target_container: stream.container.clone(),
+            target_video_codec: stream.video_codecs.first().cloned(),
+            target_audio_codec: stream.audio_codecs.first().cloned(),
+        }
+    }
+}
+
+fn direct_stream_url_from_source(
+    source: &MediaSourceInfo,
+    item_id: Uuid,
+    media_type: DlnaProfileType,
+    device_id: Option<&str>,
+    play_session_id: &str,
+    token: Option<&str>,
+    selection: StreamSelection,
+    enable_direct_play: bool,
+    enable_direct_stream: bool,
+) -> Option<String> {
+    if !matches!(&source.protocol, MediaProtocol::File | MediaProtocol::Http) {
+        return None;
+    }
+    let play_method = if enable_direct_play && source.supports_direct_play {
+        PlayMethod::DirectPlay
+    } else if enable_direct_stream && source.supports_direct_stream {
+        PlayMethod::DirectStream
+    } else {
+        return None;
+    };
+    let mut stream = ferrofin_model::dlna::StreamInfo::new(Arc::new(DeviceProfile::default()));
+    stream.item_id = item_id;
+    stream.play_method = play_method;
+    stream.media_type = media_type;
+    stream.container.clone_from(&source.container);
+    stream.media_source = Some(source.clone());
+    stream.device_id = device_id.map(str::to_owned);
+    stream.play_session_id = Some(play_session_id.to_owned());
+    stream.audio_stream_index = selection.audio_stream_index;
+    stream.subtitle_stream_index = selection.subtitle_stream_index;
+    stream.start_position_ticks = selection.start_time_ticks.unwrap_or_default();
+    direct_stream_url_from_stream(&stream, token)
+}
+
+fn direct_stream_url_from_stream(
+    stream: &ferrofin_model::dlna::StreamInfo,
+    token: Option<&str>,
+) -> Option<String> {
+    stream
+        .is_direct_stream()
+        .then(|| stream.to_url(None, token, None))
 }
 
 /// `MediaInfoHelper.SetDeviceSpecificData`'s choice of negotiation: an audio
@@ -1054,7 +1136,9 @@ fn apply_stream_decision(
                 .iter()
                 .any(|p| p.profile_type == profile_type && p.context == options.context));
     let force_remote = source.is_remote && policy.force_remote_source_transcoding;
-    if force_remote && stream.play_method == PlayMethod::DirectPlay {
+    if force_remote
+        && matches!(stream.play_method, PlayMethod::DirectPlay | PlayMethod::DirectStream)
+    {
         return Ok(Some(force_remote_delivery(
             source,
             stream,
@@ -1063,14 +1147,35 @@ fn apply_stream_decision(
             support,
         )));
     }
-    if stream.play_method == PlayMethod::DirectPlay {
-        source.supports_direct_play = true;
+    if matches!(stream.play_method, PlayMethod::DirectPlay | PlayMethod::DirectStream)
+        && let Some(direct_url) = direct_stream_url_from_stream(&stream, token)
+    {
+        let play_method = stream.play_method;
+        source.supports_direct_play = play_method == PlayMethod::DirectPlay;
         source.supports_direct_stream = true;
-        // Jellyfin clients (Yamby, mpv, etc.) need DirectStreamUrl with Static=true
-        // for direct-play to avoid transcoding or full-file download fallback.
-        let url = stream.to_url(None, token, None);
-        source.direct_stream_url = Some(url);
+        source.direct_stream_url = Some(direct_url);
         apply_subtitle_delivery(source, &stream, support, token);
+        if play_method == PlayMethod::DirectStream {
+            if source.supports_transcoding {
+                let mut transcode = stream.clone();
+                transcode.play_method = PlayMethod::Transcode;
+                transcode.play_session_id = Some(play_session_id.to_owned());
+                let mut url = transcode.to_url(None, token, None);
+                if !flags.allow_video_stream_copy {
+                    url.push_str("&AllowVideoStreamCopy=false");
+                }
+                if !flags.allow_audio_stream_copy {
+                    url.push_str("&AllowAudioStreamCopy=false");
+                }
+                push_burn_in(&mut url, &transcode);
+                source.transcoding_url = Some(url);
+                if transcode.container.is_some() {
+                    source.transcoding_container = transcode.container;
+                    source.transcoding_sub_protocol = transcode.sub_protocol;
+                }
+            }
+            return Ok(Some(StreamDecision::direct_stream(&stream)));
+        }
         return Ok(Some(StreamDecision {
             play_method: "DirectPlay",
             transcode_reasons: String::new(),
@@ -2279,6 +2384,14 @@ mod tests {
                     .expect("a profile the builder can evaluate");
                     assert_eq!(source.supports_direct_play, direct && !(is_remote && force));
                     assert_eq!(source.supports_direct_stream, source.supports_direct_play);
+                    assert_eq!(
+                        source.direct_stream_url.is_some(),
+                        source.supports_direct_play || source.supports_direct_stream
+                    );
+                    if let Some(url) = &source.direct_stream_url {
+                        assert!(url.contains("Static=true"), "{url}");
+                        assert!(url.contains("/videos/"), "{url}");
+                    }
                     let url = source.transcoding_url.as_deref().unwrap_or_default();
                     assert_eq!(
                         url.contains("AllowVideoStreamCopy=false"),
@@ -2320,6 +2433,41 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn direct_stream_url_is_static_for_direct_play_and_direct_stream() {
+        let item_id = uuid::Uuid::from_u128(1);
+        for (supports_direct_play, supports_direct_stream) in [(true, true), (false, true)] {
+            let source = MediaSourceInfo {
+                id: Some("source-id".to_owned()),
+                container: Some("mp4".to_owned()),
+                supports_direct_play,
+                supports_direct_stream,
+                ..MediaSourceInfo::default()
+            };
+            let url = super::direct_stream_url_from_source(
+                &source,
+                item_id,
+                DlnaProfileType::Video,
+                Some("device-id"),
+                "session-id",
+                Some("access-token"),
+                super::StreamSelection::default(),
+                true,
+                true,
+            )
+            .expect("a supported direct method has a URL");
+
+            assert!(
+                url.starts_with("/videos/00000000-0000-0000-0000-000000000001/stream.mp4?")
+            );
+            assert!(url.contains("Static=true"), "{url}");
+            assert!(url.contains("MediaSourceId=source-id"), "{url}");
+            assert!(url.contains("DeviceId=device-id"), "{url}");
+            assert!(url.contains("PlaySessionId=session-id"), "{url}");
+            assert!(url.contains("ApiKey=access-token"), "{url}");
         }
     }
 

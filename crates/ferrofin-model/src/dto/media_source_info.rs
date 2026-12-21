@@ -186,8 +186,8 @@ pub struct MediaSourceInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcoding_url: Option<String>,
 
-    /// Gets or sets the direct stream URL (for direct-play).
-    /// Jellyfin clients use this to obtain the direct-play stream URL with `Static=true`.
+    /// Optional Ferrofin extension containing a direct-play/direct-stream URL.
+    /// The URL includes `Static=true`, selecting the range-enabled static stream path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direct_stream_url: Option<String>,
 
@@ -426,5 +426,22 @@ mod tests {
         assert!(source.id_matches("emby_channel-7"));
         assert!(!source.id_matches("Emby_channel-8"));
         assert!(!MediaSourceInfo::default().id_matches("anything"));
+    }
+
+    #[test]
+    fn direct_stream_url_serializes_as_an_optional_pascal_case_extension() {
+        let source = MediaSourceInfo {
+            direct_stream_url: Some("/Videos/item/stream.mp4?Static=true".to_owned()),
+            ..MediaSourceInfo::default()
+        };
+        let value = serde_json::to_value(source).expect("serialize media source");
+        assert_eq!(
+            value["DirectStreamUrl"],
+            "/Videos/item/stream.mp4?Static=true"
+        );
+
+        let value = serde_json::to_value(MediaSourceInfo::default())
+            .expect("serialize media source without a direct URL");
+        assert!(value.get("DirectStreamUrl").is_none());
     }
 }
