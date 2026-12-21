@@ -7,7 +7,8 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, 'javauto-organizer.html'), 'utf8');
-const script = html.match(/<script type="text\/javascript">([\s\S]*?)<\/script>/)[1];
+const script = html.match(/<script type="text\/javascript">([\s\S]*?)<\/script>/)[1]
+  .replace('/* badge-preview */', fs.readFileSync(path.join(__dirname, 'badge-preview.js'), 'utf8'));
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
 const checkboxIds = new Set([...html.matchAll(/<input[^>]*\bid="([^"]+)"[^>]*type="checkbox"[^>]*>/g)].map((match) => match[1]));
 const passwordIds = new Set([...html.matchAll(/<input[^>]*\bid="([^"]+)"[^>]*type="password"[^>]*>/g)].map((match) => match[1]));
@@ -47,6 +48,28 @@ function harness(config = {}, http = { Origins: [], RestartRequired: true }) {
 }
 const r18TokenId = html.match(/<label[^>]*for="([^"]+)">R18\.dev 密钥<\/label>/)[1];
 const sourceTokenIds = ['SourceConfigs-javbus-Token', 'SourceConfigs-javdb-Token', r18TokenId];
+
+test('badge options round trip and preserve legacy fixed text', async () => {
+  const env = harness({ WatermarkText: '自定义', WatermarkThumb: false, WatermarkBadgeTypes: ['4k'] });
+  await env.show();
+  assert.equal(env.nodes.WatermarkMode.value, 'text');
+  assert.equal(env.nodes.WatermarkThumb.checked, false);
+  assert.equal(env.nodes['WatermarkBadge-4k'].checked, true);
+  assert.equal(env.nodes['WatermarkBadge-8k'].checked, false);
+  env.nodes.WatermarkMode.value = 'automatic';
+  env.nodes.WatermarkStyle.value = 'ribbon';
+  env.nodes.WatermarkFont.value = 'serif';
+  env.nodes.WatermarkCrackModel.checked = false;
+  await env.save();
+  const saved = env.updates[0];
+  assert.equal(saved.WatermarkMode, 'automatic');
+  assert.equal(saved.WatermarkStyle, 'ribbon');
+  assert.equal(saved.WatermarkFont, 'serif');
+  assert.equal(saved.WatermarkThumb, false);
+  assert.equal(saved.WatermarkCrackModel, false);
+  assert.deepEqual(saved.WatermarkBadgeTypes, ['4k']);
+  assert.equal(saved.WatermarkText, '自定义');
+});
 
 test('all service credentials are password inputs and use new-password without exposing refs', () => {
   const idsToCheck = ['OpenAIToken', 'MetaTubeToken', ...sourceTokenIds];

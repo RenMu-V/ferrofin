@@ -7,6 +7,9 @@ use serde_json::{json, Value};
 use std::sync::OnceLock;
 use url::Url;
 
+#[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+mod badges;
+
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub const MAX_LIST_ITEMS: usize = 100;
@@ -83,6 +86,20 @@ pub struct Config {
     pub metatube_preferred_provider: String,
     #[serde(alias = "WatermarkEnabled")]
     pub watermark_enabled: bool,
+    #[serde(alias = "WatermarkMode")]
+    pub watermark_mode: Option<WatermarkMode>,
+    #[serde(alias = "WatermarkThumb")]
+    pub watermark_thumb: bool,
+    #[serde(alias = "WatermarkCrackModel")]
+    pub watermark_crack_model: bool,
+    #[serde(alias = "WatermarkBadgeTypes")]
+    pub watermark_badge_types: Vec<badges::Kind>,
+    #[serde(alias = "WatermarkStyle")]
+    pub watermark_style: badges::Style,
+    #[serde(alias = "WatermarkFont")]
+    pub watermark_font: String,
+    #[serde(alias = "WatermarkCustomGlyphs")]
+    pub watermark_custom_glyphs: String,
     #[serde(alias = "WatermarkText")]
     pub watermark_text: String,
     #[serde(alias = "WatermarkPosition")]
@@ -105,6 +122,13 @@ impl Default for Config {
             metatube_base_url: METATUBE.into(), metatube_credential_id: String::new(),
             metatube_provider_filter: String::new(), metatube_preferred_provider: String::new(),
             watermark_enabled: true,
+            watermark_mode: None,
+            watermark_thumb: true,
+            watermark_crack_model: true,
+            watermark_badge_types: badges::Kind::ALL.to_vec(),
+            watermark_style: badges::Style::default(),
+            watermark_font: "rounded".into(),
+            watermark_custom_glyphs: String::new(),
             watermark_text: "无码".into(), watermark_position: "top-left".into(),
             watermark_opacity: 0.85, watermark_margin_pixels: 12,
             source_configs: std::collections::BTreeMap::new(),
@@ -294,6 +318,22 @@ pub enum WatermarkPosition {
     Center,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WatermarkMode {
+    Automatic,
+    Text,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl Config {
+    fn effective_watermark_mode(&self) -> WatermarkMode {
+        self.watermark_mode.unwrap_or_else(|| {
+            if self.watermark_text == "无码" { WatermarkMode::Automatic } else { WatermarkMode::Text }
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WatermarkSpec {
     pub text: String,
@@ -303,7 +343,7 @@ pub struct WatermarkSpec {
 }
 
 pub fn watermark_spec(config: &Config) -> Option<WatermarkSpec> {
-    if !config.watermark_enabled || config.watermark_text.trim().is_empty() {
+    if !config.watermark_enabled || config.watermark_opacity <= 0.0 {
         return None;
     }
     Some(WatermarkSpec {

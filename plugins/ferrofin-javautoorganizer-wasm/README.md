@@ -8,6 +8,16 @@ Artwork is returned through artwork-candidates-v2. The host downloads and
 persists each URL, then applies the bounded resize, crop and watermark plan.
 The guest does not access media paths, write NFO files, or write image files.
 
+The artwork settings offer automatic badges and legacy fixed-text watermarks.
+Automatic badges recognize subtitle markers, leak and crack markers, known
+uncensored releases, and 4K/8K markers from the media filename and number.
+The six layout styles support independent badge filters, configurable
+placement, and optional thumbnail marking. Settings provide live poster and
+thumbnail previews. Five fonts are built in. A custom font is selected in the
+browser, which saves a compact raster of the badge glyphs with the settings.
+After changing the badge settings, replace the images on existing media items
+to render with the new options.
+
 OpenAI translation uses host origin credentials through http.post-json. The
 legacy OpenAIAPIKey configuration key is accepted for migration and removed
 from migrated output. Translation updates a fetched title, overview, studio,

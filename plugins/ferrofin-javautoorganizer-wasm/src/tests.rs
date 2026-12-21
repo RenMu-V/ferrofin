@@ -693,6 +693,65 @@ fn chinese_watermark_configuration_survives_and_stays_bounded() {
     assert_eq!(plan.position, WatermarkPosition::TopLeft);
     assert!(plan.text.chars().count() <= 64);
     assert!(plan.opacity > 0.0 && plan.opacity <= 1.0);
+    assert_eq!(config.effective_watermark_mode(), WatermarkMode::Automatic);
+    let legacy: Config = serde_json::from_str(r#"{"WatermarkText":"自定义"}"#).unwrap();
+    assert_eq!(legacy.effective_watermark_mode(), WatermarkMode::Text);
+    let explicitly_fixed: Config = serde_json::from_str(r#"{"WatermarkMode":"text","WatermarkText":"无码"}"#).unwrap();
+    assert_eq!(explicitly_fixed.effective_watermark_mode(), WatermarkMode::Text);
+}
+
+#[test]
+fn feature_badges_follow_filename_evidence() {
+    use crate::badges::{detect, Kind};
+    let labels = |filename, number| {
+        detect(filename, number, true, &Kind::ALL).into_iter().map(|badge| badge.label).collect::<Vec<_>>()
+    };
+    assert!(labels("HUNTC-377.strm", "HUNTC-377").is_empty());
+    assert_eq!(labels("HUNTC-377-UC-4K.strm", "HUNTC-377"), ["中字", "破解", "4K"]);
+    assert_eq!(labels("HUNTC-377-LTX-C-8K.strm", "HUNTC-377"), ["中字", "LTX", "8K"]);
+    assert_eq!(labels("HEYZO-1234-TECO-leaked-4320p.strm", "HEYZO-1234"), ["流出", "8K"]);
+    assert_eq!(labels("FC2-PPV-1234567.strm", "FC2-PPV-1234567"), ["无码"]);
+    assert_eq!(labels("HUNTC-377.AI去码.chs.2160p.strm", "HUNTC-377"), ["中字", "AI", "4K"]);
+    let filtered = detect("HUNTC-377-LTX-C-8K.strm", "HUNTC-377", false, &[Kind::Cracked, Kind::EightK]);
+    assert_eq!(filtered.iter().map(|badge| badge.label).collect::<Vec<_>>(), ["破解", "8K"]);
+}
+
+#[test]
+fn badge_styles_render_bounded_distinct_rgba_overlays() {
+    use crate::badges::{detect, render, Kind, Style};
+    let badge_list = detect("HUNTC-377-LTX-C-4K.strm", "HUNTC-377", true, &Kind::ALL);
+    let styles = [Style::PillRow, Style::Glass, Style::Ribbon, Style::Capsule, Style::Gold, Style::CuteGlass];
+    let positions = [WatermarkPosition::TopLeft, WatermarkPosition::TopRight, WatermarkPosition::BottomLeft,
+        WatermarkPosition::BottomRight, WatermarkPosition::Center];
+    let mut distinct = Vec::new();
+    for style in styles {
+        for position in positions {
+            let (width, height, rgba) = render(&badge_list, style, position, "rounded", "").unwrap();
+            assert!((1..=300).contains(&width) && (1..=300).contains(&height));
+            assert_eq!(rgba.len(), (width * height * 4) as usize);
+            assert!(rgba.chunks_exact(4).any(|pixel| pixel[3] == 0));
+            assert!(rgba.chunks_exact(4).any(|pixel| pixel[3] == 255));
+            if position == WatermarkPosition::TopLeft {
+                assert!(!distinct.contains(&rgba));
+                distinct.push(rgba);
+            }
+        }
+    }
+    for preset in ["heavy", "serif", "sans", "gothic"] {
+        let custom = render(&badge_list, Style::PillRow, WatermarkPosition::TopLeft, preset, "").unwrap();
+        assert_ne!(distinct[0], custom.2);
+    }
+    assert_eq!(render(&badge_list, Style::PillRow, WatermarkPosition::TopLeft, "custom", "invalid").unwrap().2, distinct[0]);
+    assert!(render(&[], Style::PillRow, WatermarkPosition::TopLeft, "rounded", "").is_none());
+    for (filename, number) in [
+        ("HUNTC-377-TECO.C", "HUNTC-377"), ("HUNTC-377-TGPLUS-4K", "HUNTC-377"),
+        ("HUNTC-377-LADEN-8K", "HUNTC-377"), ("HUNTC-377.DEEPCREAM", "HUNTC-377"),
+        ("HUNTC-377-JAVPLAYER", "HUNTC-377"), ("HUNTC-377-AI破解", "HUNTC-377"),
+        ("HUNTC-377-leak", "HUNTC-377"), ("HEYZO-1234", "HEYZO-1234"),
+    ] {
+        let features = detect(filename, number, true, &Kind::ALL);
+        assert!(render(&features, Style::PillRow, WatermarkPosition::TopLeft, "rounded", "").is_some(), "{filename}");
+    }
 }
 
 #[test]
@@ -705,7 +764,7 @@ fn public_image_allowlist_rejects_non_artwork_hosts() {
 #[test]
 fn dashboard_configuration_page_uses_grouped_form_and_never_exposes_legacy_secret() {
     let page = include_str!("../web/javauto-organizer.html");
-    for group in ["基础", "来源", "翻译", "MetaTube", "图片/水印"] {
+    for group in ["基础", "来源", "翻译", "MetaTube", "海报角标"] {
         assert!(page.contains(group), "missing settings group {group}");
     }
     for key in [

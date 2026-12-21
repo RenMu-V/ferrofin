@@ -42,12 +42,36 @@
         <div class="inputContainer"><label class="inputLabel" for="MetaTubeProviderFilter">MetaTube 来源筛选</label><input is="emby-input" id="MetaTubeProviderFilter" type="text" maxlength="512" /><div class="fieldDescription">填写后仅查询指定来源，优先来源不生效。多个名称用逗号分隔，每项最多 64 个字符，可使用字母、数字、连字符和下划线。</div></div>
       </section>
       <section>
-        <h2>图片/水印</h2>
-        <div class="checkboxContainer"><label><input is="emby-checkbox" id="WatermarkEnabled" type="checkbox" /><span>启用水印</span></label></div>
-        <div class="inputContainer"><label class="inputLabel" for="WatermarkText">水印文字</label><input is="emby-input" id="WatermarkText" type="text" maxlength="64" /><div class="fieldDescription">最多 64 个字符；留空时运行层不生成水印。</div></div>
-        <div class="selectContainer"><label class="selectLabel" for="WatermarkPosition">水印位置</label><select is="emby-select" id="WatermarkPosition"><option value="top-left">左上</option><option value="top-right">右上</option><option value="bottom-left">左下</option><option value="bottom-right">右下</option><option value="center">居中</option></select></div>
+        <h2>海报角标</h2>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="WatermarkEnabled" type="checkbox" /><span>启用角标</span></label></div>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="WatermarkThumb" type="checkbox" /><span>缩略图同步打标</span></label></div>
+        <div class="selectContainer"><label class="selectLabel" for="WatermarkMode">标记方式</label><select is="emby-select" id="WatermarkMode"><option value="automatic">自动识别角标</option><option value="text">固定文字水印</option></select></div>
+        <div id="WatermarkTextOptions" class="inputContainer"><label class="inputLabel" for="WatermarkText">水印文字</label><input is="emby-input" id="WatermarkText" type="text" maxlength="32" /></div>
+        <div id="WatermarkAutomaticOptions">
+          <fieldset>
+            <legend>角标类型</legend>
+            <label><input id="WatermarkBadge-subtitle" type="checkbox" /> 字幕</label>
+            <label><input id="WatermarkBadge-leak" type="checkbox" /> 流出</label>
+            <label><input id="WatermarkBadge-cracked" type="checkbox" /> 破解</label>
+            <label><input id="WatermarkBadge-uncensored" type="checkbox" /> 无码</label>
+            <label><input id="WatermarkBadge-4k" type="checkbox" /> 4K</label>
+            <label><input id="WatermarkBadge-8k" type="checkbox" /> 8K</label>
+          </fieldset>
+          <div class="checkboxContainer"><label><input is="emby-checkbox" id="WatermarkCrackModel" type="checkbox" /><span>显示破解模型名称（如 LTX、TECO）</span></label></div>
+          <div class="selectContainer"><label class="selectLabel" for="WatermarkStyle">角标风格</label><select is="emby-select" id="WatermarkStyle"><option value="pill_row">经典横排胶囊</option><option value="glass">毛玻璃圆角</option><option value="ribbon">角落斜角飘带</option><option value="capsule">紧凑竖排胶囊</option><option value="gold">黑金徽章</option><option value="cute_glass">糖果磨砂横排</option></select></div>
+          <div class="selectContainer"><label class="selectLabel" for="WatermarkFont">角标字体</label><select is="emby-select" id="WatermarkFont"><option value="rounded">快乐体（圆润）</option><option value="heavy">思源超黑</option><option value="serif">思源宋体</option><option value="sans">思源黑体</option><option value="gothic">日系哥特黑体</option><option value="custom">自定义字体</option></select></div>
+          <div id="WatermarkUploadOptions" class="inputContainer"><label class="inputLabel" for="WatermarkUpload">上传自定义字体</label><input id="WatermarkUpload" type="file" accept=".ttf,.otf,.ttc" /><div id="WatermarkFontStatus" class="fieldDescription" role="status"></div></div>
+        </div>
+        <div class="selectContainer"><label class="selectLabel" for="WatermarkPosition">角标位置</label><select is="emby-select" id="WatermarkPosition"><option value="top-left">左上</option><option value="top-right">右上</option><option value="bottom-left">左下</option><option value="bottom-right">右下</option><option value="center">居中</option></select></div>
         <div class="inputContainer"><label class="inputLabel" for="WatermarkOpacity">水印不透明度</label><input is="emby-input" id="WatermarkOpacity" type="number" min="0" max="1" step="0.05" /><div class="fieldDescription">0 到 1；留空使用默认值 0.85。</div></div>
         <div class="inputContainer"><label class="inputLabel" for="WatermarkMarginPixels">水印边距（像素）</label><input is="emby-input" id="WatermarkMarginPixels" type="number" min="0" max="256" step="1" /><div class="fieldDescription">0 到 256；留空使用默认值 12。</div></div>
+        <div id="WatermarkPreviewOptions">
+          <div class="selectContainer"><label class="selectLabel" for="WatermarkPreviewExample">预览影片特征</label><select is="emby-select" id="WatermarkPreviewExample"><option value="model">字幕 · LTX · 4K</option><option value="leak">流出 · 8K</option><option value="uncensored">无码</option></select></div>
+          <div style="display:flex;align-items:flex-start;gap:1em;flex-wrap:wrap">
+            <figure style="margin:0"><canvas id="WatermarkPosterPreview" width="400" height="600" style="width:140px;max-width:100%;height:auto" aria-label="海报角标预览"></canvas><figcaption>海报</figcaption></figure>
+            <figure style="margin:0"><canvas id="WatermarkThumbPreview" width="600" height="400" style="width:210px;max-width:100%;height:auto" aria-label="缩略图角标预览"></canvas><figcaption>缩略图</figcaption></figure>
+          </div>
+        </div>
       </section>
       <div id="javautoValidationMessage" role="status" style="display:none;margin:1em 0"></div>
       <button is="emby-button" id="javautoSave" type="submit" class="raised button-submit block" disabled><span>保存</span></button>
@@ -71,7 +95,12 @@
       MetaTubeProviderFilter: '',
       MetaTubePreferredProvider: '',
       WatermarkEnabled: true,
+      WatermarkMode: 'automatic',
       WatermarkText: '无码',
+      WatermarkThumb: true,
+      WatermarkCrackModel: true,
+      WatermarkStyle: 'pill_row',
+      WatermarkFont: 'rounded',
       WatermarkPosition: 'top-left',
       WatermarkOpacity: 0.85,
       WatermarkMarginPixels: 12
@@ -90,13 +119,27 @@
       MetaTubeProviderFilter: 'metatube_provider_filter',
       MetaTubePreferredProvider: 'metatube_preferred_provider',
       WatermarkEnabled: 'watermark_enabled',
+      WatermarkMode: 'watermark_mode',
       WatermarkText: 'watermark_text',
+      WatermarkThumb: 'watermark_thumb',
+      WatermarkCrackModel: 'watermark_crack_model',
+      WatermarkStyle: 'watermark_style',
+      WatermarkFont: 'watermark_font',
+      WatermarkBadgeTypes: 'watermark_badge_types',
+      WatermarkCustomGlyphs: 'watermark_custom_glyphs',
       WatermarkPosition: 'watermark_position',
       WatermarkOpacity: 'watermark_opacity',
       WatermarkMarginPixels: 'watermark_margin_pixels',
       SourceConfigs: 'source_configs'
     };
     var scalarKeys = Object.keys(defaults);
+    var badgeTypes = ['subtitle', 'leak', 'cracked', 'uncensored', '4k', '8k'];
+    var badgeStyles = ['pill_row', 'glass', 'ribbon', 'capsule', 'gold', 'cute_glass'];
+    var badgeFonts = ['rounded', 'heavy', 'serif', 'sans', 'gothic', 'custom'];
+    var customGlyphs = '';
+    var fontUpload = Promise.resolve();
+    var fontUploadError = '';
+    /* badge-preview */
     var sourceDefaults = {
       javbus: { Enabled: true, CredentialId: '', BaseUrl: 'https://www.javbus.com', Retries: 1 },
       javdb: { Enabled: true, CredentialId: '', BaseUrl: 'https://javdb.com', Retries: 1 },
@@ -279,6 +322,9 @@
     }
     function show(config) {
       var normalized = normalizedConfig(config);
+      if (knownValue(config || {}, 'WatermarkMode', fieldAliases.WatermarkMode, null) == null) {
+        normalized.WatermarkMode = normalized.WatermarkText === '无码' ? 'automatic' : 'text';
+      }
       scalarKeys.forEach(function (key) {
         if (key === 'OpenAICredentialId' || key === 'MetaTubeCredentialId') return;
         var node = input(key);
@@ -296,6 +342,15 @@
           else node.value = value;
         });
       });
+      var enabledTypes = knownValue(config || {}, 'WatermarkBadgeTypes', fieldAliases.WatermarkBadgeTypes, badgeTypes);
+      if (!Array.isArray(enabledTypes)) enabledTypes = badgeTypes;
+      badgeTypes.forEach(function (key) { input('WatermarkBadge-' + key).checked = enabledTypes.includes(key); });
+      badgeUploadAttempt++;
+      fontUpload = Promise.resolve();
+      customGlyphs = knownValue(config || {}, 'WatermarkCustomGlyphs', fieldAliases.WatermarkCustomGlyphs, '');
+      input('WatermarkUpload').value = '';
+      fontUploadError = '';
+      updateBadgePreview();
       showCredentialStatuses();
       validationMessage('');
     }
@@ -358,8 +413,16 @@
           if (!/^[A-Za-z0-9_-]{0,64}$/.test(saved[key])) invalidInput(node, 'MetaTube 优先来源只能填写一个来源名称，可使用字母、数字、连字符和下划线。');
         }
         else if (key === 'WatermarkPosition') saved[key] = readSelect(node, ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'center'], '水印位置');
+        else if (key === 'WatermarkMode') saved[key] = readSelect(node, ['automatic', 'text'], '标记方式');
+        else if (key === 'WatermarkStyle') saved[key] = readSelect(node, badgeStyles, '角标风格');
+        else if (key === 'WatermarkFont') saved[key] = readSelect(node, badgeFonts, '角标字体');
         else saved[key] = String(node.value == null ? '' : node.value);
       });
+      saved.WatermarkBadgeTypes = enabledBadgeTypes();
+      if (saved.WatermarkMode === 'automatic' && saved.WatermarkFont === 'custom' && (fontUploadError || !customGlyphs)) {
+        invalidInput(input('WatermarkUpload'), fontUploadError || '请上传自定义字体。');
+      }
+      saved.WatermarkCustomGlyphs = customGlyphs;
       var latestSources = latest.SourceConfigs;
       var savedSources = dictionary();
       Object.keys(latestSources).forEach(function (name) { savedSources[name] = latestSources[name]; });
@@ -531,6 +594,7 @@
       var privateSaved = false;
       var result;
       try {
+        await fontUpload;
         validateCredentialActions();
         var saved = readConfiguration(await ApiClient.getPluginConfiguration(pluginId));
         stage = '读取安全源站授权';
