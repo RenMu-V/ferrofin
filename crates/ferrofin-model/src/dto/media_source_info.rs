@@ -186,6 +186,11 @@ pub struct MediaSourceInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcoding_url: Option<String>,
 
+    /// Gets or sets the direct stream URL (for direct-play).
+    /// Jellyfin clients use this to obtain the direct-play stream URL with `Static=true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direct_stream_url: Option<String>,
+
     /// Gets or sets the transcoding sub-protocol.
     pub transcoding_sub_protocol: crate::data::MediaStreamProtocol,
 
@@ -264,6 +269,7 @@ impl Default for MediaSourceInfo {
             timestamp: None,
             required_http_headers: HashMap::new(),
             transcoding_url: None,
+            direct_stream_url: None,
             transcoding_sub_protocol: crate::data::MediaStreamProtocol::default(),
             transcoding_container: None,
             analyze_duration_ms: None,

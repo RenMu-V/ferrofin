@@ -8219,10 +8219,13 @@ pub const VERIFIED: &[Verified] = &[
                null, true, false): ferrofin-core media_source_manager.rs \
                get_playback_media_sources, playback_sources over static_sources \
                (GetStaticMediaSources: an item that is not IHasMediaSources, a series or a \
-               genre, is its ArgumentException, a 400), playback_probe_path: a .strm \
-               item, or one whose first non-placeholder source lacks its main stream, is \
-               refreshed through item_refresh_remote_probe, EnableRemoteContentProbe and a \
-               FullRefresh, before its sources are read again; resolve_symlink_paths, \
+               genre, is its ArgumentException, a 400), playback_probe_path: a remote or \
+               changed .strm item, or one whose first non-placeholder source lacks its main \
+               stream, is refreshed through item_refresh_remote_probe, EnableRemoteContentProbe \
+               and a FullRefresh, before its sources are read again; the approved-local-STRM \
+               extension reuses existing streams for an unchanged validated target, as for \
+               a regular local file (GetPlaybackMediaSources compared at v12.4, 2026-12-21); \
+               resolve_symlink_paths, \
                ResolveSymlinkPaths: a file source's link to an existing file is read from \
                its final target), FfmpegAttachmentIo open_file, \
                run_ffmpeg → handlers/streaming.rs opened_file_response (FileStreamResult)",

@@ -1066,6 +1066,10 @@ fn apply_stream_decision(
     if stream.play_method == PlayMethod::DirectPlay {
         source.supports_direct_play = true;
         source.supports_direct_stream = true;
+        // Jellyfin clients (Yamby, mpv, etc.) need DirectStreamUrl with Static=true
+        // for direct-play to avoid transcoding or full-file download fallback.
+        let url = stream.to_url(None, token, None);
+        source.direct_stream_url = Some(url);
         apply_subtitle_delivery(source, &stream, support, token);
         return Ok(Some(StreamDecision {
             play_method: "DirectPlay",

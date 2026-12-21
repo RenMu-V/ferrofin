@@ -140,9 +140,10 @@ impl FerrofinMediaSourceManager {
     }
 
     /// The path of the item a playback must refresh with the remote probe
-    /// first (`GetPlaybackMediaSources`): a `.strm`, or a video/audio item whose
-    /// first source (never a placeholder) has no stream of its main type.
-    /// Works from the item's row when the caller has read it (`known`).
+    /// first (`GetPlaybackMediaSources`): a remote or changed `.strm`, or a
+    /// video/audio item whose first source (never a placeholder) has no stream
+    /// of its main type. Approved local shortcuts reuse their streams while
+    /// their target is unchanged. Works from the caller's item row (`known`).
     async fn playback_probe_path(
         &self,
         item_id: Uuid,
@@ -179,10 +180,24 @@ impl FerrofinMediaSourceManager {
                 .iter()
                 .all(|stream| stream.stream_type != wanted)
         };
-        let probe = crate::shortcut::is_strm(&path)
-            || (item.media_type.as_deref() == Some("Video") && lacks(MediaStreamType::Video))
+        let missing_stream = (item.media_type.as_deref() == Some("Video")
+            && lacks(MediaStreamType::Video))
             || (item.media_type.as_deref() == Some("Audio") && lacks(MediaStreamType::Audio));
-        Ok(probe.then_some(path))
+        if crate::shortcut::is_strm(&path) {
+            // Administrator-approved local shortcuts behave like their mounted
+            // files once probed. A full metadata refresh on every playback can
+            // exceed a client's request timeout on cloud mounts. Re-read and
+            // validate the shortcut so a changed target still gets refreshed.
+            let current_local_target = if !missing_stream && first.protocol == MediaProtocol::File {
+                crate::shortcut::read_target(&path, &self.strm_local_roots, false).await
+            } else {
+                None
+            };
+            if current_local_target.is_none() || current_local_target != first.path {
+                return Ok(Some(path));
+            }
+        }
+        Ok(missing_stream.then_some(path))
     }
 
     /// Wires the refresh a playback with a probe allowed forces on a `.strm`
@@ -3281,6 +3296,94 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(probed.lock().unwrap().len(), 3, "its stream is present");
+    }
+
+    /// A probed local shortcut avoids a full metadata refresh only while its
+    /// current target is still the approved file represented by the streams.
+    #[rstest::rstest]
+    #[case("unchanged", false)]
+    #[case("changed", true)]
+    #[case("remote", true)]
+    #[case("unapproved", true)]
+    #[case("missing_target", true)]
+    #[case("missing_shortcut", true)]
+    #[case("missing_stream", true)]
+    #[tokio::test]
+    async fn playback_reuses_only_an_unchanged_probed_local_shortcut(
+        #[case] scenario: &str,
+        #[case] refresh: bool,
+    ) {
+        let db = test_db().await;
+        let media = tempfile::tempdir().expect("media root");
+        let target = media.path().join("movie.mp4");
+        let other = media.path().join("other.mp4");
+        let shortcut = media.path().join("movie.strm");
+        std::fs::write(&target, b"media").unwrap();
+        std::fs::write(&other, b"other media").unwrap();
+        let current = match scenario {
+            "changed" => other.to_str().unwrap(),
+            "remote" => "https://origin/movie.mp4",
+            _ => target.to_str().unwrap(),
+        };
+        std::fs::write(&shortcut, current).unwrap();
+        let id = Uuid::from_u128(0x214);
+        seed_strm(
+            &db,
+            id,
+            shortcut.to_str().unwrap(),
+            &serde_json::json!({"IsShortcut": true, "ShortcutPath": target, "Container": "mp4"})
+                .to_string(),
+        )
+        .await;
+        if scenario != "missing_stream" {
+            FerrofinMediaStreamRepository::new(db.clone())
+                .save_media_streams(
+                    id,
+                    &[ferrofin_db::entities::base_items::MediaStreamInfoEntity {
+                        stream_type: 1,
+                        codec: Some("h264".to_owned()),
+                        ..Default::default()
+                    }],
+                )
+                .await
+                .unwrap();
+        }
+        if scenario == "missing_target" {
+            std::fs::remove_file(&target).unwrap();
+        }
+        if scenario == "missing_shortcut" {
+            std::fs::remove_file(&shortcut).unwrap();
+        }
+        let probed = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let probe: RemoteProbe = {
+            let probed = Arc::clone(&probed);
+            Arc::new(move |path| {
+                probed.lock().unwrap().push(path);
+                Box::pin(async { Ok(()) })
+            })
+        };
+        let roots = if scenario == "unapproved" {
+            Vec::new()
+        } else {
+            vec![media.path().to_path_buf()]
+        };
+        let mgr = manager(&db)
+            .with_strm_local_roots(roots)
+            .with_remote_probe(probe);
+        // Exercise both the streaming and PlaybackInfo entry points.
+        mgr.get_playback_media_sources(id, Uuid::nil(), true, false)
+            .await
+            .unwrap();
+        let item = crate::test_support::fetch_item(&db, id).await;
+        let sources = mgr
+            .get_playback_media_sources_for(&item, None, Uuid::nil(), true, true)
+            .await
+            .unwrap();
+        assert_eq!(probed.lock().unwrap().len(), if refresh { 2 } else { 0 });
+        if !refresh {
+            assert_eq!(sources[0].path.as_deref(), target.to_str());
+            assert_eq!(sources[0].media_streams[0].codec.as_deref(), Some("h264"));
+        }
     }
 
     /// `ResolveSymlinkPaths`: playback sources read without path substitution
