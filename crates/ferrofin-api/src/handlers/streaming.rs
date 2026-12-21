@@ -926,15 +926,25 @@ mod remote_static_tests {
                 let mut buffer = [0_u8; 4096];
                 let read = stream.read(&mut buffer).await.expect("request");
                 origin_request.extend_from_slice(&buffer[..read]);
-                if origin_request.windows(4).any(|window| window == b"\r\n\r\n") {
+                if origin_request
+                    .windows(4)
+                    .any(|window| window == b"\r\n\r\n")
+                {
                     break;
                 }
             }
             let origin_request = String::from_utf8_lossy(&origin_request).to_ascii_lowercase();
-            assert!(origin_request.contains("range: bytes=2-5"), "{origin_request}");
+            assert!(
+                origin_request.contains("range: bytes=2-5"),
+                "{origin_request}"
+            );
             let matches = origin_request.contains("if-range: \"current\"");
             let (status, content_range, body) = if matches {
-                ("206 Partial Content", "Content-Range: bytes 2-5/10\r\n", "2345")
+                (
+                    "206 Partial Content",
+                    "Content-Range: bytes 2-5/10\r\n",
+                    "2345",
+                )
             } else {
                 ("200 OK", "", "0123456789")
             };
@@ -942,7 +952,10 @@ mod remote_static_tests {
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n{content_range}ETag: \"current\"\r\nLast-Modified: Mon, 21 Dec 2026 12:00:00 GMT\r\nConnection: close\r\n\r\n{body}",
                 body.len(),
             );
-            stream.write_all(response.as_bytes()).await.expect("response");
+            stream
+                .write_all(response.as_bytes())
+                .await
+                .expect("response");
         });
         let request = Request::builder()
             .header(header::RANGE, "bytes=2-5")
