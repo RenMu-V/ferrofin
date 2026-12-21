@@ -378,6 +378,7 @@ jobs:
         with:
           toolchain: 1.100.1 # = rust-toolchain.toml
           components: llvm-tools-preview
+          targets: wasm32-wasip2
       - run: rustup toolchain uninstall stable # keeps rust-cache's key stable (see clippy)
       - *build-libjpeg-turbo # the libjpeg-turbo the workspace links (see clippy)
       # Before rust-cache and install-action, so `sccache` is on PATH for any cargo they run.
@@ -398,6 +399,7 @@ jobs:
       - name: coverage gate (per crate)
         env:
           SHARD: ${{ matrix.shard }}
+          FERROFIN_WASM_GUEST_TESTS: "1"
         run: scripts/coverage-gate.sh "$SHARD"
       - name: sccache stats
         if: always()

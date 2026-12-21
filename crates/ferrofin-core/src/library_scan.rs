@@ -14936,12 +14936,10 @@ impl LibraryScanner {
         } = art;
         let mut cut_short = false;
         let dirs = art_cache.dirs.clone();
-        // Keep metadata-folder artwork until acquisition succeeds. The
-        // local-metadata mode follows upstream: replacement deletes the
-        // beside-media image files before reading any providers.
-        let replace_beside_images = fetch == ImageFetch::All && self.image_saver.is_some();
+        // Explicit remove-old-images refreshes delete stored artwork before
+        // acquisition. Ordinary full image refreshes keep old files until a
+        // replacement succeeds, so a failed provider does not blank the item.
         let removed = remove_existing
-            && (fetch == ImageFetch::None || replace_beside_images)
             && self
                 .remove_item_images(entity, stored, dirs.as_deref())
                 .await;
