@@ -308,6 +308,29 @@ fn metatube_default_origin_keeps_existing_paths_and_uses_only_matching_id() {
 }
 
 #[test]
+fn metatube_detail_uses_cover_fields_and_skips_empty_image_aliases() {
+    const DETAIL: &[u8] = br#"{"data":{"number":"ABP-123","title":"MetaTube title","big_cover_url":"","cover_url":"https://pics.dmm.co.jp/digital/video/abp00123/abp00123pl.jpg","big_thumb_url":"","thumb_url":"https://pics.dmm.co.jp/digital/video/abp00123/abp00123ps.jpg","summary":""}}"#;
+    let config = metatube_only_config(METATUBE, "");
+    let engine = Engine::new(metatube_fixture_transport_with_detail(METATUBE, DETAIL));
+    let metadata = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+
+    assert_eq!(
+        metadata.poster_url,
+        "https://pics.dmm.co.jp/digital/video/abp00123/abp00123pl.jpg"
+    );
+    assert_eq!(
+        metadata.thumb_url,
+        "https://pics.dmm.co.jp/digital/video/abp00123/abp00123ps.jpg"
+    );
+    assert!(metadata.overview.is_empty());
+
+    let detail_with_synopsis = br#"{"data":{"number":"ABP-123","summary":"","synopsis":"MetaTube synopsis"}}"#;
+    let engine = Engine::new(metatube_fixture_transport_with_detail(METATUBE, detail_with_synopsis));
+    let metadata = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+    assert_eq!(metadata.overview, "MetaTube synopsis");
+}
+
+#[test]
 fn metatube_only_runs_as_a_missing_field_fallback_and_fills_the_synopsis() {
     let mut config = source_only_config("javbus", JAVBUS, "javbus");
     config.metatube_enabled = true;

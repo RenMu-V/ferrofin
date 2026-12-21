@@ -638,9 +638,17 @@ impl<T: Transport> Engine<T> {
         let detail: Value = serde_json::from_slice(&detail.body).map_err(|_| "invalid MetaTube detail JSON".to_owned())?;
         let object = metatube_data(&detail, "detail")?;
         if !item_number_matches(object, number) && item_number_from_value(object).is_some() { return Ok(None); }
-        let poster = metatube_image_value(object, &["poster", "poster_url", "image", "image_url"], &base_origin)
+        let poster = metatube_image_value(
+            object,
+            &["big_cover_url", "poster", "poster_url", "image", "image_url", "cover_url"],
+            &base_origin,
+        )
             .unwrap_or_else(|| meta_image_url(base, "primary", &provider, &id));
-        let thumb = metatube_image_value(object, &["thumb", "thumb_url", "thumbnail_url"], &base_origin)
+        let thumb = metatube_image_value(
+            object,
+            &["big_thumb_url", "thumb", "thumb_url", "thumbnail_url"],
+            &base_origin,
+        )
             .unwrap_or_else(|| meta_image_url(base, "thumb", &provider, &id));
         let backdrop = metatube_image_value(object, &["backdrop", "backdrop_url"], &base_origin)
             .unwrap_or_else(|| meta_image_url(base, "backdrop", &provider, &id));
@@ -650,7 +658,7 @@ impl<T: Transport> Engine<T> {
             number: number.into(),
             title: value_text(object, &["title", "name"]).unwrap_or_default(),
             original_title: value_text(object, &["original_title", "originalTitle"]).unwrap_or_default(),
-            overview: value_text(object, &["summary", "overview", "plot", "description"]).unwrap_or_default(),
+            overview: value_text(object, &["summary", "overview", "plot", "description", "synopsis"]).unwrap_or_default(),
             release_date: value_text(object, &["release_date", "premiere_date", "releaseDate"]).unwrap_or_default(),
             studio: value_text(object, &["studio", "maker"]).unwrap_or_default(),
             series: value_text(object, &["series"]).unwrap_or_default(),
@@ -869,23 +877,38 @@ fn public_url(raw: &str) -> Option<Url> { let url = Url::parse(raw).ok()?; is_al
 fn candidate_from_raw(raw: &str, base: &str) -> String { let Some(mut url) = Url::parse(raw).ok().or_else(|| Url::parse(base).ok()?.join(raw).ok()) else { return String::new(); }; if !is_allowed_image_url(&url) { return String::new(); } url.set_query(None); url.set_fragment(None); url.to_string() }
 pub fn is_allowed_public_url(url: &Url) -> bool { if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() { return false; } let Some(host) = url.host_str() else { return false; }; DECLARED_EGRESS.iter().any(|entry| host.eq_ignore_ascii_case(entry)) }
 pub fn is_allowed_image_url(url: &Url) -> bool { is_allowed_public_url(url) && ["javbus.com", "www.javbus.com", "javdb.com", "www.javdb.com", "pics.dmm.co.jp", "c0.jdbstatic.com", "metatube"].iter().any(|host| url.host_str().is_some_and(|value| value.eq_ignore_ascii_case(host))) }
-fn value_text(value: &Value, keys: &[&str]) -> Option<String> { keys.iter().find_map(|key| value.get(key)).and_then(|value| value.as_str().map(|value| text_content(value, MAX_TEXT_BYTES)).or_else(|| value.as_i64().map(|value| value.to_string()))) }
+fn value_text(value: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        value.get(*key).and_then(|value| {
+            value
+                .as_str()
+                .map(|value| text_content(value, MAX_TEXT_BYTES))
+                .filter(|value| !value.is_empty())
+                .or_else(|| value.as_i64().map(|value| value.to_string()))
+        })
+    })
+}
 fn value_list(value: &Value, keys: &[&str]) -> Vec<String> { keys.iter().find_map(|key| value.get(key).and_then(Value::as_array)).map(|items| items.iter().take(MAX_LIST_ITEMS).filter_map(|item| item.as_str().map(|value| text_content(value, 512)).or_else(|| item.get("name").and_then(Value::as_str).map(|value| text_content(value, 512)))).filter(|value| !value.is_empty()).collect()).unwrap_or_default() }
 fn metatube_image_value(value: &Value, keys: &[&str], base_origin: &str) -> Option<String> {
-    value_text(value, keys).filter(|value| {
-        Url::parse(value).ok().is_some_and(|url| {
-            if url.scheme() != "https"
-                || !url.host_str().is_some_and(|host| !host.is_empty())
-                || !url.username().is_empty()
-                || url.password().is_some()
-                || url_has_userinfo(value)
-                || url.query().is_some()
-                || url.fragment().is_some()
-            {
-                return false;
-            }
-            is_allowed_image_url(&url) || url.origin().ascii_serialization() == base_origin
-        })
+    keys.iter().find_map(|key| {
+        let value = value.get(*key)?.as_str()?;
+        let value = text_content(value, MAX_TEXT_BYTES);
+        if value.is_empty() {
+            return None;
+        }
+        let url = Url::parse(&value).ok()?;
+        if url.scheme() != "https"
+            || !url.host_str().is_some_and(|host| !host.is_empty())
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url_has_userinfo(&value)
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        (is_allowed_image_url(&url) || url.origin().ascii_serialization() == base_origin)
+            .then_some(value)
     })
 }
 fn url_has_userinfo(value: &str) -> bool {
