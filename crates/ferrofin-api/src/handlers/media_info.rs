@@ -2400,8 +2400,8 @@ mod tests {
     }
 
     #[rstest::rstest]
-        #[case::video(DlnaProfileType::Video, "Videos")]
-        #[case::audio(DlnaProfileType::Audio, "Audio")]
+    #[case::video(DlnaProfileType::Video, "Videos")]
+    #[case::audio(DlnaProfileType::Audio, "Audio")]
     fn direct_stream_url_is_static_for_direct_play_and_direct_stream(
         #[case] media_type: DlnaProfileType,
         #[case] route: &str,
