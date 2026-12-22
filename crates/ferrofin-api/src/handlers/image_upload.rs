@@ -9,7 +9,57 @@
 //! decoding the body and validating the image `Content-Type` — rather than each
 //! handler re-deriving them.
 
+use std::borrow::Cow;
+
 use ferrofin_model::net::mime_types;
+
+/// Decodes a Jellyfin Base64 upload or a binary image from a file uploader.
+pub(crate) fn decode_item_image<'a>(
+    content_type: Option<&str>,
+    body: &'a [u8],
+) -> Result<(Cow<'a, [u8]>, String), &'static str> {
+    let declared = try_get_image_extension_from_content_type(content_type);
+    if declared.is_none()
+        && content_type.is_some_and(|value| {
+            !value
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .eq_ignore_ascii_case(mime_types::DEFAULT_MIME_TYPE)
+        })
+    {
+        return Err("Incorrect ContentType.");
+    }
+
+    if let Some(extension) = mime_types::sniff_image_ext(body) {
+        let mime_type = mime_types::get_mime_type(&format!(".{extension}"));
+        return Ok((Cow::Borrowed(body), mime_type.to_owned()));
+    }
+
+    let text = std::str::from_utf8(body)
+        .map_err(|_| "image data is not valid base64 or a supported binary image")?
+        .trim();
+    let data_url = text.strip_prefix("data:").and_then(|value| {
+        let (kind, encoded) = value.split_once(',')?;
+        try_get_image_extension_from_content_type(Some(kind.strip_suffix(";base64")?))?;
+        Some(encoded)
+    });
+    let decoded =
+        decode_base64(data_url.unwrap_or(text)).ok_or("image data is not valid base64")?;
+    if decoded.is_empty() {
+        return Err("image body is empty");
+    }
+    let mime_type = match (declared, data_url) {
+        (Some(image), None) => image.mime_type,
+        _ => {
+            let extension =
+                mime_types::sniff_image_ext(&decoded).ok_or("Incorrect ContentType.")?;
+            mime_types::get_mime_type(&format!(".{extension}")).to_owned()
+        }
+    };
+    Ok((Cow::Owned(decoded), mime_type))
+}
 
 /// Decodes a standard (RFC 4648) base64 string into bytes, returning `None` on
 /// any invalid character.
@@ -100,7 +150,10 @@ pub(crate) fn try_get_image_extension_from_content_type(
 
 #[cfg(test)]
 mod tests {
-    use super::{ImageContentType, decode_base64, try_get_image_extension_from_content_type};
+    use super::{
+        ImageContentType, decode_base64, decode_item_image,
+        try_get_image_extension_from_content_type,
+    };
     use rstest::rstest;
 
     #[test]
@@ -133,6 +186,25 @@ mod tests {
     #[test]
     fn rejects_non_base64() {
         assert!(decode_base64("not*base64").is_none());
+    }
+
+    #[rstest]
+    #[case(Some("image/jpeg"), b"\x89PNG\r\n\x1a\n")]
+    #[case(Some("application/octet-stream"), b"\x89PNG\r\n\x1a\n")]
+    #[case(None, b"\x89PNG\r\n\x1a\n")]
+    #[case(Some("image/png"), b"data:image/png;base64,iVBORw0KGgo=")]
+    #[case(Some("application/octet-stream"), b"iVBORw0KGgo=")]
+    fn detects_the_uploaded_image_type(#[case] content_type: Option<&str>, #[case] body: &[u8]) {
+        let (bytes, mime_type) = decode_item_image(content_type, body).expect("image");
+        assert_eq!(bytes.as_ref(), b"\x89PNG\r\n\x1a\n");
+        assert_eq!(mime_type, "image/png");
+    }
+
+    #[test]
+    fn rejects_unrecognized_binary_data() {
+        assert!(decode_item_image(Some("image/png"), b"\xffnot an image").is_err());
+        assert!(decode_item_image(Some("application/octet-stream"), b"aGk=").is_err());
+        assert!(decode_item_image(Some("text/html"), b"\x89PNG\r\n\x1a\n").is_err());
     }
 
     /// Upstream `ImageControllerTests.TryGetImageExtensionFromContentType_Valid_True`,

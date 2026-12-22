@@ -1019,22 +1019,7 @@ mod destination_tests {
     }
 }
 
-/// Recognizes JPEG, PNG, GIF and WebP magic before persisting plugin artwork.
-/// This identifies the file format; image processing validates its dimensions.
-#[must_use]
-pub fn sniff_image_ext(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\xFF\xD8\xFF") {
-        Some("jpg")
-    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("png")
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        Some("gif")
-    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some("webp")
-    } else {
-        None
-    }
-}
+pub use ferrofin_model::net::mime_types::sniff_image_ext;
 
 /// The brands of an ISO media file that hold an image: AVIF and HEIF. A movie
 /// has the same `ftyp` box with other brands.

@@ -27,12 +27,14 @@
 //! Ferrofin does, so a real-time monitoring toggle applies at once (its
 //! `VERIFIED` row).
 
+use std::collections::HashMap;
+
 use axum::Router;
 use axum::extract::{Json, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use ferrofin_model::configuration::{LibraryOptions, MediaPathInfo};
-use ferrofin_model::entities::CollectionTypeOptions;
+use ferrofin_model::entities::{CollectionTypeOptions, ImageType};
 use ferrofin_model::entities_media::VirtualFolderInfo;
 use ferrofin_traits::error::ServiceError;
 use uuid::Uuid;
@@ -117,20 +119,68 @@ async fn library_id_by_name(state: &AppState, name: &str) -> Option<Uuid> {
         })
 }
 
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "PascalCase")]
+struct VirtualFolderWithImages {
+    #[serde(flatten)]
+    folder: VirtualFolderInfo,
+    id: Option<String>,
+    image_tags: HashMap<ImageType, String>,
+    primary_image_tag: Option<String>,
+    backdrop_image_tags: Vec<String>,
+}
+
 /// `GET /Library/VirtualFolders` — the configured virtual folders.
 ///
-/// Port of `LibraryStructureController.GetVirtualFolders`.
+/// The `Id` alias and image tags let clients of the jellyfin-rs fork discover
+/// and cache the cover through `/Items/{itemId}/Images/Primary`.
 #[utoipa::path(
     get,
     path = "/Library/VirtualFolders",
-    responses((status = 200, description = "Virtual folders retrieved", body = [VirtualFolderInfo])),
+    responses((status = 200, description = "Virtual folders retrieved", body = [VirtualFolderWithImages])),
     tag = "ferrofin"
 )]
 async fn get_virtual_folders(
     State(state): State<AppState>,
     FirstTimeSetupOrElevated(_auth): FirstTimeSetupOrElevated,
-) -> Result<Json<Vec<VirtualFolderInfo>>, ApiError> {
-    Ok(Json(state.virtual_folders.get_virtual_folders().await?))
+) -> Result<Json<Vec<VirtualFolderWithImages>>, ApiError> {
+    let folders = state.virtual_folders.get_virtual_folders().await?;
+    let mut response = Vec::with_capacity(folders.len());
+    for folder in folders {
+        let mut image_tags = HashMap::new();
+        let mut backdrop_image_tags = Vec::new();
+        if let Some(processor) = state.image_processor.as_deref()
+            && let Some(id) = folder
+                .item_id
+                .as_deref()
+                .and_then(|id| Uuid::parse_str(id).ok())
+        {
+            let images = state.library.get_item_images(id).await?;
+            if !images.is_empty()
+                && let Some(item) = state.library.get_item_by_id(id).await?
+            {
+                for image in images {
+                    if let Some(tag) = processor
+                        .get_image_cache_tag(item.path.as_deref(), &image)
+                        .await?
+                    {
+                        if image.image_type == ImageType::Backdrop {
+                            backdrop_image_tags.push(tag.clone());
+                        }
+                        image_tags.entry(image.image_type).or_insert(tag);
+                    }
+                }
+            }
+        }
+        response.push(VirtualFolderWithImages {
+            id: folder.item_id.clone(),
+            folder,
+            primary_image_tag: image_tags.get(&ImageType::Primary).cloned(),
+            image_tags,
+            backdrop_image_tags,
+        });
+    }
+    Ok(Json(response))
 }
 
 /// The request body of `POST /Library/VirtualFolders`.

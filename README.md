@@ -177,6 +177,27 @@ Configuration is via CLI flags, `FERROFIN_*` environment variables, or
 `{data_dir}/config.toml`, in that order of precedence. The full surface is in
 [`docs/CONFIG.md`](docs/CONFIG.md).
 
+### Uploading a media library cover
+
+List libraries with `GET /Library/VirtualFolders` and use the library's `ItemId`
+(also returned as `Id`). With a server API key or administrator token, send a
+JPEG, PNG, GIF or WebP file as the body of `POST /Items/{itemId}/Images/Primary`.
+For example, set `SERVER`, `LIBRARY_ID` and `API_KEY` for your server and library,
+then upload a PNG.
+
+```sh
+curl --fail-with-body --request POST \
+  --header "X-Emby-Token: $API_KEY" \
+  --header "Content-Type: image/png" \
+  --data-binary @cover.png \
+  "$SERVER/Items/$LIBRARY_ID/Images/Primary"
+```
+
+A successful upload returns `204 No Content`. Read the image with `GET` at the
+same URL. Refresh `/Library/VirtualFolders` to get the current `PrimaryImageTag`
+and pass it as `?tag=...` when caching the cover. Jellyfin's Base64 upload
+format is also supported.
+
 ## Migrating from Jellyfin
 
 Ferrofin reads Jellyfin's database directly. Point it at a data directory containing a Jellyfin

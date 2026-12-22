@@ -21,12 +21,13 @@ use ferrofin_api::test_support::{
     FakeDevices, FakeDisplayPreferences, FakeFileSystem, FakeLocalization, FakeLyrics,
     FakeMediaSegments, FakeMediaSources, FakeMusic, FakePlaylists, FakeQuickConnect, FakeSearch,
     FakeSessions, FakeSimilarItems, FakeSubtitles, FakeSystem, FakeTasks, FakeTrickplay,
-    FakeTvSeries, FakeUserData, FakeUserViews, fake_user_entity,
+    FakeTvSeries, FakeUserData, FakeUserViews, FakeVirtualFolders, fake_user_entity,
 };
 use ferrofin_db::entities::base_items::BaseItemEntity;
 use ferrofin_db::entities::users::UserEntity;
 use ferrofin_model::data::BaseItemKind;
 use ferrofin_model::entities::ImageType;
+use ferrofin_model::entities_media::VirtualFolderInfo;
 use ferrofin_model::providers::{ImageProviderInfo, RemoteImageInfo, RemoteImageQuery};
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::library::{LibraryManager, UserManager};
@@ -814,6 +815,7 @@ struct RecordingProcessor {
     asked: Mutex<Vec<ferrofin_traits::options::ImageProcessingOptions>>,
     mime_type: Option<&'static str>,
     date_modified: Option<chrono::DateTime<chrono::Utc>>,
+    cache_tags: bool,
 }
 
 #[async_trait]
@@ -853,9 +855,11 @@ impl ferrofin_traits::drawing::ImageProcessor for RecordingProcessor {
     async fn get_image_cache_tag(
         &self,
         _item_path: Option<&str>,
-        _image: &ItemImageInfo,
+        image: &ItemImageInfo,
     ) -> Result<Option<String>, ServiceError> {
-        Ok(None)
+        Ok(self
+            .cache_tags
+            .then(|| format!("{:?}-tag", image.image_type)))
     }
     async fn get_image_cache_tag_for_path(
         &self,
@@ -1862,6 +1866,77 @@ async fn set_item_image_saves_and_returns_204() {
         saved.as_slice(),
         [(ITEM_ID, "image/png".to_owned(), ImageType::Primary, None)]
     );
+}
+
+#[tokio::test]
+async fn item_image_uploads_accept_binary_covers_from_file_uploaders() {
+    let s = elevated_stubs(String::new(), String::new());
+    let app = create_router(state(&s));
+    for (index, content_type) in [("", "image/png"), ("/0", "application/octet-stream")] {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/Items/{ITEM_ID}/Images/Primary{index}"))
+            .header("Authorization", "Bearer token")
+            .header("Content-Type", content_type)
+            .body(Body::from(&b"\x89PNG\r\n\x1a\n"[..]))
+            .expect("request");
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+    let saved = s.providers.saved.lock().expect("lock");
+    assert_eq!(
+        saved.as_slice(),
+        [
+            (ITEM_ID, "image/png".to_owned(), ImageType::Primary, None),
+            (ITEM_ID, "image/png".to_owned(), ImageType::Primary, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn virtual_folders_expose_their_cover_ids_and_cache_tags() {
+    let mut s = elevated_stubs(String::new(), String::new());
+    s.processor = Some(Arc::new(RecordingProcessor {
+        cache_tags: true,
+        ..Default::default()
+    }));
+    let item_id = ITEM_ID.simple().to_string();
+    let folders = Arc::new(FakeVirtualFolders::seeded(vec![
+        VirtualFolderInfo {
+            name: Some("With cover".to_owned()),
+            item_id: Some(item_id.clone()),
+            primary_image_item_id: Some(item_id.clone()),
+            ..Default::default()
+        },
+        VirtualFolderInfo {
+            name: Some("Without cover".to_owned()),
+            item_id: Some(MISSING_ID.simple().to_string()),
+            ..Default::default()
+        },
+    ]));
+    let response = create_router(state(&s).with_virtual_folders(folders))
+        .oneshot(
+            Request::builder()
+                .uri("/Library/VirtualFolders")
+                .header("Authorization", "Bearer token")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let folders: serde_json::Value = serde_json::from_slice(&body).expect("folders");
+    assert_eq!(folders[0]["Id"], item_id);
+    assert_eq!(folders[0]["Id"], folders[0]["ItemId"]);
+    assert_eq!(folders[0]["Id"], folders[0]["PrimaryImageItemId"]);
+    assert_eq!(folders[0]["ImageTags"]["Primary"], "Primary-tag");
+    assert_eq!(folders[0]["PrimaryImageTag"], "Primary-tag");
+    assert_eq!(folders[0]["BackdropImageTags"][0], "Backdrop-tag");
+    assert_eq!(folders[1]["ImageTags"], serde_json::json!({}));
+    assert!(folders[1]["PrimaryImageTag"].is_null());
 }
 
 #[tokio::test]

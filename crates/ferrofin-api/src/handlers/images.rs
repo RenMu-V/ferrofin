@@ -36,8 +36,8 @@
 //!
 //! The item-image *write* routes are ported too:
 //! `POST`/`DELETE /Items/{itemId}/Images/{imageType}[/{imageIndex}]`. The upload
-//! body is base64-encoded image bytes with the MIME type in the `Content-Type`
-//! header (Jellyfin's `[AcceptsImageFile]`), decoded via the shared
+//! body accepts the Jellyfin Base64 format or a binary JPEG, PNG, GIF or WebP,
+//! decoded via the shared
 //! `image_upload` helpers and handed to
 //! `ProviderManager::save_image`/`ProviderManager::delete_image`. The
 //! provider manager writes the file into the item's metadata folder (the image
@@ -48,7 +48,7 @@
 use std::borrow::Cow;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request, State};
 use axum::handler::Handler;
 use axum::http::StatusCode;
@@ -69,7 +69,9 @@ use uuid::Uuid;
 use crate::auth::{AuthenticatedIdentity, RequireAdmin, RequireAuth};
 use crate::error::ApiError;
 use crate::extract::{DotnetGuid, Query, RequiredRouteString, RouteParameter, upload_body_limit};
-use crate::handlers::image_upload::{decode_base64, try_get_image_extension_from_content_type};
+use crate::handlers::image_upload::{
+    decode_base64, decode_item_image, try_get_image_extension_from_content_type,
+};
 use crate::handlers::items::resolve_user;
 use crate::handlers::run_detached;
 use crate::handlers::users::UserIdQuery;
@@ -1641,37 +1643,28 @@ async fn delete_user_image_by_index_legacy(
     delete_user_image(state, auth, Query(query)).await
 }
 
-/// Reads the raw base64 upload body and its image MIME type, then saves it.
-///
-/// Shared tail of `SetItemImage`/`SetItemImageByIndex`: validates the
-/// `Content-Type` with `TryGetImageExtensionFromContentType` (an image type
-/// `ToExtension` knows, else `400 Incorrect ContentType.`), base64-decodes the body
-/// (`400` on invalid base64), and stores the bytes via
-/// [`ProviderManager::save_image`] at `image_type`/`index`. Returns `204`.
+/// Decodes and stores the upload via [`ProviderManager::save_image`].
 async fn save_item_image(
     state: &AppState,
     item_id: Uuid,
     image_type: ImageType,
     image_index: Option<i32>,
     content_type: Option<&str>,
-    body: &str,
+    body: &[u8],
 ) -> Result<StatusCode, ApiError> {
-    let image = try_get_image_extension_from_content_type(content_type)
-        .ok_or_else(|| ApiError::BadRequest("Incorrect ContentType.".to_owned()))?;
-    let bytes = decode_base64(body.trim())
-        .ok_or_else(|| ApiError::BadRequest("image data is not valid base64".to_owned()))?;
+    let (bytes, mime_type) = decode_item_image(content_type, body)
+        .map_err(|message| ApiError::BadRequest(message.to_owned()))?;
     state
         .providers
-        .save_image(item_id, &bytes, &image.mime_type, image_type, image_index)
+        .save_image(item_id, &bytes, &mime_type, image_type, image_index)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// `POST /Items/{itemId}/Images/{imageType}` — upload an item's image.
 ///
-/// Port of `ImageController.SetItemImage`. A missing item is `404`, a
-/// `Content-Type` that is not a known image type (or a non-base64 body) is
-/// `400`, and on success the image is saved and the handler returns `204`.
+/// Accepts Jellyfin Base64 uploads and raw JPEG, PNG, GIF or WebP files.
+/// The library's `ItemId` can be used to upload its Primary cover.
 #[utoipa::path(
     post,
     path = "/Items/{itemId}/Images/{imageType}",
@@ -1681,7 +1674,7 @@ async fn save_item_image(
     ),
     responses(
         (status = 204, description = "Image saved"),
-        (status = 400, description = "Incorrect content type"),
+        (status = 400, description = "Invalid image content type or body"),
         (status = 404, description = "Item not found"),
     ),
     tag = "ferrofin"
@@ -1691,7 +1684,7 @@ async fn set_item_image(
     RequireAdmin(auth): RequireAdmin,
     Path((DotnetGuid(item_id), image_type)): Path<(DotnetGuid, String)>,
     headers: axum::http::HeaderMap,
-    body: String,
+    body: Bytes,
 ) -> Result<StatusCode, ApiError> {
     let image_type = parse_image_type(&image_type)?;
     require_item(&state, item_id, auth.user.as_deref()).await?;
@@ -1706,6 +1699,7 @@ async fn set_item_image(
 /// Port of `ImageController.SetItemImageByIndex`. Jellyfin accepts the route
 /// index but saves without it: multi-image types append and single-image types
 /// replace their sole image, just as on the unindexed upload route.
+/// Both routes support the same Base64 and binary upload formats.
 #[utoipa::path(
     post,
     path = "/Items/{itemId}/Images/{imageType}/{imageIndex}",
@@ -1716,7 +1710,7 @@ async fn set_item_image(
     ),
     responses(
         (status = 204, description = "Image saved"),
-        (status = 400, description = "Incorrect content type"),
+        (status = 400, description = "Invalid image content type or body"),
         (status = 404, description = "Item not found"),
     ),
     tag = "ferrofin"
@@ -1726,7 +1720,7 @@ async fn set_item_image_by_index(
     RequireAdmin(auth): RequireAdmin,
     Path((DotnetGuid(item_id), image_type, image_index)): Path<(DotnetGuid, String, String)>,
     headers: axum::http::HeaderMap,
-    body: String,
+    body: Bytes,
 ) -> Result<StatusCode, ApiError> {
     let _image_index: i32 = crate::query::bind_route_number(&image_index, "imageIndex")?;
     let image_type = parse_image_type(&image_type)?;

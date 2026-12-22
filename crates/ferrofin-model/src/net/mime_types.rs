@@ -304,6 +304,22 @@ pub fn get_mime_type(filename: &str) -> &'static str {
     get_mime_type_or(filename, Some(DEFAULT_MIME_TYPE)).unwrap_or(DEFAULT_MIME_TYPE)
 }
 
+/// Recognizes JPEG, PNG, GIF and WebP by their file signatures.
+#[must_use]
+pub fn sniff_image_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\xFF\xD8\xFF") {
+        Some("jpg")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
 /// Returns the generic `video/<ext-without-dot>` MIME type for a known video
 /// extension, mirroring the C# `string.Concat("video/", ext.AsSpan(1))`
 /// catch-all, for the [`VIDEO_FILE_EXTENSIONS`] neither table names (the
