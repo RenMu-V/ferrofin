@@ -2070,6 +2070,7 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
         item: &ferrofin_traits::providers::DynamicMetadataLookup,
         wanted: &[ferrofin_model::entities::ImageType],
     ) -> Result<Vec<(ferrofin_model::entities::ImageType, Vec<u8>)>, ServiceError> {
+        const MAX_QUALITY_PROBES: usize = 4;
         if wanted.is_empty() {
             return Ok(Vec::new());
         }
@@ -2083,10 +2084,13 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
                 .filter(|(index, candidate)| candidate.kind == *kind && !attempted.contains(index))
                 .take(32)
                 .collect::<Vec<_>>();
-            // A provider may return stale URLs or one CDN may be down. Try
-            // the next bounded candidate for the same slot before giving up.
+            // A provider may return stale URLs, placeholders, or low-resolution
+            // thumbnails. Accept the first high-resolution hit immediately;
+            // otherwise probe up to MAX_QUALITY_PROBES valid candidates and
+            // pick the highest-quality result (strictly greater keeps order).
+            let mut best: Option<(usize, artwork::ProcessedArtwork)> = None;
+            let mut valid_probes = 0usize;
             for (index, candidate) in matching {
-                attempted.insert(index);
                 let plugin = Arc::clone(&self.plugin);
                 let http = Arc::clone(&self.http);
                 let url = candidate.info.url.clone();
@@ -2107,23 +2111,39 @@ impl ferrofin_traits::providers::DynamicMetadataProvider for WasmMetadataProvide
                         timeout,
                         &url,
                     )
-                    .and_then(|bytes| artwork::process(bytes, plan.as_ref(), cap))
+                    .and_then(|bytes| artwork::process_with_quality(bytes, plan.as_ref(), cap))
                 })
                 .await
                 .map_err(|e| ServiceError::backend(format!("image download task failed: {e}")))?;
                 match downloaded {
-                    Ok(bytes) => {
-                        out.push((*kind, bytes));
-                        break;
+                    Ok(art) => {
+                        valid_probes += 1;
+                        let is_hd = art.is_high_resolution();
+                        let replace = best
+                            .as_ref()
+                            .is_none_or(|(_, cur)| art.quality_rank() > cur.quality_rank());
+                        if replace {
+                            best = Some((index, art));
+                        }
+                        if is_hd || valid_probes >= MAX_QUALITY_PROBES {
+                            break;
+                        }
                     }
-                    Err(reason) => warn!(
-                        plugin = %self.plugin.descriptor.id,
-                        item_id = %item.item_id,
-                        kind = ?kind,
-                        reason,
-                        "wasm plugin artwork candidate refused/failed; trying the next candidate"
-                    ),
+                    Err(reason) => {
+                        attempted.insert(index);
+                        warn!(
+                            plugin = %self.plugin.descriptor.id,
+                            item_id = %item.item_id,
+                            kind = ?kind,
+                            reason,
+                            "wasm plugin artwork candidate refused/failed; trying the next candidate"
+                        );
+                    }
                 }
+            }
+            if let Some((winner_index, winner)) = best {
+                attempted.insert(winner_index);
+                out.push((*kind, winner.bytes));
             }
         }
         Ok(out)

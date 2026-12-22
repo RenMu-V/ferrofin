@@ -422,18 +422,39 @@ pub struct CatalogMetadata {
     pub actors: Vec<PersonRecord>, pub external_ids: Vec<(String, String)>,
     pub poster_url: String, pub thumb_url: String, pub backdrop_url: String,
     pub preview_url: String, pub source_language: Option<String>,
+    #[serde(default)]
+    pub poster_candidates: Vec<String>,
+    #[serde(default)]
+    pub thumb_candidates: Vec<String>,
 }
 
 impl CatalogMetadata {
+    fn record_artwork(&mut self) {
+        if !self.poster_url.is_empty() {
+            push_unique(&mut self.poster_candidates, self.poster_url.clone());
+        }
+        if !self.thumb_url.is_empty() {
+            push_unique(&mut self.thumb_candidates, self.thumb_url.clone());
+        }
+    }
     fn merge(&mut self, other: Self) {
+        self.record_artwork();
         if self.title.is_empty() { self.title = other.title; }
         if self.original_title.is_empty() { self.original_title = other.original_title; }
         if self.overview.is_empty() { self.overview = other.overview; }
         if self.release_date.is_empty() { self.release_date = other.release_date; }
         if self.studio.is_empty() { self.studio = other.studio; }
         if self.series.is_empty() { self.series = other.series; }
-        if self.poster_url.is_empty() { self.poster_url = other.poster_url; }
-        if self.thumb_url.is_empty() { self.thumb_url = other.thumb_url; }
+        if !other.poster_url.is_empty() {
+            if self.poster_url.is_empty() { self.poster_url = other.poster_url.clone(); }
+            push_unique(&mut self.poster_candidates, other.poster_url);
+        }
+        for url in other.poster_candidates { push_unique(&mut self.poster_candidates, url); }
+        if !other.thumb_url.is_empty() {
+            if self.thumb_url.is_empty() { self.thumb_url = other.thumb_url.clone(); }
+            push_unique(&mut self.thumb_candidates, other.thumb_url);
+        }
+        for url in other.thumb_candidates { push_unique(&mut self.thumb_candidates, url); }
         if self.backdrop_url.is_empty() { self.backdrop_url = other.backdrop_url; }
         if self.preview_url.is_empty() { self.preview_url = other.preview_url; }
         if self.source_language.is_none() { self.source_language = other.source_language; }
@@ -570,7 +591,10 @@ impl<T: Transport> Engine<T> {
             if !config.source_enabled(source) { continue; }
             if !catalogs::applicable(source, number) { continue; }
             match self.scrape_source(config, source, number) {
-                Ok(Some(metadata)) => if let Some(current) = &mut merged { current.merge(metadata); } else { merged = Some(metadata); },
+                Ok(Some(mut metadata)) => {
+                    metadata.record_artwork();
+                    if let Some(current) = &mut merged { current.merge(metadata); } else { merged = Some(metadata); }
+                }
                 Ok(None) => {},
                 Err(error) => failures.push(format!("{source}:{error}")),
             }
@@ -578,7 +602,10 @@ impl<T: Transport> Engine<T> {
         let needs_fallback = merged.as_ref().is_none_or(CatalogMetadata::needs_fallback);
         if config.metatube_enabled && needs_fallback {
             match self.scrape_metatube(config, number) {
-                Ok(Some(metadata)) => if let Some(current) = &mut merged { current.merge(metadata); } else { merged = Some(metadata); },
+                Ok(Some(mut metadata)) => {
+                    metadata.record_artwork();
+                    if let Some(current) = &mut merged { current.merge(metadata); } else { merged = Some(metadata); }
+                }
                 Ok(None) => {},
                 Err(error) => failures.push(format!("metatube:{error}")),
             }
@@ -1048,6 +1075,122 @@ fn artwork_urls(source: &str) -> impl Iterator<Item = String> + '_ {
         })
         .map(|(id, _)| format!("{DMM_VIDEO}{id}/{id}pl.jpg"));
     jacket.into_iter().chain((!source.is_empty()).then(|| source.to_owned()))
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn dmm_hd_candidate(source: &str) -> Option<String> {
+    const DMM_VIDEO: &str = "https://pics.dmm.co.jp/digital/video/";
+    const DMM_MONO: &str = "https://pics.dmm.co.jp/mono/movie/adult/";
+    const AWS_VIDEO: &str = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/";
+    let valid_id = |id: &str| {
+        !id.is_empty()
+            && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    };
+    if let Some((id, file)) = source.strip_prefix(DMM_VIDEO).and_then(|path| path.split_once('/')) {
+        if valid_id(id)
+            && (file.strip_suffix("pl.jpg") == Some(id) || file.strip_suffix("ps.jpg") == Some(id))
+        {
+            return Some(format!("{AWS_VIDEO}{id}/{id}pl.jpg"));
+        }
+    }
+    if let Some((id, file)) = source.strip_prefix(DMM_MONO).and_then(|path| path.split_once('/')) {
+        if valid_id(id)
+            && (file.strip_suffix("pl.jpg") == Some(id) || file.strip_suffix("ps.jpg") == Some(id))
+        {
+            static MONO_CODE: OnceLock<Regex> = OnceLock::new();
+            let pattern = MONO_CODE.get_or_init(|| Regex::new(r"^([a-z]{2,8})(\d{2,5})$").unwrap());
+            if let Some(parts) = pattern.captures(id) {
+                let padded = format!("{}{:0>5}", &parts[1], &parts[2]);
+                return Some(format!("{AWS_VIDEO}{padded}/{padded}pl.jpg"));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn madou_full_candidate(source: &str) -> Option<String> {
+    if !source.starts_with("https://madou.club/") {
+        return None;
+    }
+    static THUMB_SUFFIX: OnceLock<Regex> = OnceLock::new();
+    let pattern = THUMB_SUFFIX.get_or_init(|| Regex::new(r"-\d{2,4}x\d{2,4}(\.(?:jpg|jpeg|png|webp))$").unwrap());
+    let upgraded = pattern.replace(source, "$1");
+    (upgraded != source).then(|| upgraded.into_owned())
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn artwork_tier(url: &str) -> u8 {
+    let Ok(parsed) = Url::parse(url) else { return 5; };
+    let host = parsed.host_str().unwrap_or_default();
+    let path = parsed.path();
+    if path.contains("/samples/") || host == "thumb.theporndb.net" || host == "md.hm1225.cyou" {
+        return 4;
+    }
+    if host == "pics.dmm.co.jp" && path.ends_with("ps.jpg") {
+        return 4;
+    }
+    if host == "madou.club" && madou_full_candidate(url).is_some() {
+        return 4;
+    }
+    if host == "awsimgsrc.dmm.co.jp" && path.starts_with("/pics_dig/") {
+        return 0;
+    }
+    if host == "file.netcdn.space" {
+        return 1;
+    }
+    if matches!(
+        host,
+        "pics.dmm.co.jp"
+            | "p.dmm.co.jp"
+            | "www.javbus.com"
+            | "javbus.com"
+            | "cdn.theporndb.net"
+            | "images.theporndb.net"
+            | "airav.io"
+            | "img.airav.io"
+            | "img.airav.cc"
+            | "d.surrit.com"
+            | "r2.xchina.download"
+            | "madou.club"
+            | "image.mgstage.com"
+            | "image01.mgstage.com"
+            | "www.caribbeancom.com"
+            | "n3.1024cdn.sx"
+            | "n3.1025cdn.sx"
+            | "n3.1026cdn.sx"
+            | "n3.1027cdn.sx"
+    ) {
+        return 2;
+    }
+    3
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn expand_artwork_candidates(primary: &str, extras: &[String]) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut push = |candidate: String| {
+        if !candidate.is_empty() && !urls.contains(&candidate) {
+            urls.push(candidate);
+        }
+    };
+    for raw in std::iter::once(primary).chain(extras.iter().map(String::as_str)) {
+        if raw.is_empty() {
+            continue;
+        }
+        if let Some(hd) = dmm_hd_candidate(raw) {
+            push(hd);
+        }
+        if let Some(full) = madou_full_candidate(raw) {
+            push(full);
+        }
+        for expanded in artwork_urls(raw) {
+            push(expanded);
+        }
+    }
+    urls.sort_by_key(|url| artwork_tier(url));
+    urls.truncate(8);
+    urls
 }
 pub fn is_allowed_public_url(url: &Url) -> bool {
     if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty()

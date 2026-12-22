@@ -775,10 +775,12 @@ fn parse_detail(doc: &Html, source: &str, base: &str, number: &str) -> Option<Ca
         return None;
     }
     if result.poster_url.is_empty() {
+        let gallery = attr(doc, "a[data-fancybox=gallery]", "href");
+        let gallery = if gallery.contains("/samples/") { "" } else { gallery.as_str() };
         result.poster_url = image(
             base,
             &[
-                &attr(doc, "#EnlargeImage, a[data-fancybox=gallery]", "href"),
+                &attr(doc, "#EnlargeImage", "href"),
                 &attr(
                     doc,
                     "#video_jacket_img, .items_article_MainitemThumb img, .enlarge_image",
@@ -787,6 +789,7 @@ fn parse_detail(doc: &Html, source: &str, base: &str, number: &str) -> Option<Ca
                 &attr(doc, "meta[property='og:image']", "content"),
                 &json_text(&data, &["image", "thumbnailUrl"]),
                 data["thumbnailUrl"][0].as_str().unwrap_or_default(),
+                gallery,
                 &attr(doc, ".entry-content img, .article-content img", "src"),
             ],
         );

@@ -949,6 +949,65 @@ fn dmm_small_jacket_offers_full_size_first_and_keeps_original_for_retry() {
 }
 
 #[test]
+fn artwork_candidate_expansion_promotes_dmm_2k_madou_full_and_ranks_sources() {
+    let javdb = "https://c0.jdbstatic.com/covers/zy/ZY5eq.jpg";
+    let dmm_dig = "https://pics.dmm.co.jp/digital/video/ssis00001/ssis00001pl.jpg";
+    let dmm_ps = "https://pics.dmm.co.jp/digital/video/ssis00001/ssis00001ps.jpg";
+    let javbus = "https://www.javbus.com/pics/cover/83ie_b.jpg";
+    let aws_2k = "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/ssis00001/ssis00001pl.jpg";
+    let expanded = expand_artwork_candidates(
+        javdb,
+        &[dmm_ps.into(), javbus.into(), dmm_dig.into()],
+    );
+    assert_eq!(expanded[0], aws_2k);
+    assert_eq!(expanded[1], dmm_dig);
+    assert_eq!(expanded[2], javbus);
+    assert_eq!(expanded[3], javdb);
+    assert_eq!(expanded[4], dmm_ps);
+
+    let mono = "https://pics.dmm.co.jp/mono/movie/adult/midv852/midv852pl.jpg";
+    let mono_expanded = expand_artwork_candidates(mono, &[]);
+    assert_eq!(
+        mono_expanded,
+        [
+            "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/midv00852/midv00852pl.jpg",
+            mono,
+        ]
+    );
+
+    let madou_thumb = "https://madou.club/covers/2025/08/d3fc704490407df-240x180.jpg";
+    assert_eq!(
+        expand_artwork_candidates(madou_thumb, &[]),
+        [
+            "https://madou.club/covers/2025/08/d3fc704490407df.jpg",
+            madou_thumb,
+        ]
+    );
+}
+
+#[test]
+fn merge_collects_distinct_poster_candidates_across_sources() {
+    let mut config = Config::default();
+    for name in ["jav321", "7mmtv", "dmm"] {
+        config.source_configs.insert(name.into(), SourceConfig { enabled: Some(false), ..Default::default() });
+    }
+    let transport = MockTransport::get(vec![
+        ("javdb.com/search?", 200, JAVDB_SEARCH_HTML),
+        ("javdb.com/v/ABP-123", 200, JAVDB_DETAIL_HTML),
+        ("r18.dev/videos/", 200, br#"{"dvd_id":"ABP-123","title_ja":"R18","jacket_full_url":"https://pics.dmm.co.jp/digital/video/118abp00123/118abp00123pl.jpg"}"#),
+        ("www.javbus.com/ABP-123", 200, JAVBUS_HTML),
+    ]);
+    let metadata = Engine::new(transport).scrape(&config, "ABP-123").unwrap().unwrap();
+    let ranked = expand_artwork_candidates(&metadata.poster_url, &metadata.poster_candidates);
+    assert_eq!(
+        ranked[0],
+        "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/118abp00123/118abp00123pl.jpg"
+    );
+    assert!(ranked.iter().any(|u| u == "https://www.javbus.com/cover.jpg"));
+    assert!(ranked.iter().any(|u| u == "https://c0.jdbstatic.com/cover.jpg"));
+}
+
+#[test]
 fn jacket_promotion_requires_the_exact_dmm_video_path_and_matching_id() {
     for source in [
         "https://www.javbus.com/digital/video/abc123/abc123ps.jpg",

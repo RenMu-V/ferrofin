@@ -432,11 +432,59 @@ fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String
     Ok(())
 }
 
+/// Known DMM `NOW PRINTING` placeholder responses served by `pics.dmm.co.jp`
+/// with HTTP 200 instead of 404: `(byte_len, crc32, (width, height))`.
+const DMM_PLACEHOLDERS: &[(usize, u32, (u32, u32))] = &[
+    (19_378, 0x5a0f_4868, (590, 800)),
+    (3_424, 0x4ab1_073f, (147, 200)),
+    (2_732, 0x85c7_29cf, (90, 122)),
+];
+
+pub(super) struct ProcessedArtwork {
+    pub bytes: Vec<u8>,
+    pub source_width: u32,
+    pub source_height: u32,
+}
+
+impl ProcessedArtwork {
+    pub(super) fn source_pixels(&self) -> u64 {
+        u64::from(self.source_width) * u64::from(self.source_height)
+    }
+
+    pub(super) fn is_high_resolution(&self) -> bool {
+        let long = self.source_width.max(self.source_height);
+        let short = self.source_width.min(self.source_height);
+        long >= 1000 && short >= 500
+    }
+
+    pub(super) fn is_low_resolution(&self) -> bool {
+        self.source_width < 300 || self.source_height < 200
+    }
+
+    pub(super) fn quality_rank(&self) -> (bool, u64) {
+        (!self.is_low_resolution(), self.source_pixels())
+    }
+}
+
+fn is_known_placeholder(raw: &[u8], dims: (u32, u32)) -> bool {
+    DMM_PLACEHOLDERS.iter().any(|&(len, crc, expected_dims)| {
+        raw.len() == len && dims == expected_dims && crc32fast::hash(raw) == crc
+    })
+}
+
 pub(super) fn process(
     bytes: Vec<u8>,
     plan: Option<&wire::ImageProcessingPlan>,
     cap: usize,
 ) -> Result<Vec<u8>, String> {
+    process_with_quality(bytes, plan, cap).map(|artwork| artwork.bytes)
+}
+
+pub(super) fn process_with_quality(
+    bytes: Vec<u8>,
+    plan: Option<&wire::ImageProcessingPlan>,
+    cap: usize,
+) -> Result<ProcessedArtwork, String> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
@@ -446,8 +494,17 @@ pub(super) fn process(
         .map_err(|e| e.to_string())?;
     reader.limits(limits);
     let decoded = reader.decode().map_err(|e| e.to_string())?;
+    let source_width = decoded.width();
+    let source_height = decoded.height();
+    if is_known_placeholder(&bytes, (source_width, source_height)) {
+        return Err("known placeholder artwork".into());
+    }
     let Some(plan) = plan else {
-        return Ok(bytes);
+        return Ok(ProcessedArtwork {
+            bytes,
+            source_width,
+            source_height,
+        });
     };
     if [plan.max_width, plan.max_height]
         .into_iter()
@@ -491,7 +548,11 @@ pub(super) fn process(
         .map_err(|e| e.to_string())?;
     let written = usize::try_from(writer.position()).map_err(|_| "image too large")?;
     output.truncate(written);
-    Ok(output)
+    Ok(ProcessedArtwork {
+        bytes: output,
+        source_width,
+        source_height,
+    })
 }
 
 #[cfg(test)]
@@ -679,5 +740,29 @@ mod tests {
             });
             assert!(process(bytes.clone(), Some(&plan), 1024).is_err());
         }
+    }
+
+    #[test]
+    fn quality_ranking_prefers_high_resolution_and_penalizes_thumbnails() {
+        let make = |source_width, source_height| super::ProcessedArtwork {
+            bytes: Vec::new(),
+            source_width,
+            source_height,
+        };
+        let thumb = make(147, 200);
+        let madou_small = make(240, 180);
+        let squashed = make(800, 438);
+        let standard = make(800, 538);
+        let hd = make(2184, 1468);
+        assert!(thumb.is_low_resolution());
+        assert!(madou_small.is_low_resolution());
+        assert!(!standard.is_low_resolution());
+        assert!(!standard.is_high_resolution());
+        assert!(hd.is_high_resolution());
+        assert!(make(1100, 619).is_high_resolution());
+        assert!(standard.quality_rank() > squashed.quality_rank());
+        assert!(squashed.quality_rank() > thumb.quality_rank());
+        assert!(hd.quality_rank() > standard.quality_rank());
+        assert_eq!(make(32, 32).quality_rank(), make(32, 32).quality_rank());
     }
 }

@@ -234,9 +234,10 @@ impl Guest for JavautoOrganizer {
         );
         let mut candidates = Vec::new();
         if wants_primary {
-            for (index, url) in crate::artwork_urls(&metadata.poster_url).enumerate() {
+            let urls = crate::expand_artwork_candidates(&metadata.poster_url, &metadata.poster_candidates);
+            for (index, url) in urls.into_iter().enumerate() {
                 candidates.push(ArtworkCandidate {
-                    id: if index == 0 { format!("{number}:primary") } else { format!("{number}:primary:small") },
+                    id: if index == 0 { format!("{number}:primary") } else { format!("{number}:primary:{index}") },
                     kind: ImageKind::Primary, url,
                     thumbnail_url: (!metadata.thumb_url.is_empty()).then_some(metadata.thumb_url.clone()),
                     width: None, height: None, language: Some("zh-CN".into()),
@@ -245,11 +246,16 @@ impl Guest for JavautoOrganizer {
             }
         }
         if wants_thumb {
-            let source = if metadata.thumb_url.is_empty() { &metadata.poster_url } else { &metadata.thumb_url };
+            let (source, extras) = if metadata.thumb_url.is_empty() {
+                (&metadata.poster_url, &metadata.poster_candidates)
+            } else {
+                (&metadata.thumb_url, &metadata.thumb_candidates)
+            };
             let thumb_watermark = watermark.filter(|_| config.watermark_thumb);
-            for (index, url) in crate::artwork_urls(source).enumerate() {
+            let urls = crate::expand_artwork_candidates(source, extras);
+            for (index, url) in urls.into_iter().enumerate() {
                 candidates.push(ArtworkCandidate {
-                    id: if index == 0 { format!("{number}:thumb") } else { format!("{number}:thumb:small") },
+                    id: if index == 0 { format!("{number}:thumb") } else { format!("{number}:thumb:{index}") },
                     kind: ImageKind::Thumb, url,
                     thumbnail_url: None, width: None, height: None, language: Some("zh-CN".into()),
                     community_rating: None, vote_count: None,
@@ -293,7 +299,7 @@ fn to_search_result(number: &str, metadata: &CatalogMetadata) -> SearchResult {
         provider_ids: to_provider_ids(metadata, number),
         result_language: metadata.source_language.clone(),
         overview: (!metadata.overview.is_empty()).then_some(metadata.overview.clone()),
-        image_url: crate::artwork_urls(&metadata.poster_url).next(),
+        image_url: crate::expand_artwork_candidates(&metadata.poster_url, &metadata.poster_candidates).into_iter().next(),
     }
 }
 
