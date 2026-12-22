@@ -313,13 +313,13 @@ fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String
             .ok_or("invalid RGBA overlay pixels")?;
         let short_edge = w.min(h);
         let margin = mark.margin_pixels.min(short_edge / 4);
-        let max_width = (w * 35 / 100)
+        let max_width = (w * 35 * 7 / 800)
             .min(w - 2 * margin)
-            .min(rgba.width * short_edge / 216)
+            .min(rgba.width * short_edge * 7 / 1728)
             .max(1);
-        let max_height = (h * 25 / 100)
+        let max_height = (h * 25 * 7 / 800)
             .min(h - 2 * margin)
-            .min(rgba.height * short_edge / 216)
+            .min(rgba.height * short_edge * 7 / 1728)
             .max(1);
         let overlay = image::DynamicImage::ImageRgba8(overlay)
             .resize(max_width, max_height, image::imageops::FilterType::Triangle)
@@ -578,11 +578,11 @@ mod tests {
             margin_pixels: 12,
         };
         super::watermark(&mut image, &mark).unwrap();
-        let [red, green, blue, alpha] = image.get_pixel(29, 49).0;
+        let [red, green, blue, alpha] = image.get_pixel(20, 45).0;
         assert_eq!([red, green, blue], [100, 0, 0]);
         assert!(alpha >= 254);
-        assert_eq!(image.get_pixel(29, 50).0, [0, 0, 0, 255]);
-        assert_eq!(image.get_pixel(15, 49).0, [0, 0, 0, 255]);
+        assert_eq!(image.get_pixel(20, 48).0, [0, 0, 0, 255]);
+        assert_eq!(image.get_pixel(29, 45).0, [0, 0, 0, 255]);
         assert_eq!(image.get_pixel(0, 0).0, [0, 0, 0, 255]);
     }
 
@@ -631,11 +631,11 @@ mod tests {
                     assert!(right > left && bottom > top);
                     let badge_width = right - left;
                     let badge_height = bottom - top;
-                    assert!(badge_width <= card_width * 35 / 100 + 1);
-                    assert!(badge_height <= card_height * 25 / 100 + 1);
+                    assert!(badge_width <= card_width * 35 * 7 / 800 + 1);
+                    assert!(badge_height <= card_height * 25 * 7 / 800 + 1);
                     if overlay_width == 68 {
-                        assert!(badge_width >= card_width * 30 / 100 - 1);
-                        assert!(badge_width <= card_width * 33 / 100 + 1);
+                        assert!(badge_width >= card_width * 26 / 100 - 1);
+                        assert!(badge_width <= card_width * 29 / 100 + 1);
                     }
                     assert!(right < card_width * 48 / 100);
                     assert!(bottom < card_height * 34 / 100);

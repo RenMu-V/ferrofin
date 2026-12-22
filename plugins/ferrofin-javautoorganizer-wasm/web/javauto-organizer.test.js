@@ -69,11 +69,66 @@ test('badge preview keeps the same corner size across poster resolutions', () =>
       const [, left, top, badgeWidth, badgeHeight] = draws.at(-1);
       assert.equal(left, 12);
       assert.equal(top, 12);
-      assert.ok(badgeWidth > 0 && badgeWidth * 100 <= width * 35);
-      assert.ok(badgeHeight > 0 && badgeHeight * 100 <= height * 25);
+      assert.ok(badgeWidth > 0 && badgeWidth * 100 <= width * 35 * 7 / 8);
+      assert.ok(badgeHeight > 0 && badgeHeight * 100 <= height * 25 * 7 / 8);
       if (overlay.width === 68) {
-        const shortEdge = Math.min(width, height);
-        assert.ok(badgeWidth * 100 >= shortEdge * 30 && badgeWidth * 100 <= shortEdge * 33);
+        assert.ok(badgeWidth * 100 >= width * 26 && badgeWidth * 100 <= width * 29);
+      }
+    }
+  }
+});
+
+test('all six badge styles render smaller on mobile and web posters', () => {
+  const layout = JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/badge-layout.json'), 'utf8'));
+  const atlas = JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/badge-fonts.json'), 'utf8'));
+  const scriptWithAssets = badgePreviewScript
+    .replace('/* badge-layout */ null', JSON.stringify(layout))
+    .replace('/* badge-fonts */ null', JSON.stringify(atlas));
+  const draws = [];
+  function fakeCanvas() {
+    return {
+      width: 0,
+      height: 0,
+      getContext() {
+        return {
+          createImageData(width, height) { return { data: new Uint8ClampedArray(width * height * 4) }; },
+          createLinearGradient() { return { addColorStop() {} }; },
+          putImageData() {}, beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, fill() {}, stroke() {}, clip() {}, save() {}, restore() {}, translate() {}, rotate() {}, fillRect() {},
+          drawImage(...args) { draws.push(args); },
+        };
+      },
+    };
+  }
+  const preview = vm.createContext({
+    document: { createElement: () => fakeCanvas() },
+    atob: (value) => Buffer.from(value, 'base64').toString('binary'),
+  });
+  vm.runInContext(scriptWithAssets, preview);
+  const styles = ['pill_row', 'glass', 'ribbon', 'capsule', 'gold', 'cute_glass'];
+  for (const style of styles) {
+    const overlay = preview.previewBadgeOverlay(
+      [['subtitle', '中字'], ['cracked', 'LTX'], ['4k', '4K']], style, 'top-left', atlas.presets.rounded,
+    );
+    assert.ok(overlay.width > 0 && overlay.height > 0, style);
+    for (const [width, height] of [[135, 200], [300, 450], [600, 400]]) {
+      const canvas = { width, height, getContext: () => ({
+        createLinearGradient: () => ({ addColorStop() {} }),
+        fillRect() {},
+        drawImage(...args) { draws.push(args); },
+      }) };
+      const drawCount = draws.length;
+      preview.paintBadgePreview(canvas, overlay, 'top-left', 0.85, 12);
+      const [, left, top, badgeWidth, badgeHeight] = draws[drawCount];
+      assert.equal(left, 12, style);
+      assert.equal(top, 12, style);
+      assert.ok(badgeWidth * 100 <= width * 35 * 7 / 8, style + ' poster width ' + width);
+      assert.ok(badgeHeight * 100 <= height * 25 * 7 / 8, style + ' poster height ' + height);
+      if (width === 600) {
+        const oldMaxWidth = Math.min(width * 35 / 100, width - 24, overlay.width * height / 216);
+        const oldMaxHeight = Math.min(height * 25 / 100, height - 24, overlay.height * height / 216);
+        const oldScale = Math.min(oldMaxWidth / overlay.width, oldMaxHeight / overlay.height);
+        assert.ok(Math.max(badgeWidth / overlay.width, badgeHeight / overlay.height) < oldScale,
+          style + ' did not shrink relative to the previous layout');
       }
     }
   }
