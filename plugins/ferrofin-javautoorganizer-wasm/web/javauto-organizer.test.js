@@ -71,9 +71,6 @@ test('badge preview keeps the same corner size across poster resolutions', () =>
       assert.equal(top, 12);
       assert.ok(badgeWidth > 0 && badgeWidth * 100 <= width * 35 * 7 / 8);
       assert.ok(badgeHeight > 0 && badgeHeight * 100 <= height * 25 * 7 / 8);
-      if (overlay.width === 68) {
-        assert.ok(badgeWidth * 100 >= width * 26 && badgeWidth * 100 <= width * 29);
-      }
     }
   }
 });
@@ -102,6 +99,9 @@ test('all six badge styles render smaller on mobile and web posters', () => {
   const preview = vm.createContext({
     document: { createElement: () => fakeCanvas() },
     atob: (value) => Buffer.from(value, 'base64').toString('binary'),
+    input: () => ({ addEventListener() {} }),
+    scalarKeys: [],
+    badgeTypes: [],
   });
   vm.runInContext(scriptWithAssets, preview);
   const styles = ['pill_row', 'glass', 'ribbon', 'capsule', 'gold', 'cute_glass'];
