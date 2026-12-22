@@ -187,7 +187,7 @@ then upload a PNG.
 
 ```sh
 curl --fail-with-body --request POST \
-  --header "X-Emby-Token: $API_KEY" \
+  --header "Authorization: MediaBrowser Token=\"$API_KEY\"" \
   --header "Content-Type: image/png" \
   --data-binary @cover.png \
   "$SERVER/Items/$LIBRARY_ID/Images/Primary"
