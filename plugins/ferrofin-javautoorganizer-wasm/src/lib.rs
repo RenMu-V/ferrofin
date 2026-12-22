@@ -829,6 +829,7 @@ impl<T: Transport> Engine<T> {
             thumb_url: thumb,
             backdrop_url: backdrop,
             preview_url: preview,
+            ..Default::default()
         }))
     }
     pub fn translate(&self, config: &Config, metadata: &mut CatalogMetadata) -> TranslationOutcome {
