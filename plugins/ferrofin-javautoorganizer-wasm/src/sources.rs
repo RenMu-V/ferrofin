@@ -1,7 +1,7 @@
 use crate::{
     append_texts, candidate_from_raw, catalog_id_matches, challenge, extract_number, json_names,
     json_text, parse_html, public_url, push_actor, selector, text_content, CatalogMetadata, Config,
-    Engine, Response, Transport, MAX_LIST_ITEMS, MAX_RESPONSE_BYTES, MAX_TEXT_BYTES,
+    Engine, Response, Transport, MAX_LIST_ITEMS, MAX_TEXT_BYTES,
 };
 use scraper::{ElementRef, Html};
 use serde_json::{json, Value};
@@ -36,7 +36,7 @@ impl<T: Transport> Engine<T> {
                 if let Some(element) = ElementRef::wrap(node) {
                     (element.value().name() != "small").then(|| element.text().collect::<String>())
                 } else {
-                    node.value().as_text().map(ToString::to_string)
+                    node.value().as_text().map(|text| str::to_owned(text))
                 }
             })
             .collect::<Vec<_>>()
