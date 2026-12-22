@@ -50,13 +50,11 @@ pub(crate) fn decode_item_image<'a>(
     if decoded.is_empty() {
         return Err("image body is empty");
     }
-    let mime_type = match (declared, data_url) {
-        (Some(image), None) => image.mime_type,
-        _ => {
-            let extension =
-                mime_types::sniff_image_ext(&decoded).ok_or("Incorrect ContentType.")?;
-            mime_types::get_mime_type(&format!(".{extension}")).to_owned()
-        }
+    let mime_type = if let (Some(image), None) = (declared, data_url) {
+        image.mime_type
+    } else {
+        let extension = mime_types::sniff_image_ext(&decoded).ok_or("Incorrect ContentType.")?;
+        mime_types::get_mime_type(&format!(".{extension}")).to_owned()
     };
     Ok((Cow::Owned(decoded), mime_type))
 }
