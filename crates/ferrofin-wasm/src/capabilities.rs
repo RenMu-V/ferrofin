@@ -935,7 +935,7 @@ fn http_post_json(
 
 pub(crate) fn metadata_post_form(
     state: &crate::bindings::HostState,
-    url: String,
+    url: &str,
     credential: Option<&str>,
     body: Vec<u8>,
 ) -> Result<crate::bindings::metadata_v2::http::Response, String> {
@@ -946,7 +946,7 @@ pub(crate) fn metadata_post_form(
         .collaborators
         .get()
         .ok_or("HTTP unavailable during plugin load")?;
-    let mut parsed = reqwest::Url::parse(&url).map_err(|_| "invalid URL")?;
+    let mut parsed = reqwest::Url::parse(url).map_err(|_| "invalid URL")?;
     state.egress.check_origin(&parsed, credential)?;
     let mut headers = vec![(
         "Content-Type".to_owned(),
@@ -989,7 +989,7 @@ pub(crate) fn metadata_post_form(
                 body: response.body,
             });
         }
-        if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+        if !matches!(response.status, 301..=303 | 307..=308) {
             return Err("HTTP redirect refused".into());
         }
         let location = response
@@ -1004,7 +1004,7 @@ pub(crate) fn metadata_post_form(
         }
         state.egress.check_origin(&next, credential)?;
         parsed = next;
-        if matches!(response.status, 301 | 302 | 303) {
+        if matches!(response.status, 301..=303) {
             method = "GET".into();
             body = None;
         }

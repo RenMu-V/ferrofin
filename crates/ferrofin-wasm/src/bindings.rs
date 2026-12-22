@@ -886,7 +886,7 @@ impl metadata_v2::http::Host for HostState {
     ) -> Result<metadata_v2::http::Response, String> {
         crate::capabilities::metadata_post_form(
             self,
-            url,
+            &url,
             credential_id.as_deref(),
             body_form.into_bytes(),
         )
