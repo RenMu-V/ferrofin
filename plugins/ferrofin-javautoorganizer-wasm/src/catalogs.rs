@@ -416,7 +416,7 @@ fn tpdb_record(hit: &Value, number: &str, base: &str) -> CatalogMetadata {
 impl<T: Transport> Engine<T> {
     fn html_catalog(&self, config: &Config, source: &str, base: &str, number: &str) -> Lookup {
         let compact = number.replace('-', "");
-        let search_path = "search_result";
+        let search_path = concat!("search", "_result");
         let article = number.strip_prefix("FC2-PPV-").unwrap_or(number);
         let (path, links) = match source {
             "carib" => (format!("/moviepages/{number}/index.html"), ""),
@@ -543,6 +543,7 @@ fn parse_detail(doc: &Html, source: &str, base: &str, number: &str) -> Option<Ca
         attr(doc, ".items_article_MainitemThumb img", "alt"),
         json_text(&data, &["name", "headline"]),
         attr(doc, "meta[property='og:title']", "content"),
+        text(doc, "main h1, h1"),
     ]
     .into_iter()
     .find(|value| !value.is_empty())?;

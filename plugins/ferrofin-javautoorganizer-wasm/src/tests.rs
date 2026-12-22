@@ -1059,8 +1059,8 @@ fn html_catalogs_follow_only_same_origin_matching_links() {
     for source in ["mgstage", "miss_av"] {
         let engine = Engine::new(MockTransport::get(vec![("https://", 200, b"<h1>ABP-123 Sample</h1>")]));
         let config = source_only_config(source, "", "");
-        assert!(engine.scrape(&config, "ABP-123").unwrap().is_some());
-        assert!(engine.scrape(&config, "ABP-124").unwrap().is_none());
+        assert!(engine.scrape(&config, "ABP-123").unwrap().is_some(), "{source}");
+        assert!(engine.scrape(&config, "ABP-124").unwrap().is_none(), "{source}");
     }
 }
 
