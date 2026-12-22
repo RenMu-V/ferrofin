@@ -239,8 +239,8 @@ impl<T: Transport> Engine<T> {
             let Some(script) = first(&doc, "script#__NEXT_DATA__") else {
                 return Ok(None);
             };
-            let mut data: Value =
-                serde_json::from_str(&script.inner_html()).map_err(|_| "invalid Avbase data")?;
+            let mut data: Value = serde_json::from_str(&script.text().collect::<String>())
+                .map_err(|_| "invalid Avbase data")?;
             Ok(Some(data["props"]["pageProps"].take()))
         };
         for query in [number.to_owned(), number.replace('-', "")] {
@@ -619,7 +619,7 @@ fn structured_video(doc: &Html) -> Value {
         return Value::Null;
     };
     for script in doc.select(&scripts).take(12) {
-        let Ok(json) = serde_json::from_str::<Value>(&script.inner_html()) else {
+        let Ok(json) = serde_json::from_str::<Value>(&script.text().collect::<String>()) else {
             continue;
         };
         let items = json.as_array().or_else(|| json["@graph"].as_array());
@@ -706,7 +706,7 @@ fn parse_detail(doc: &Html, source: &str, base: &str, number: &str) -> Option<Ca
             regex::Regex::new(r#"movie_id['"]?\s*:\s*['"](\d{6}-\d{3})['"]"#).unwrap()
         });
         for script in doc.select(&selector("script")?).take(48) {
-            if let Some(id) = pattern.captures(&script.inner_html()) {
+            if let Some(id) = pattern.captures(&script.text().collect::<String>()) {
                 if &id[1] != number {
                     return None;
                 }
