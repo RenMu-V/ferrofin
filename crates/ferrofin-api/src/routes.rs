@@ -218,16 +218,20 @@ impl RouteIndex {
 
     /// [`canonicalize_path`] over this table.
     fn canonicalize(&self, path: &str) -> Option<String> {
-        let route = self.find(path)?;
+        let (effective, stripped_emby) = match strip_emby_prefix(path) {
+            Some(rest) if self.find(path).is_none() => (rest, true),
+            _ => (path, false),
+        };
+        let route = self.find(effective)?;
         // A catch-all's tail belongs to its handler and passes on byte for byte.
         let (head, tail) = match route.split_last() {
-            Some((Seg::Wildcard, prefix)) => split_after(path, prefix.len()),
-            _ => (path, ""),
+            Some((Seg::Wildcard, prefix)) => split_after(effective, prefix.len()),
+            _ => (effective, ""),
         };
-        if spells(head, canonical_segments(route, head)) {
+        if !stripped_emby && spells(head, canonical_segments(route, head)) {
             return None;
         }
-        let mut rebuilt = String::with_capacity(path.len());
+        let mut rebuilt = String::with_capacity(effective.len());
         for segment in canonical_segments(route, head) {
             rebuilt.push('/');
             rebuilt.push_str(segment);
@@ -235,6 +239,18 @@ impl RouteIndex {
         rebuilt.push_str(tail);
         Some(rebuilt)
     }
+}
+
+/// Strips a leading `/emby` path segment (case-insensitive) when followed by
+/// another `/`, so Emby-prefixed clients (e.g. `/emby/Users/{id}/Items`) hit
+/// the matching Jellyfin API route without touching `/embywebsocket` or bare
+/// `/emby`.
+fn strip_emby_prefix(path: &str) -> Option<&str> {
+    let rest = path
+        .get(..5)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("/emby"))
+        .and_then(|_| path.get(5..))?;
+    rest.starts_with('/').then_some(rest)
 }
 
 /// `path` split after its first `count` segments, none of them empty.
@@ -809,6 +825,35 @@ mod tests {
         let b = to_axum_path("/MediaSegmentsApi/{segmentId}", &mut canon);
         assert_eq!(a, "/MediaSegmentsApi/{itemId}");
         assert_eq!(b, "/MediaSegmentsApi/{itemId}");
+    }
+
+    #[test]
+    fn emby_prefix_aliases_api_routes_without_touching_non_api_paths() {
+        for (path, expected) in [
+            (
+                "/emby/Users/8a0239b5cdc440e98145f81dfe1c22c3/Items",
+                Some("/Users/8a0239b5cdc440e98145f81dfe1c22c3/Items"),
+            ),
+            (
+                "/EMBY/users/8a0239b5cdc440e98145f81dfe1c22c3/items/",
+                Some("/Users/8a0239b5cdc440e98145f81dfe1c22c3/Items"),
+            ),
+            (
+                "/emby/Items/3227ce1e069754c594af25ea66d69fc7/Images/Primary",
+                Some("/Items/3227ce1e069754c594af25ea66d69fc7/Images/Primary"),
+            ),
+            ("/emby/System/Info/Public", Some("/System/Info/Public")),
+            ("/emby/embywebsocket", Some("/embywebsocket")),
+            ("/EmbyWebSocket", Some("/embywebsocket")),
+            ("/embywebsocket", None),
+            ("/emby", None),
+            ("/emby/", None),
+            ("/emby/web/index.html", None),
+            ("/emby/definitely/not/a/route", None),
+            ("/emby//Users/1/Items", None),
+        ] {
+            assert_eq!(canonicalize_path(path).as_deref(), expected, "{path}");
+        }
     }
 
     #[test]
