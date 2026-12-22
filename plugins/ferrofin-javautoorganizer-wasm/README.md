@@ -9,6 +9,10 @@ for example HUNTC-402 A Japanese title.
 
 Artwork is returned through artwork-candidates-v2. The host downloads and
 persists each URL, then applies the bounded resize, crop and watermark plan.
+For DMM video thumbnails (`ps.jpg`), both poster and landscape slots try the
+matching full jacket (`pl.jpg`) first. The poster uses the front cover on the
+right. The landscape keeps the full jacket. Automatic refresh can retry the
+original thumbnail if the jacket download or decoding fails.
 The guest does not access media paths, write NFO files, or write image files.
 
 The artwork settings offer automatic badges and legacy fixed-text watermarks.

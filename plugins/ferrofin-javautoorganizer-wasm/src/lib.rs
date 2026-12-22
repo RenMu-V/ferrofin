@@ -954,7 +954,29 @@ fn push_actor(values: &mut Vec<PersonRecord>, name: String, role: &str) { if !na
 fn assign_label(metadata: &mut CatalogMetadata, label_text: &str, link: &str) { let label = label_text.split([':', '：']).next().unwrap_or_default(); let value = link.trim(); if label.contains("發行日期") || label.contains("发行日期") || label.contains("発売日") || label.contains("Release Date") { metadata.release_date = label_text.split([':', '：']).nth(1).unwrap_or_default().trim().chars().take(10).collect(); } else if label.contains("製作商") || label.contains("制作商") || label.contains("メーカー") || label.contains("Studio") || label.contains("Maker") { if metadata.studio.is_empty() { metadata.studio = text_content(value, 512); } } else if label.contains("系列") || label.contains("Series") { if metadata.series.is_empty() { metadata.series = text_content(value, 512); } } else if label.contains("演員") || label.contains("演员") || label.contains("Actors") { push_actor(&mut metadata.actors, text_content(value, 512), "Actor"); } }
 fn javdb_search_href(html: &str, number: &str) -> Option<String> { let document = Html::parse_document(html); let boxes = selector(".movie-list .item a.box")?; let strong = selector("strong")?; for node in document.select(&boxes).take(MAX_LIST_ITEMS) { let text = node.select(&strong).next().map(|node| node.text().collect::<String>()).unwrap_or_else(|| node.text().collect::<String>()); if extract_number(&text).as_deref() == Some(number) { let href = node.value().attr("href")?; if href.len() <= 2048 { return Some(href.into()); } } } None }
 fn public_url(raw: &str) -> Option<Url> { let url = Url::parse(raw).ok()?; is_allowed_public_url(&url).then_some(url) }
-fn candidate_from_raw(raw: &str, base: &str) -> String { let Some(mut url) = Url::parse(raw).ok().or_else(|| Url::parse(base).ok()?.join(raw).ok()) else { return String::new(); }; if !is_allowed_image_url(&url) { return String::new(); } url.set_query(None); url.set_fragment(None); url.to_string() }
+fn candidate_from_raw(raw: &str, base: &str) -> String {
+    let Some(mut url) = Url::parse(raw).ok().or_else(|| Url::parse(base).ok()?.join(raw).ok()) else {
+        return String::new();
+    };
+    url.set_fragment(None);
+    if !is_allowed_image_url(&url) { return String::new(); }
+    url.set_query(None);
+    url.to_string()
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+fn artwork_urls(source: &str) -> impl Iterator<Item = String> + '_ {
+    const DMM_VIDEO: &str = "https://pics.dmm.co.jp/digital/video/";
+    let jacket = source.strip_prefix(DMM_VIDEO)
+        .and_then(|path| path.split_once('/'))
+        .filter(|(id, file)| {
+            !id.is_empty()
+                && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+                && file.strip_suffix("ps.jpg") == Some(*id)
+        })
+        .map(|(id, _)| format!("{DMM_VIDEO}{id}/{id}pl.jpg"));
+    jacket.into_iter().chain((!source.is_empty()).then(|| source.to_owned()))
+}
 pub fn is_allowed_public_url(url: &Url) -> bool { if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() { return false; } let Some(host) = url.host_str() else { return false; }; DECLARED_EGRESS.iter().any(|entry| host.eq_ignore_ascii_case(entry)) }
 pub fn is_allowed_image_url(url: &Url) -> bool { is_allowed_public_url(url) && ["javbus.com", "www.javbus.com", "javdb.com", "www.javdb.com", "pics.dmm.co.jp", "c0.jdbstatic.com", "metatube"].iter().any(|host| url.host_str().is_some_and(|value| value.eq_ignore_ascii_case(host))) }
 fn value_text(value: &Value, keys: &[&str]) -> Option<String> {

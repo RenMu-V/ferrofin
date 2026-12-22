@@ -899,6 +899,30 @@ fn badge_styles_render_bounded_distinct_rgba_overlays() {
 }
 
 #[test]
+fn dmm_small_jacket_offers_full_size_first_and_keeps_original_for_retry() {
+    let small = "https://pics.dmm.co.jp/digital/video/huntc00362/huntc00362ps.jpg";
+    let large = "https://pics.dmm.co.jp/digital/video/huntc00362/huntc00362pl.jpg";
+    let source = candidate_from_raw(&format!("{small}?ref=listing#preview"), R18DEV);
+    assert_eq!(artwork_urls(&source).collect::<Vec<_>>(), [large, small]);
+    assert_eq!(artwork_urls(large).collect::<Vec<_>>(), [large]);
+}
+
+#[test]
+fn jacket_promotion_requires_the_exact_dmm_video_path_and_matching_id() {
+    for source in [
+        "https://www.javbus.com/digital/video/abc123/abc123ps.jpg",
+        "https://pics.dmm.co.jp/other/abc123/abc123ps.jpg",
+        "https://pics.dmm.co.jp/digital/video/abc123/abc124ps.jpg",
+        "https://pics.dmm.co.jp/digital/video/abc123/abc123jp.jpg",
+        "https://pics.dmm.co.jp/digital/video/abc123/extra/abc123ps.jpg",
+    ] {
+        assert_eq!(artwork_urls(source).collect::<Vec<_>>(), [source]);
+    }
+    assert_eq!(artwork_urls("").next(), None);
+    assert!(candidate_from_raw("https://pics.dmm.co.jp.invalid/cover.jpg#preview", R18DEV).is_empty());
+}
+
+#[test]
 fn public_image_allowlist_rejects_non_artwork_hosts() {
     assert!(is_allowed_image_url(&Url::parse("https://pics.dmm.co.jp/cover.jpg").unwrap()));
     assert!(!is_allowed_image_url(&Url::parse("https://api.openai.com/cover.jpg").unwrap()));

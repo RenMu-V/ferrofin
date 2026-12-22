@@ -226,22 +226,27 @@ impl Guest for JavautoOrganizer {
             video_dimensions,
         );
         let mut candidates = Vec::new();
-        if wants_primary && !metadata.poster_url.is_empty() {
-            candidates.push(ArtworkCandidate {
-                id: format!("{number}:primary"), kind: ImageKind::Primary, url: metadata.poster_url.clone(),
-                thumbnail_url: (!metadata.thumb_url.is_empty()).then_some(metadata.thumb_url.clone()),
-                width: None, height: None, language: Some("zh-CN".into()),
-                community_rating: None, vote_count: None, processing: image_processing(ImageFit::RightCrop, watermark.clone()),
-            });
+        if wants_primary {
+            for (index, url) in crate::artwork_urls(&metadata.poster_url).enumerate() {
+                candidates.push(ArtworkCandidate {
+                    id: if index == 0 { format!("{number}:primary") } else { format!("{number}:primary:small") },
+                    kind: ImageKind::Primary, url,
+                    thumbnail_url: (!metadata.thumb_url.is_empty()).then_some(metadata.thumb_url.clone()),
+                    width: None, height: None, language: Some("zh-CN".into()),
+                    community_rating: None, vote_count: None, processing: image_processing(ImageFit::RightCrop, watermark.clone()),
+                });
+            }
         }
         if wants_thumb {
-            let url = if metadata.thumb_url.is_empty() { metadata.poster_url.clone() } else { metadata.thumb_url.clone() };
-            if !url.is_empty() {
+            let source = if metadata.thumb_url.is_empty() { &metadata.poster_url } else { &metadata.thumb_url };
+            let thumb_watermark = watermark.filter(|_| config.watermark_thumb);
+            for (index, url) in crate::artwork_urls(source).enumerate() {
                 candidates.push(ArtworkCandidate {
-                    id: format!("{number}:thumb"), kind: ImageKind::Thumb, url,
+                    id: if index == 0 { format!("{number}:thumb") } else { format!("{number}:thumb:small") },
+                    kind: ImageKind::Thumb, url,
                     thumbnail_url: None, width: None, height: None, language: Some("zh-CN".into()),
                     community_rating: None, vote_count: None,
-                    processing: image_processing(ImageFit::Contain, watermark.filter(|_| config.watermark_thumb)),
+                    processing: image_processing(ImageFit::Contain, thumb_watermark.clone()),
                 });
             }
         }
@@ -281,7 +286,7 @@ fn to_search_result(number: &str, metadata: &CatalogMetadata) -> SearchResult {
         provider_ids: to_provider_ids(metadata, number),
         result_language: metadata.source_language.clone(),
         overview: (!metadata.overview.is_empty()).then_some(metadata.overview.clone()),
-        image_url: (!metadata.poster_url.is_empty()).then_some(metadata.poster_url.clone()),
+        image_url: crate::artwork_urls(&metadata.poster_url).next(),
     }
 }
 
