@@ -7,8 +7,9 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, 'javauto-organizer.html'), 'utf8');
+const badgePreviewScript = fs.readFileSync(path.join(__dirname, 'badge-preview.js'), 'utf8');
 const script = html.match(/<script type="text\/javascript">([\s\S]*?)<\/script>/)[1]
-  .replace('/* badge-preview */', fs.readFileSync(path.join(__dirname, 'badge-preview.js'), 'utf8'));
+  .replace('/* badge-preview */', badgePreviewScript);
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
 const checkboxIds = new Set([...html.matchAll(/<input[^>]*\bid="([^"]+)"[^>]*type="checkbox"[^>]*>/g)].map((match) => match[1]));
 const passwordIds = new Set([...html.matchAll(/<input[^>]*\bid="([^"]+)"[^>]*type="password"[^>]*>/g)].map((match) => match[1]));
@@ -47,14 +48,15 @@ function harness(config = {}, http = { Origins: [], RestartRequired: true }) {
     updatePluginConfiguration(id, next) { if (updateError) return Promise.reject(updateError); updates.push(copy(next)); return Promise.resolve({ ok: true }); },
   }, Dashboard: { showLoadingMsg() {}, hideLoadingMsg() {}, alert(dialog) { if (dialog.callback) { errors.push(dialog); dialog.callback(); } else results.push(dialog); }, processPluginConfigurationUpdateResult(value) { results.push(value); } } };
   vm.createContext(context); vm.runInContext(script, context, { filename: 'javauto-organizer.html' });
-  return { nodes, calls, network, updates, errors, results, context, setHttpState(value) { httpState = copy(value); }, failHttp(error) { httpError = error; }, failConfig(error) { configError = error; }, failUpdate(error) { updateError = error; },
+  return { nodes, calls, network, updates, errors, results, setHttpState(value) { httpState = copy(value); }, failHttp(error) { httpError = error; }, failConfig(error) { configError = error; }, failUpdate(error) { updateError = error; },
     async show() { page.dispatch('pageshow'); await flush(); }, async save() { form.dispatch('submit'); await flush(); } };
 }
 const r18TokenId = html.match(/<label[^>]*for="([^"]+)">R18\.dev 密钥<\/label>/)[1];
 const sourceTokenIds = ['SourceConfigs-javbus-Token', 'SourceConfigs-javdb-Token', r18TokenId];
 
 test('badge preview keeps the same corner size across poster resolutions', () => {
-  const preview = harness().context;
+  const preview = vm.createContext({ input: element, scalarKeys: [], badgeTypes: [] });
+  vm.runInContext(badgePreviewScript, preview);
   for (const [width, height] of [[135, 200], [400, 600], [600, 400]]) {
     const draws = [];
     const canvas = { width, height, getContext: () => ({
