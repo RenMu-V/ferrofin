@@ -401,7 +401,7 @@ fn draw_ribbons(
         WatermarkPosition::BottomLeft | WatermarkPosition::BottomRight
     );
     let center = position == WatermarkPosition::Center;
-    let strip_width = 480.0;
+    let strip_width = 264.0;
     let strip_height = (geometry.size * 1.55).ceil();
     let hypotenuse = ((strip_width + strip_height) * std::f32::consts::FRAC_1_SQRT_2).ceil();
     let step = (strip_height + geometry.gap) * 1.15;
@@ -412,10 +412,10 @@ fn draw_ribbons(
     for (index, label) in labels.iter().enumerate() {
         let mut strip = Pixmap::new(strip_width as u32, strip_height as u32)?;
         rounded_rect(&mut strip, rect, 0.0, label.color);
-        for inset in [4.0, strip_height - 8.0] {
+        for inset in [2.0, strip_height - 4.0] {
             rounded_rect(
                 &mut strip,
-                Rect::from_xywh(0.0, inset, strip_width, 4.0)?,
+                Rect::from_xywh(0.0, inset, strip_width, 2.0)?,
                 0.0,
                 [255, 255, 255, 160],
             );
@@ -565,7 +565,7 @@ fn draw_badges(
             cursor
         };
         let rect = Rect::from_xywh(left, top, width, height)?;
-        let shadow = Rect::from_xywh(left + 4.0, top + 6.0, width, height)?;
+        let shadow = Rect::from_xywh(left + 2.0, top + 3.0, width, height)?;
         rounded_rect(
             &mut canvas,
             shadow,

@@ -309,18 +309,21 @@ fn watermark(image: &mut RgbaImage, mark: &wire::Watermark) -> Result<(), String
         {
             return Err("invalid RGBA overlay".into());
         }
-        let mut overlay = RgbaImage::from_raw(rgba.width, rgba.height, rgba.pixels.clone())
+        let overlay = RgbaImage::from_raw(rgba.width, rgba.height, rgba.pixels.clone())
             .ok_or("invalid RGBA overlay pixels")?;
-        let mut margin = mark.margin_pixels;
-        if rgba.width + 2 * margin > w || rgba.height + 2 * margin > h {
-            margin = margin.min(w.min(h) / 4);
-            let (available_width, available_height) = (w - 2 * margin, h - 2 * margin);
-            if rgba.width > available_width || rgba.height > available_height {
-                overlay = image::DynamicImage::ImageRgba8(overlay)
-                    .thumbnail(available_width, available_height)
-                    .into_rgba8();
-            }
-        }
+        let short_edge = w.min(h);
+        let margin = mark.margin_pixels.min(short_edge / 4);
+        let max_width = (w * 42 / 100)
+            .min(w - 2 * margin)
+            .min(rgba.width * short_edge / 180)
+            .max(1);
+        let max_height = (h * 30 / 100)
+            .min(h - 2 * margin)
+            .min(rgba.height * short_edge / 180)
+            .max(1);
+        let overlay = image::DynamicImage::ImageRgba8(overlay)
+            .resize(max_width, max_height, image::imageops::FilterType::Triangle)
+            .into_rgba8();
         let (overlay_width, overlay_height) = overlay.dimensions();
         let (left, top) = match mark.position {
             Position::TopLeft => (margin, margin),
@@ -579,7 +582,65 @@ mod tests {
         assert_eq!([red, green, blue], [100, 0, 0]);
         assert!(alpha >= 254);
         assert_eq!(image.get_pixel(29, 50).0, [0, 0, 0, 255]);
+        assert_eq!(image.get_pixel(13, 49).0, [0, 0, 0, 255]);
         assert_eq!(image.get_pixel(0, 0).0, [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn rgba_badge_covers_only_a_corner_at_mobile_and_web_card_sizes() {
+        use image::imageops::{FilterType, resize};
+
+        for (art_width, art_height) in [(135, 200), (540, 800)] {
+            for (overlay_width, overlay_height) in [(68, 30), (240, 42), (90, 230)] {
+                let overlay = image::RgbaImage::from_pixel(
+                    overlay_width,
+                    overlay_height,
+                    image::Rgba([200, 0, 0, 255]),
+                );
+                let mark = wire::Watermark {
+                    text: String::new(),
+                    rgba_overlay: Some(wire::RgbaOverlay {
+                        width: overlay_width,
+                        height: overlay_height,
+                        pixels: overlay.into_raw(),
+                    }),
+                    position: wire::WatermarkPosition::TopLeft,
+                    opacity: 0.85,
+                    margin_pixels: 12,
+                };
+                let mut artwork = image::RgbaImage::from_pixel(
+                    art_width,
+                    art_height,
+                    image::Rgba([0, 0, 0, 255]),
+                );
+                super::watermark(&mut artwork, &mark).unwrap();
+                for (card_width, card_height) in [(140, 210), (180, 270), (300, 450)] {
+                    let card = resize(&artwork, card_width, card_height, FilterType::Triangle);
+                    let mut left = card_width;
+                    let mut right = 0;
+                    let mut top = card_height;
+                    let mut bottom = 0;
+                    for (column, row, pixel) in card.enumerate_pixels() {
+                        if pixel.0[0] >= 128 {
+                            left = left.min(column);
+                            right = right.max(column + 1);
+                            top = top.min(row);
+                            bottom = bottom.max(row + 1);
+                        }
+                    }
+                    assert!(right > left && bottom > top);
+                    let badge_width = right - left;
+                    let badge_height = bottom - top;
+                    assert!(badge_width <= card_width * 42 / 100 + 1);
+                    assert!(badge_height <= card_height * 30 / 100 + 1);
+                    if overlay_width == 68 {
+                        assert!(badge_width >= card_width * 35 / 100 - 1);
+                    }
+                    assert!(right < card_width * 55 / 100);
+                    assert!(bottom < card_height * 40 / 100);
+                }
+            }
+        }
     }
 
     #[test]

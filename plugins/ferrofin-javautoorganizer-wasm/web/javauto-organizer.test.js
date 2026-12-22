@@ -47,11 +47,31 @@ function harness(config = {}, http = { Origins: [], RestartRequired: true }) {
     updatePluginConfiguration(id, next) { if (updateError) return Promise.reject(updateError); updates.push(copy(next)); return Promise.resolve({ ok: true }); },
   }, Dashboard: { showLoadingMsg() {}, hideLoadingMsg() {}, alert(dialog) { if (dialog.callback) { errors.push(dialog); dialog.callback(); } else results.push(dialog); }, processPluginConfigurationUpdateResult(value) { results.push(value); } } };
   vm.createContext(context); vm.runInContext(script, context, { filename: 'javauto-organizer.html' });
-  return { nodes, calls, network, updates, errors, results, setHttpState(value) { httpState = copy(value); }, failHttp(error) { httpError = error; }, failConfig(error) { configError = error; }, failUpdate(error) { updateError = error; },
+  return { nodes, calls, network, updates, errors, results, context, setHttpState(value) { httpState = copy(value); }, failHttp(error) { httpError = error; }, failConfig(error) { configError = error; }, failUpdate(error) { updateError = error; },
     async show() { page.dispatch('pageshow'); await flush(); }, async save() { form.dispatch('submit'); await flush(); } };
 }
 const r18TokenId = html.match(/<label[^>]*for="([^"]+)">R18\.dev 密钥<\/label>/)[1];
 const sourceTokenIds = ['SourceConfigs-javbus-Token', 'SourceConfigs-javdb-Token', r18TokenId];
+
+test('badge preview keeps the same corner size across poster resolutions', () => {
+  const preview = harness().context;
+  for (const [width, height] of [[135, 200], [400, 600], [600, 400]]) {
+    const draws = [];
+    const canvas = { width, height, getContext: () => ({
+      createLinearGradient: () => ({ addColorStop() {} }),
+      fillRect() {},
+      drawImage(...args) { draws.push(args); },
+    }) };
+    for (const overlay of [{ width: 68, height: 30 }, { width: 240, height: 42 }, { width: 90, height: 230 }]) {
+      preview.paintBadgePreview(canvas, overlay, 'top-left', 0.85, 12);
+      const [, left, top, badgeWidth, badgeHeight] = draws.at(-1);
+      assert.equal(left, 12);
+      assert.equal(top, 12);
+      assert.ok(badgeWidth > 0 && badgeWidth <= width * 0.42);
+      assert.ok(badgeHeight > 0 && badgeHeight <= height * 0.30);
+    }
+  }
+});
 
 test('badge options round trip and preserve legacy fixed text', async () => {
   const env = harness({ WatermarkText: '自定义', WatermarkThumb: false, WatermarkBadgeTypes: ['4k'] });

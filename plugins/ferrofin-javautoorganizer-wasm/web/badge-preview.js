@@ -88,7 +88,7 @@ function drawPreviewBox(context, left, top, width, height, radius, fill, border,
 }
 
 function previewRibbonOverlay(labels, style, position) {
-  var width = 480;
+  var width = 264;
   var height = Math.ceil(style.size * 1.55);
   var diagonal = Math.ceil((width + height) * Math.SQRT1_2);
   var step = (height + style.gap) * 1.15;
@@ -109,8 +109,8 @@ function previewRibbonOverlay(labels, style, position) {
     context.fillStyle = previewColor(label.color);
     context.fillRect(0, 0, width, height);
     context.fillStyle = 'rgba(255,255,255,0.63)';
-    context.fillRect(0, 4, width, 4);
-    context.fillRect(0, height - 8, width, 4);
+    context.fillRect(0, 2, width, 2);
+    context.fillRect(0, height - 4, width, 2);
     drawPreviewLabel(context, label, 0, 0, width, height, style.size / 28);
     context.restore();
   });
@@ -153,7 +153,7 @@ function previewBadgeOverlay(badges, styleId, position, encoded) {
     var top = horizontal ? 0 : bottom ? cursor - label.boxHeight : cursor;
     var fill = styleId === 'gold' ? [20, 20, 24, 220] : styleId === 'glass' ? [15, 23, 42, 185] : label.color;
     var border = styleId === 'gold' ? [234, 179, 8, 245] : styleId === 'cute_glass' ? [255, 255, 255, 210] : label.color;
-    drawPreviewBox(context, left + 4, top + 6, label.boxWidth, label.boxHeight, style.radius, [0, 0, 0, style.shadow]);
+    drawPreviewBox(context, left + 2, top + 3, label.boxWidth, label.boxHeight, style.radius, [0, 0, 0, style.shadow]);
     drawPreviewBox(context, left, top, label.boxWidth, label.boxHeight, style.radius, fill, border, style.border);
     drawPreviewLabel(context, label, left, top, label.boxWidth, label.boxHeight, scale);
     cursor = horizontal ? cursor + label.boxWidth + style.gap : bottom ? top - style.gap : top + label.boxHeight + style.gap;
@@ -169,12 +169,15 @@ function paintBadgePreview(canvas, overlay, position, opacity, margin) {
   context.fillStyle = gradient;
   context.fillRect(0, 0, canvas.width, canvas.height);
   if (!overlay) return;
-  if (overlay.width + 2 * margin > canvas.width || overlay.height + 2 * margin > canvas.height) {
-    margin = Math.min(margin, Math.floor(Math.min(canvas.width, canvas.height) / 4));
-  }
-  var scale = Math.min(1, (canvas.width - 2 * margin) / overlay.width, (canvas.height - 2 * margin) / overlay.height);
-  var width = Math.floor(overlay.width * scale);
-  var height = Math.floor(overlay.height * scale);
+  var shortEdge = Math.min(canvas.width, canvas.height);
+  margin = Math.min(margin, Math.floor(shortEdge / 4));
+  var maxWidth = Math.max(1, Math.min(Math.floor(canvas.width * 42 / 100), canvas.width - 2 * margin,
+    Math.floor(overlay.width * shortEdge / 180)));
+  var maxHeight = Math.max(1, Math.min(Math.floor(canvas.height * 30 / 100), canvas.height - 2 * margin,
+    Math.floor(overlay.height * shortEdge / 180)));
+  var scale = Math.min(maxWidth / overlay.width, maxHeight / overlay.height);
+  var width = Math.min(maxWidth, Math.max(1, Math.round(overlay.width * scale)));
+  var height = Math.min(maxHeight, Math.max(1, Math.round(overlay.height * scale)));
   var left = position === 'center' ? (canvas.width - width) / 2 : position.endsWith('right') ? canvas.width - width - margin : margin;
   var top = position === 'center' ? (canvas.height - height) / 2 : position.startsWith('bottom') ? canvas.height - height - margin : margin;
   context.globalAlpha = opacity;
