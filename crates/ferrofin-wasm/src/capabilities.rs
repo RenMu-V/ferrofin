@@ -2319,7 +2319,7 @@ mod tests {
             super::default_catalog_headers(&xhs),
             vec![("Referer".into(), "https://xchina.co/".into())]
         );
-        assert!(super::default_catalog_headers(&other).is_empty());
+        assert_eq!(super::default_catalog_headers(&other), Vec::new());
     }
 
     #[test]
