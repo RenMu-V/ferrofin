@@ -9,6 +9,7 @@ use url::Url;
 
 #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
 mod badges;
+mod catalogs;
 mod sources;
 
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -28,12 +29,6 @@ pub const REQUIRED_FEATURES: &[&str] = &[
     "http.post-form.v1",
     "http.source-proxy.v1",
 ];
-pub const DECLARED_EGRESS: &[&str] = &[
-    "javbus.com", "www.javbus.com", "javdb.com", "www.javdb.com", "r18.dev",
-    "pics.dmm.co.jp", "c0.jdbstatic.com", "api.openai.com",
-    "translate.googleapis.com", "metatube",
-    "www.jav321.com", "7mmtv.sx", "7tv066.com", "api.video.dmm.co.jp",
-];
 
 // A credential id is a global capability name, not a per-source alias. Keep
 // every id on exactly one canonical origin; requests select from this table
@@ -41,8 +36,8 @@ pub const DECLARED_EGRESS: &[&str] = &[
 pub(crate) const HTTP_ORIGIN_GRANTS: &[(&str, &[&str])] = &[
     ("https://www.javbus.com", &["javbus"]),
     ("https://javbus.com", &["javbus_alt"]),
-    ("https://javdb.com", &["javdb"]),
-    ("https://www.javdb.com", &["javdb_www"]),
+    ("https://javdb.com", &["javdb", "javdb_cookie"]),
+    ("https://www.javdb.com", &["javdb_www", "javdb_www_cookie"]),
     ("https://r18.dev", &["r18dev"]),
     ("https://api.openai.com", &["openai"]),
     ("https://metatube", &["metatube"]),
@@ -53,6 +48,37 @@ pub(crate) const HTTP_ORIGIN_GRANTS: &[(&str, &[&str])] = &[
     ("https://7mmtv.sx", &[]),
     ("https://7tv066.com", &[]),
     ("https://api.video.dmm.co.jp", &[]),
+];
+
+const ARTWORK_ORIGINS: &[&str] = &[
+    "https://cdn.theporndb.net",
+    "https://thumb.theporndb.net",
+    "https://images.theporndb.net",
+    "https://p.dmm.co.jp",
+    "https://img.madouqu.com",
+    "https://r2.xchina.download",
+    "https://d.surrit.com",
+    "https://image.mgstage.com",
+    "https://image01.mgstage.com",
+    "https://contents-thumbnail2.fc2.com",
+    "https://contents-thumbnail.fc2.com",
+    "https://img.hbox.jp",
+    "https://img.airav.io",
+    "https://img.airav.cc",
+    "https://img.avmoo.shop",
+    "https://img.avsox.shop",
+    "https://fmtu.sl2025p.com",
+];
+
+fn origin_grants() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
+    HTTP_ORIGIN_GRANTS.iter().copied()
+        .chain(catalogs::sources().iter().map(|source| (source.origin(), source.credential.as_slice())))
+        .chain(ARTWORK_ORIGINS.iter().map(|origin| (*origin, &[][..])))
+}
+
+const LEGACY_IMAGES: &[&str] = &[
+    "javbus.com", "www.javbus.com", "javdb.com", "www.javdb.com",
+    "pics.dmm.co.jp", "c0.jdbstatic.com", "metatube",
 ];
 
 const JAVBUS: &str = "https://www.javbus.com";
@@ -163,12 +189,11 @@ struct SourceCredential {
     diagnostic: Option<String>,
 }
 
-fn credential_id_for_origin(url: &Url) -> Option<&'static str> {
+fn credentials_for_origin(url: &Url) -> &'static [&'static str] {
     let origin = url.origin().ascii_serialization();
-    HTTP_ORIGIN_GRANTS
-        .iter()
+    origin_grants()
         .find(|(candidate, _)| *candidate == origin.as_str())
-        .and_then(|(_, ids)| (ids.len() == 1).then_some(ids[0]))
+        .map_or(&[], |(_, ids)| ids)
 }
 
 impl Config {
@@ -176,7 +201,13 @@ impl Config {
         self.source_configs.iter().find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.clone()).unwrap_or_default()
     }
-    fn source_enabled(&self, name: &str) -> bool { self.source(name).enabled.unwrap_or(name != "dmm") }
+    fn source_enabled(&self, name: &str) -> bool {
+        let source = self.source(name);
+        if name == "theporndb" && source.credential_id.as_deref() != Some("theporndb") {
+            return false;
+        }
+        source.enabled.unwrap_or(matches!(name, "javdb" | "javbus" | "jav321" | "r18dev" | "7mmtv" | "theporndb"))
+    }
     fn source_base(&self, name: &str) -> Option<String> {
         let (default, hosts) = match name {
             "javbus" => (JAVBUS, ["javbus.com", "www.javbus.com"]),
@@ -185,7 +216,11 @@ impl Config {
             "jav321" => ("https://www.jav321.com", ["www.jav321.com", "www.jav321.com"]),
             "7mmtv" => ("https://7mmtv.sx", ["7mmtv.sx", "7tv066.com"]),
             "dmm" => ("https://api.video.dmm.co.jp", ["api.video.dmm.co.jp", "api.video.dmm.co.jp"]),
-            _ => return None,
+            _ => {
+                let source = catalogs::find(name)?;
+                let host = source.origin().strip_prefix("https://")?;
+                (source.base, [host, host])
+            }
         };
         let value = self.source(name).base_url.filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| default.into());
@@ -201,11 +236,11 @@ impl Config {
             return SourceCredential::default();
         }
         let origin = url.origin().ascii_serialization();
-        let expected = credential_id_for_origin(url);
-        if expected == Some(configured.as_str()) {
+        let granted = credentials_for_origin(url);
+        if granted.contains(&configured.as_str()) {
             return SourceCredential { id: Some(configured), diagnostic: None };
         }
-        let diagnostic = expected.map_or_else(
+        let diagnostic = granted.first().map_or_else(
             || format!("{name} has no credential grant for {origin}; using anonymous access"),
             |expected| format!(
                 "{name} credential id does not match {origin}; configure `{expected}` with a \
@@ -457,6 +492,9 @@ fn classify_transport_error(error: &str) -> &'static str {
 }
 
 pub fn extract_number(value: &str) -> Option<String> {
+    static CARIB: OnceLock<Regex> = OnceLock::new();
+    let carib = CARIB.get_or_init(|| Regex::new(r"(?:^|[^A-Za-z0-9])((?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{2})-([0-9]{3})(?:[^0-9]|$)").unwrap());
+    if let Some(captures) = carib.captures(value) { return Some(format!("{}-{}", &captures[1], &captures[2])); }
     static FC2: OnceLock<Regex> = OnceLock::new();
     static STANDARD: OnceLock<Regex> = OnceLock::new();
     let fc2 = FC2.get_or_init(|| Regex::new(r"(?i)(?:^|[^A-Z0-9])FC2[-_ ]*(?:PPV[-_ ]*)?(\d{3,8})(?:[^0-9]|$)").unwrap());
@@ -517,10 +555,13 @@ impl<T: Transport> Engine<T> {
         if extract_number(number).as_deref() != Some(number) { return Ok(None); }
         let mut merged: Option<CatalogMetadata> = None;
         let mut failures = Vec::new();
-        for source in ["javdb", "r18dev", "javbus", "jav321", "dmm", "7mmtv"] {
+        let primary = ["javdb", "r18dev", "javbus", "theporndb"];
+        let fallback = ["jav321", "dmm", "7mmtv"].into_iter()
+            .chain(catalogs::sources().iter().map(|site| site.id).filter(|id| *id != "theporndb"));
+        for source in primary.into_iter().chain(fallback) {
+            if !primary.contains(&source) && merged.as_ref().is_some_and(|current| !current.needs_fallback()) { break; }
             if !config.source_enabled(source) { continue; }
-            if matches!(source, "jav321" | "dmm" | "7mmtv")
-                && merged.as_ref().is_some_and(|current| !current.needs_fallback()) { break; }
+            if !catalogs::applicable(source, number) { continue; }
             match self.scrape_source(config, source, number) {
                 Ok(Some(metadata)) => if let Some(current) = &mut merged { current.merge(metadata); } else { merged = Some(metadata); },
                 Ok(None) => {},
@@ -546,7 +587,7 @@ impl<T: Transport> Engine<T> {
             "jav321" => self.scrape_jav321(config, &base, number),
             "7mmtv" => self.scrape_7mmtv(config, &base, number),
             "dmm" => self.scrape_dmm(config, &base, number),
-            _ => Ok(None),
+            _ => self.scrape_catalog(config, source, &base, number),
         }
     }
     fn fetch_source(&self, config: &Config, source: &str, url: &str) -> Result<Option<Response>, String> {
@@ -977,8 +1018,18 @@ fn artwork_urls(source: &str) -> impl Iterator<Item = String> + '_ {
         .map(|(id, _)| format!("{DMM_VIDEO}{id}/{id}pl.jpg"));
     jacket.into_iter().chain((!source.is_empty()).then(|| source.to_owned()))
 }
-pub fn is_allowed_public_url(url: &Url) -> bool { if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() { return false; } let Some(host) = url.host_str() else { return false; }; DECLARED_EGRESS.iter().any(|entry| host.eq_ignore_ascii_case(entry)) }
-pub fn is_allowed_image_url(url: &Url) -> bool { is_allowed_public_url(url) && ["javbus.com", "www.javbus.com", "javdb.com", "www.javdb.com", "pics.dmm.co.jp", "c0.jdbstatic.com", "metatube"].iter().any(|host| url.host_str().is_some_and(|value| value.eq_ignore_ascii_case(host))) }
+pub fn is_allowed_public_url(url: &Url) -> bool {
+    if url.scheme() != "https" || url.port().is_some() || !url.username().is_empty()
+        || url.password().is_some() || url.fragment().is_some() { return false; }
+    let origin = url.origin().ascii_serialization();
+    origin_grants().any(|(allowed, _)| allowed == origin)
+}
+pub fn is_allowed_image_url(url: &Url) -> bool {
+    let origin = url.origin().ascii_serialization();
+    is_allowed_public_url(url) && (LEGACY_IMAGES.contains(&url.host_str().unwrap_or_default())
+        || ARTWORK_ORIGINS.contains(&origin.as_str())
+        || catalogs::sources().iter().any(|site| site.origin() == origin && site.id != "theporndb"))
+}
 fn value_text(value: &Value, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| {
         value.get(*key).and_then(|value| {

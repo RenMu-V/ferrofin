@@ -1,0 +1,18 @@
+[
+  {"id":"theporndb","label":"ThePornDB","base":"https://api.theporndb.net","credential":"theporndb"},
+  {"id":"carib","label":"Carib","base":"https://www.caribbeancom.com","credential":"carib_cookie"},
+  {"id":"fc2","label":"FC2","base":"https://adult.contents.fc2.com"},
+  {"id":"fc2_hub","label":"FC2 Hub","base":"https://javten.com"},
+  {"id":"avbase","label":"Avbase","base":"https://www.avbase.net"},
+  {"id":"airav_io","label":"Airav.io","base":"https://airav.io"},
+  {"id":"freejavbt","label":"Freejavbt","base":"https://freejavbt.com"},
+  {"id":"javlibrary","label":"Javlibrary","base":"https://www.javlibrary.com/cn","credential":"javlibrary_cookie"},
+  {"id":"avmoo","label":"Avmoo","base":"https://avmoo.shop"},
+  {"id":"avsox","label":"Avsox","base":"https://avsox.shop"},
+  {"id":"mgstage","label":"MGStage","base":"https://www.mgstage.com"},
+  {"id":"hbox_jp","label":"HBOX.JP","base":"https://hbox.jp"},
+  {"id":"miss_av","label":"MissAV","base":"https://missav123.com"},
+  {"id":"madou","label":"Madou","base":"https://madou.club"},
+  {"id":"madouqu","label":"Madouqu","base":"https://madouqu.com"},
+  {"id":"xiao_huang_shu","label":"小黄书 (Xiao_huang_shu)","base":"https://xchina.co"}
+]

@@ -1,6 +1,6 @@
 [package]
 name = "ferrofin-javautoorganizer-wasm"
-version = "0.2.11"
+version = "0.2.12"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "JAV metadata, artwork candidates, translation and watermark plans for Ferrofin"
@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 base64 = "0.22"
+encoding_rs = "0.8"
 regex = "1.11"
 scraper = "0.24"
 serde = { version = "1.0", features = ["derive"] }

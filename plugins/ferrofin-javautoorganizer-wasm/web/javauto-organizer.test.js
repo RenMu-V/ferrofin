@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const html = fs.readFileSync(path.join(__dirname, 'javauto-organizer.html'), 'utf8');
 const badgePreviewScript = fs.readFileSync(path.join(__dirname, 'badge-preview.js'), 'utf8');
 const script = html.match(/<script type="text\/javascript">([\s\S]*?)<\/script>/)[1]
+  .replace('var additionalSources = [];', 'var additionalSources = ' + fs.readFileSync(path.join(__dirname, '../assets/catalogs.json'), 'utf8') + ';')
   .replace('/* badge-preview */', badgePreviewScript);
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
 const checkboxIds = new Set([...html.matchAll(/<input[^>]*\bid="([^"]+)"[^>]*type="checkbox"[^>]*>/g)].map((match) => match[1]));
@@ -24,6 +25,14 @@ function element(id) {
 async function flush() { for (let i = 0; i < 16; i++) await new Promise((resolve) => setImmediate(resolve)); }
 function harness(config = {}, http = { Origins: [], RestartRequired: true }) {
   const nodes = Object.fromEntries(ids.map((id) => [id, element(id)]));
+  nodes.ExtraCatalogs.insertAdjacentHTML = (where, markup) => {
+    assert.equal(where, 'beforeend');
+    for (const [tag, id] of markup.matchAll(/<[^>]+\bid="([^"]+)"[^>]*>/g)) {
+      assert.ok(!nodes[id], 'duplicate field ' + id);
+      nodes[id] = element(id);
+      nodes[id].type = tag.match(/type="([^"]+)"/)?.[1] || 'text';
+    }
+  };
   const page = element('page'); const form = element('form');
   const calls = []; const network = []; const updates = []; const errors = []; const results = [];
   let currentConfig = copy(config); let httpState = copy(http); let httpError; let configError; let updateError;
@@ -184,6 +193,56 @@ test('tokens only go to HttpOrigins POST and IDs are inferred from URL', async (
   assert.equal(env.updates[0].SourceConfigs.javbus.CredentialId, 'javbus_alt');
   assert.equal(env.updates[0].SourceConfigs.javdb.CredentialId, 'javdb_www');
   assert.deepEqual(env.calls.map((call) => call.type), ['GET', 'GET', 'POST']);
+});
+
+test('all catalog sources are unique and the new private fields never enter public configuration', async () => {
+  const env = harness();
+  await env.show();
+  const fields = [
+    ['JavdbCookie', 'javdb_cookie', 'https://javdb.com', 'sid=private-db; lang=cn'],
+    ['SourceConfigs-carib-Token', 'carib_cookie', 'https://www.caribbeancom.com', 'sid=private-carib'],
+    ['SourceConfigs-javlibrary-Token', 'javlibrary_cookie', 'https://www.javlibrary.com', 'id=private-lib'],
+    ['SourceConfigs-theporndb-Token', 'theporndb', 'https://api.theporndb.net', 'private-api'],
+  ];
+  for (const [field,,, value] of fields) {
+    assert.equal(env.nodes[field].type, 'password');
+    env.nodes[field].value = value;
+  }
+  env.nodes['SourceConfigs-avbase-Enabled'].checked = true;
+  env.nodes['SourceConfigs-avbase-Proxy'].value = 'https://private-proxy.example:3128';
+  await env.save();
+  assert.equal(env.errors.length, 0);
+  const update = JSON.parse(env.calls.at(-1).data);
+  const saved = env.updates[0].SourceConfigs;
+  assert.equal(Object.keys(saved).length, 22);
+  assert.equal(saved.javlibrary.BaseUrl, 'https://www.javlibrary.com/cn');
+  assert.equal(saved.avbase.Enabled, true);
+  assert.equal(saved.javdb.CredentialId, 'javdb_cookie');
+  assert.equal(saved.theporndb.CredentialId, 'theporndb');
+  assert.doesNotMatch(JSON.stringify(env.updates), /private-/);
+  for (const [field, id, origin, value] of fields) {
+    assert.deepEqual(update.Credentials.find(entry => entry.Id === id), {
+      Id: id, Origin: origin, Token: value.replace('; ', ';')
+    });
+    assert.equal(env.nodes[field].value, '');
+  }
+  env.nodes.JavdbCookieClear.checked = true;
+  await env.save();
+  const next = JSON.parse(env.calls.at(-1).data);
+  assert.deepEqual(next.ClearCredentials, ['javdb_cookie']);
+  assert.equal(env.updates[1].SourceConfigs.theporndb.CredentialId, 'theporndb');
+  assert.ok(next.Credentials.every(entry => !Object.hasOwn(entry, 'Token')));
+});
+
+test('invalid cookie values are rejected before saving', async () => {
+  for (const value of ['not-a-pair', 'sid=abc\r\nOther: injected', 'sid=abc; bad']) {
+    const env = harness();
+    await env.show();
+    env.nodes.JavdbCookie.value = value;
+    await env.save();
+    assert.match(env.errors[0].message, /Cookie/);
+    assert.ok(env.calls.every(call => call.type === 'GET'));
+  }
 });
 
 test('source proxies are sent only to private storage and bound to the selected origin', async () => {

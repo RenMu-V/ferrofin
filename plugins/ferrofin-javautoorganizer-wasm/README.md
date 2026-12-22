@@ -7,6 +7,25 @@ MetaTube. DMM must be enabled and have a Japan-egress proxy configured.
 Search and metadata titles put the catalog number before the scraped title,
 for example HUNTC-402 A Japanese title.
 
+ThePornDB uses the JAV API at `https://api.theporndb.net`. Enter the API key
+without a Bearer prefix in the source settings. The host sends it as an
+Authorization Bearer token only to the exact API origin. The plugin checks
+the catalog number on search results and detail responses. Without a key
+it skips this source. The public configuration contains a credential ID.
+
+Optional sources are Carib, FC2, FC2 Hub, Avbase, Airav.io, Freejavbt,
+Javlibrary, Avmoo, Avsox, MGStage, HBOX.JP, MissAV, Madou, Madouqu and
+Xiao_huang_shu. Enable individual sources as needed. They fill missing
+metadata in order and stop when the title, synopsis and poster are present.
+FC2 and Carib use their respective catalog number formats. Some sites
+require a valid session or a suitable regional proxy.
+
+JavDB, Carib and Javlibrary have separate private Cookie fields. Paste
+the Cookie request header value. Leave a field empty to retain it or use
+its clear checkbox to remove it. JavDB uses its cookie before a legacy
+Bearer token. The host shares a ten-second interval between JavDB metadata
+requests across both hostnames, including searches, detail reads and retries.
+
 Artwork is returned through artwork-candidates-v2. The host downloads and
 persists each URL, then applies the bounded resize, crop and watermark plan.
 For DMM video thumbnails (`ps.jpg`), both poster and landscape slots try the

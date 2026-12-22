@@ -461,6 +461,7 @@ pub struct GuestHttp {
     /// The address test both the vetted resolver and the proxied path refuse on.
     refused: fn(std::net::IpAddr) -> bool,
     fixture: Option<Arc<dyn GuestHttpFixture>>,
+    javdb_next: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     origin_clients:
         Arc<std::sync::Mutex<std::collections::HashMap<String, reqwest::blocking::Client>>>,
 }
@@ -545,8 +546,28 @@ impl GuestHttp {
             proxied,
             refused,
             fixture: None,
+            javdb_next: Arc::default(),
             origin_clients: Arc::default(),
         })
+    }
+
+    fn wait_for_javdb(&self, deadline: std::time::Instant) -> Result<(), String> {
+        use std::time::{Duration, Instant};
+
+        loop {
+            let mut next = self.javdb_next.lock().map_err(|_| "cooldown unavailable")?;
+            let now = Instant::now();
+            let ready = next.unwrap_or(now);
+            if now >= deadline || ready >= deadline {
+                return Err(OUT_OF_TIME.to_owned());
+            }
+            if ready <= now {
+                *next = Some(now + Duration::from_secs(10));
+                return Ok(());
+            }
+            drop(next);
+            std::thread::sleep(ready - now);
+        }
     }
 
     fn origin_client(
@@ -819,7 +840,7 @@ pub fn http_fetch(
 
 // Both the guest declaration and the operator's private, per-plugin entry
 // must name the same normalized HTTPS origin. Only the host sees the token.
-fn bearer_token(data: &[u8], url: &reqwest::Url, id: &str) -> Result<String, String> {
+fn private_http_token(data: &[u8], url: &reqwest::Url, id: &str) -> Result<String, String> {
     let private: serde_json::Value =
         serde_json::from_slice(data).map_err(|_| "invalid credential store")?;
     let entry = &private["httpCredentials"][id];
@@ -836,21 +857,57 @@ fn bearer_token(data: &[u8], url: &reqwest::Url, id: &str) -> Result<String, Str
                 && token.bytes().all(|c| c.is_ascii_graphic())
         })
         .ok_or("invalid bearer credential")?;
+    Ok(token.to_owned())
+}
+
+fn catalog_cookie(id: &str) -> bool {
+    matches!(
+        id,
+        "javdb_cookie" | "javdb_www_cookie" | "carib_cookie" | "javlibrary_cookie"
+    )
+}
+
+fn bearer_token(data: &[u8], url: &reqwest::Url, id: &str) -> Result<String, String> {
+    if catalog_cookie(id) {
+        return Err("cookie credentials require GET".into());
+    }
+    let token = private_http_token(data, url, id)?;
     Ok(format!("Bearer {token}"))
+}
+
+fn get_credential_header(
+    data: &[u8],
+    url: &reqwest::Url,
+    id: &str,
+) -> Result<(String, String), String> {
+    if !catalog_cookie(id) {
+        return Ok(("Authorization".into(), bearer_token(data, url, id)?));
+    }
+    let token = private_http_token(data, url, id)?;
+    if !token.split(';').all(|part| {
+        part.split_once('=')
+            .is_some_and(|(name, _)| !name.is_empty() && !name.contains([':', ',']))
+    }) {
+        return Err("invalid cookie credential".into());
+    }
+    Ok(("Cookie".into(), token.replace(';', "; ")))
 }
 
 pub(crate) fn metadata_get(
     state: &crate::bindings::HostState,
-    url: String,
+    url: &str,
     credential: Option<&str>,
 ) -> Result<crate::bindings::metadata_v2::http::Response, String> {
     let cx = state
         .collaborators
         .get()
         .ok_or("HTTP unavailable during plugin load")?;
-    let parsed = reqwest::Url::parse(&url).map_err(|_| "invalid URL")?;
+    let mut parsed = reqwest::Url::parse(url).map_err(|_| "invalid URL")?;
     state.egress.check_origin(&parsed, credential)?;
     let mut headers = vec![];
+    if parsed.host_str() == Some("api.theporndb.net") {
+        headers.push(("Accept".into(), "application/json".into()));
+    }
     if let Some(id) = credential {
         let plugin_id = state.plugin_id.parse().map_err(|_| "no plugin identity")?;
         let data = block_on_until(
@@ -860,32 +917,62 @@ pub(crate) fn metadata_get(
         )?
         .map_err(|_| "credential store unavailable")?
         .ok_or("missing credentials")?;
-        headers.push((
-            "Authorization".to_owned(),
-            bearer_token(&data, &parsed, id)?,
-        ));
+        headers.push(get_credential_header(&data, &parsed, id)?);
     }
-    let response = http_fetch(
-        &state.http,
-        &state.plugin_name,
-        state.memory_limit_bytes,
-        state.private_http_allowed,
-        &state.egress,
-        crate::bindings::fetch_timeout(state.http_timeout, state.call_deadline)?,
-        &HttpRequest {
-            method: "GET".into(),
-            url,
-            headers,
-            body: None,
-        },
-    )?;
-    if (300..400).contains(&response.status) {
+    if matches!(parsed.host_str(), Some("javdb.com" | "www.javdb.com")) {
+        state.http.wait_for_javdb(state.call_deadline)?;
+    }
+    for _ in 0..4 {
+        let response = http_fetch(
+            &state.http,
+            &state.plugin_name,
+            state.memory_limit_bytes,
+            state.private_http_allowed,
+            &state.egress,
+            crate::bindings::fetch_timeout(state.http_timeout, state.call_deadline)?,
+            &HttpRequest {
+                method: "GET".into(),
+                url: parsed.to_string(),
+                headers: headers.clone(),
+                body: None,
+            },
+        )?;
+        if !(300..400).contains(&response.status) {
+            return Ok(crate::bindings::metadata_v2::http::Response {
+                status: response.status,
+                body: response.body,
+            });
+        }
+        if !matches!(
+            parsed.host_str(),
+            Some("www.javlibrary.com" | "missav123.com")
+        ) {
+            return Err("HTTP redirect refused".into());
+        }
+        parsed = same_origin_redirect(&parsed, &response)?;
+        state.egress.check_origin(&parsed, credential)?;
+    }
+    Err("HTTP redirect limit reached".into())
+}
+
+fn same_origin_redirect(
+    parsed: &reqwest::Url,
+    response: &HttpResponse,
+) -> Result<reqwest::Url, String> {
+    if !matches!(response.status, 301..=303 | 307..=308) {
         return Err("HTTP redirect refused".into());
     }
-    Ok(crate::bindings::metadata_v2::http::Response {
-        status: response.status,
-        body: response.body,
-    })
+    let location = response
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+        .map(|(_, value)| value)
+        .ok_or("HTTP redirect missing location")?;
+    let next = parsed.join(location).map_err(|_| "invalid HTTP redirect")?;
+    if next.origin() != parsed.origin() {
+        return Err("cross-origin HTTP redirect refused".into());
+    }
+    Ok(next)
 }
 
 /// The only 0.6 POST operation. It fixes Content-Type and exposes no generic
@@ -989,19 +1076,7 @@ pub(crate) fn metadata_post_form(
                 body: response.body,
             });
         }
-        if !matches!(response.status, 301..=303 | 307..=308) {
-            return Err("HTTP redirect refused".into());
-        }
-        let location = response
-            .headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("location"))
-            .map(|(_, value)| value)
-            .ok_or("HTTP redirect missing location")?;
-        let next = parsed.join(location).map_err(|_| "invalid HTTP redirect")?;
-        if next.origin() != parsed.origin() {
-            return Err("cross-origin HTTP redirect refused".into());
-        }
+        let next = same_origin_redirect(&parsed, &response)?;
         state.egress.check_origin(&next, credential)?;
         parsed = next;
         if matches!(response.status, 301..=303) {
@@ -1024,14 +1099,21 @@ pub(crate) fn metadata_post_json(
     let body_text = std::str::from_utf8(&body).map_err(|_| "invalid JSON request body")?;
     let json: serde_json::Value =
         serde_json::from_str(body_text).map_err(|_| "invalid JSON request body")?;
-    if !json.is_object() {
+    let parsed = reqwest::Url::parse(&url).map_err(|_| "invalid URL")?;
+    let catalog_array = json.is_array()
+        && credential.is_none()
+        && matches!(parsed.host_str(), Some("avmoo.shop" | "avsox.shop"))
+        && matches!(
+            parsed.path(),
+            "/javu/data/api/search" | "/javu/data/api/getMovie"
+        );
+    if !json.is_object() && !catalog_array {
         return Err("JSON request body must be an object".into());
     }
     let cx = state
         .collaborators
         .get()
         .ok_or("HTTP unavailable during plugin load")?;
-    let parsed = reqwest::Url::parse(&url).map_err(|_| "invalid URL")?;
     state.egress.check_origin(&parsed, credential)?;
     let authorization = if let Some(id) = credential {
         let plugin_id = state.plugin_id.parse().map_err(|_| "no plugin identity")?;
@@ -2184,6 +2266,50 @@ mod tests {
     use super::{EgressPolicy, GuestHttp, http_fetch, http_post_json, merge_private_http_policy};
     use crate::bindings::types::HttpRequest;
     use uuid::Uuid;
+
+    #[test]
+    fn catalog_cookies_are_get_only_and_origin_bound() {
+        let data = br#"{"httpCredentials":{
+            "javdb_cookie":{"origin":"https://javdb.com","token":"sid=one;lang=cn"},
+            "theporndb":{"origin":"https://api.theporndb.net","token":"test-only"}
+        }}"#;
+        let db = reqwest::Url::parse("https://javdb.com/search").unwrap();
+        let api = reqwest::Url::parse("https://api.theporndb.net/jav").unwrap();
+        assert_eq!(
+            super::get_credential_header(data, &db, "javdb_cookie").unwrap(),
+            ("Cookie".into(), "sid=one; lang=cn".into())
+        );
+        assert_eq!(
+            super::get_credential_header(data, &api, "theporndb").unwrap(),
+            ("Authorization".into(), "Bearer test-only".into())
+        );
+        assert!(super::get_credential_header(data, &api, "javdb_cookie").is_err());
+        assert!(super::get_credential_header(data, &db, "theporndb").is_err());
+        assert!(super::bearer_token(data, &db, "javdb_cookie").is_err());
+    }
+
+    #[test]
+    fn javdb_cooldown_is_shared_and_respects_deadlines() {
+        let http = GuestHttp::new(Duration::from_secs(30)).unwrap();
+        let other = http.clone();
+        let start = std::time::Instant::now();
+        let deadline = start + Duration::from_secs(3);
+        http.wait_for_javdb(deadline).unwrap();
+        assert!(other.wait_for_javdb(deadline).is_err());
+        assert!(other.javdb_next.lock().unwrap().unwrap() >= start + Duration::from_secs(10));
+    }
+
+    #[test]
+    fn catalog_redirect_stays_on_original_https_origin() {
+        let url = reqwest::Url::parse("https://www.javlibrary.com/cn/").unwrap();
+        let redirect = |location: &str| super::HttpResponse {
+            status: 302,
+            headers: vec![("Location".into(), location.into())],
+            body: Vec::new(),
+        };
+        assert!(super::same_origin_redirect(&url, &redirect("./?v=abc")).is_ok());
+        assert!(super::same_origin_redirect(&url, &redirect("//other.example/")).is_err());
+    }
 
     #[test]
     fn exact_origins_and_private_credentials_are_independent_grants() {

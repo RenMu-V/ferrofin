@@ -897,7 +897,7 @@ impl metadata_v2::http::Host for HostState {
         url: String,
         credential_id: Option<String>,
     ) -> Result<metadata_v2::http::Response, String> {
-        crate::capabilities::metadata_get(self, url, credential_id.as_deref())
+        crate::capabilities::metadata_get(self, &url, credential_id.as_deref())
     }
 
     fn post_json(

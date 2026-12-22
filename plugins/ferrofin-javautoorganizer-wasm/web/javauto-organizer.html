@@ -18,6 +18,13 @@
         <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-javdb-BaseUrl">JavDB 服务地址</label><input is="emby-input" id="SourceConfigs-javdb-BaseUrl" type="url" placeholder="https://javdb.com" /><div class="fieldDescription">留空使用 https://javdb.com；仅允许 https://javdb.com 或 https://www.javdb.com 下的路径，不允许端口、认证信息、查询或片段。</div></div>
         <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-javdb-Retries">JavDB 重试次数</label><input is="emby-input" id="SourceConfigs-javdb-Retries" type="number" min="0" max="3" step="1" /><div class="fieldDescription">0 到 3；留空使用默认值 1。</div></div>
         <div class="checkboxContainer"><label><input is="emby-checkbox" id="SourceConfigs-javdb-Enabled" type="checkbox" /><span>启用 JavDB</span></label></div>
+        <div class="inputContainer">
+          <label class="inputLabel" for="JavdbCookie">JavDB Cookie</label>
+          <input is="emby-input" id="JavdbCookie" type="password" autocomplete="new-password" maxlength="4096" />
+          <div id="JavdbCookieStatus" class="fieldDescription"></div>
+          <label><input id="JavdbCookieClear" type="checkbox" />清除已保存的 JavDB Cookie</label>
+          <div class="fieldDescription">JavDB 搜索、详情和重试共用 10 秒冷却。Cookie 优先于原有密钥，清除后恢复使用原有密钥。</div>
+        </div>
         <div class="inputContainer"><label class="inputLabel" for="R18CredentialInput">R18.dev 密钥</label><input is="emby-input" id="R18CredentialInput" type="password" autocomplete="new-password" /><div class="fieldDescription" id="SourceConfigs-r18dev-Configured">未保存密钥</div><label><input id="SourceConfigs-r18dev-Clear" type="checkbox" />清除已保存密钥</label></div>
         <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-r18dev-BaseUrl">R18.dev 服务地址</label><input is="emby-input" id="SourceConfigs-r18dev-BaseUrl" type="url" placeholder="https://r18.dev" /><div class="fieldDescription">留空使用 https://r18.dev；仅允许 https://r18.dev 下的路径，不允许端口、认证信息、查询或片段。</div></div>
         <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-r18dev-Retries">R18.dev 重试次数</label><input is="emby-input" id="SourceConfigs-r18dev-Retries" type="number" min="0" max="3" step="1" /><div class="fieldDescription">0 到 3；留空使用默认值 1。</div></div>
@@ -38,6 +45,12 @@
         <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-dmm-Retries">DMM 重试次数</label><input is="emby-input" id="SourceConfigs-dmm-Retries" type="number" min="0" max="3" step="1" /></div>
         <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-dmm-Proxy">DMM 代理地址</label><input is="emby-input" id="SourceConfigs-dmm-Proxy" type="password" autocomplete="new-password" maxlength="4096" /><div id="SourceConfigs-dmm-ProxyStatus" class="fieldDescription"></div><label><input id="SourceConfigs-dmm-ClearProxy" type="checkbox" />清除该源站的代理</label></div>
         <p class="fieldDescription">代理支持 HTTP 或 HTTPS，可包含账号和密码。各地址独立保存，留空保留已配置的代理。启用 DMM 时需要日本出口的代理。</p>
+      </section>
+      <section>
+        <h2>更多刮削来源</h2>
+        <p class="fieldDescription">ThePornDB 保存 API Key 后参与主查询。其余来源按需开启，标题、简介或封面缺失时依次查询。Carib 和 FC2 仅查询对应格式的番号。</p>
+        <p class="fieldDescription">Cookie 请填写浏览器请求头中的内容，例如 sid=abc; lang=cn。各站独立保存，留空保留已有值。更改代理后需重启服务。</p>
+        <div id="ExtraCatalogs"></div>
       </section>
       <section>
         <h2>翻译</h2>
@@ -166,6 +179,7 @@
       dmm: { Enabled: false, CredentialId: '', BaseUrl: 'https://api.video.dmm.co.jp', Retries: 0 }
     };
     var sourceCredentialOrigins = {
+      javdb_cookie: { 'https://javdb.com': 'javdb_cookie', 'https://www.javdb.com': 'javdb_www_cookie' },
       javbus: { 'https://www.javbus.com': 'javbus', 'https://javbus.com': 'javbus_alt' },
       javdb: { 'https://javdb.com': 'javdb', 'https://www.javdb.com': 'javdb_www' },
       r18dev: { 'https://r18.dev': 'r18dev' }
@@ -184,6 +198,32 @@
       BaseUrl: 'base_url',
       Retries: 'retries'
     };
+    var additionalSources = [];
+    additionalSources.forEach(function (site) {
+      var url = new URL(site.base);
+      sourceDefaults[site.id] = { Enabled: site.id === 'theporndb', CredentialId: '', BaseUrl: site.base, Retries: 0 };
+      sourceHosts[site.id] = [url.hostname];
+      if (site.credential) sourceCredentialOrigins[site.id] = { [url.origin]: site.credential };
+      var prefix = 'SourceConfigs-' + site.id + '-';
+      var secretLabel = site.id === 'theporndb' ? 'API Key' : 'Cookie';
+      var controls = '<details' + (site.credential ? ' open' : '') + '><summary>' + site.label + '</summary>' +
+        '<div class="checkboxContainer"><label><input is="emby-checkbox" id="' + prefix + 'Enabled" type="checkbox" /> 启用 ' + site.label + '</label></div>' +
+        '<div class="inputContainer"><label class="inputLabel" for="' + prefix + 'BaseUrl">服务地址</label>' +
+        '<input is="emby-input" id="' + prefix + 'BaseUrl" type="url" placeholder="' + site.base + '" readonly /></div>';
+      if (site.credential) {
+        controls += '<div class="inputContainer"><label class="inputLabel" for="' + prefix + 'Token">' + site.label + ' ' + secretLabel + '</label>' +
+          '<input is="emby-input" id="' + prefix + 'Token" type="password" autocomplete="new-password" maxlength="4096" />' +
+          '<div id="' + prefix + 'Configured" class="fieldDescription"></div>' +
+          '<label><input id="' + prefix + 'Clear" type="checkbox" />清除已保存的 ' + secretLabel + '</label></div>';
+      }
+      controls += '<div class="inputContainer"><label class="inputLabel" for="' + prefix + 'Retries">重试次数</label>' +
+        '<input is="emby-input" id="' + prefix + 'Retries" type="number" min="0" max="3" step="1" /></div>' +
+        '<div class="inputContainer"><label class="inputLabel" for="' + prefix + 'Proxy">代理地址</label>' +
+        '<input is="emby-input" id="' + prefix + 'Proxy" type="password" autocomplete="new-password" maxlength="4096" />' +
+        '<div id="' + prefix + 'ProxyStatus" class="fieldDescription"></div>' +
+        '<label><input id="' + prefix + 'ClearProxy" type="checkbox" />清除该源站的代理</label></div></details>';
+      input('ExtraCatalogs').insertAdjacentHTML('beforeend', controls);
+    });
     var sources = Object.keys(sourceDefaults);
     var httpOriginsState = { Origins: [], RestartRequired: false };
     var credentialInputs = {
@@ -197,6 +237,17 @@
       javdb_www: { token: 'SourceConfigs-javdb-Token', clear: 'SourceConfigs-javdb-Clear', configured: 'SourceConfigs-javdb-Configured' },
       r18dev: { token: 'R18CredentialInput', clear: 'SourceConfigs-r18dev-Clear', configured: 'SourceConfigs-r18dev-Configured' }
     };
+    credentialInputs.javdb_cookie = credentialInputs.javdb_www_cookie = {
+      token: 'JavdbCookie', clear: 'JavdbCookieClear', configured: 'JavdbCookieStatus', cookie: true
+    };
+    additionalSources.forEach(function (site) {
+      if (!site.credential) return;
+      var prefix = 'SourceConfigs-' + site.id + '-';
+      credentialInputs[site.id] = credentialInputs[site.credential] = {
+        token: prefix + 'Token', clear: prefix + 'Clear', configured: prefix + 'Configured',
+        cookie: site.credential.endsWith('_cookie')
+      };
+    });
     function originsUrl() { return ApiClient.getUrl('Plugins/' + pluginId + '/HttpOrigins'); }
     function getHttpOrigins() {
       return ApiClient.ajax({ url: originsUrl(), type: 'GET', dataType: 'json' });
@@ -228,7 +279,8 @@
       metatube: { name: 'MetaTube', base: 'MetaTubeBaseUrl', fallback: defaults.MetaTubeBaseUrl }
     };
     Object.keys(sourceCredentialOrigins).forEach(function (name) {
-      services[name] = { name: name, base: 'SourceConfigs-' + name + '-BaseUrl', fallback: sourceDefaults[name].BaseUrl };
+      var key = name === 'javdb_cookie' ? 'javdb' : name;
+      services[name] = { name: key, source: key, base: 'SourceConfigs-' + key + '-BaseUrl', fallback: sourceDefaults[key].BaseUrl };
     });
     function showCredentialStatus(kind) {
       var service = services[kind];
@@ -237,7 +289,7 @@
       try { origin = new URL(input(service.base).value.trim() || service.fallback).origin; }
       catch (error) { status.textContent = '请检查服务地址'; return; }
       var id = credentialForOrigin(origin, kind);
-      status.textContent = id && configuredAt(httpOriginsState, id, origin) ? '已保存' : '未保存密钥';
+      status.textContent = id && configuredAt(httpOriginsState, id, origin) ? '已保存' : (credentialInputs[kind].cookie ? '未保存 Cookie' : '未保存密钥');
     }
     function showCredentialStatuses() {
       Object.keys(services).forEach(showCredentialStatus);
@@ -495,10 +547,10 @@
       var openAiId = credentialForOrigin(openAiOrigin, 'openai');
       desired.OpenAICredentialId = { id: openAiId, origin: openAiOrigin, fields: credentialInputs[openAiId], managedIds: [openAiId] };
       Object.keys(sourceCredentialOrigins).forEach(function (name) {
-        var source = config.SourceConfigs[name];
+        var source = config.SourceConfigs[services[name].source];
         var origin = new URL(source.BaseUrl || services[name].fallback).origin;
         var id = credentialForOrigin(origin, name);
-        var ids = name === 'javbus' ? ['javbus', 'javbus_alt'] : name === 'javdb' ? ['javdb', 'javdb_www'] : ['r18dev'];
+        var ids = Object.values(sourceCredentialOrigins[name]);
         if (id) desired[name] = { id: id, origin: origin, fields: credentialInputs[id], managedIds: ids };
       });
       return desired;
@@ -513,13 +565,24 @@
       });
       return found;
     }
+    function credentialValue(fields) {
+      var node = input(fields.token);
+      if (!fields.cookie || !node.value) return node.value;
+      var raw = node.value.replace(/^Cookie: */i, '');
+      var pairs = raw.split(';').map(function (pair) { return pair.replace(/^ +| +$/g, ''); });
+      if (raw.length > 4096 || pairs.some(function (pair) { return !/^[a-zA-Z0-9_.!#$%&'*+^~|-]+=[!-~]*$/.test(pair); })) {
+        invalidInput(node, 'Cookie 格式有误，请填写以分号分隔的名称和值。');
+      }
+      return pairs.join(';');
+    }
     function validateCredentialActions() {
       Object.keys(services).forEach(function (id) {
         var fields = credentialInputs[id];
         var node = input(fields.token);
         var label = services[id].name;
         if (node.value && input(fields.clear).checked) invalidInput(node, label + ' 不能同时填写新密钥并勾选清除。');
-        if (node.value.length > 4096 || /[^!-~]/.test(node.value)) invalidInput(node, label + ' 密钥只能包含可见的 ASCII 字符，不能有空格，最多 4096 个字符。');
+        var value = credentialValue(fields);
+        if (value.length > 4096 || /[^!-~]/.test(value)) invalidInput(node, label + ' 密钥只能包含可见的 ASCII 字符，不能有空格，最多 4096 个字符。');
       });
     }
     function buildHttpOriginsUpdate(state, config, targets) {
@@ -549,7 +612,7 @@
         var isMeta = service === 'metatube';
         var isOpenAI = service === 'openai';
         var fields = target.fields;
-        var token = String(page.querySelector('#' + fields.token).value || '');
+        var token = credentialValue(fields);
         var clearRequested = page.querySelector('#' + fields.clear).checked;
         var configuredExact = configuredAt(state, target.id, target.origin);
         if (clearRequested) {
@@ -585,6 +648,8 @@
         var target = targets[name];
         config.SourceConfigs[name].CredentialId = saveTarget(target, name);
       });
+      var cookie = saveTarget(targets.javdb_cookie, 'javdb_cookie');
+      if (cookie) config.SourceConfigs.javdb.CredentialId = cookie;
       sources.forEach(function (name) {
         var prefix = 'SourceConfigs-' + name;
         var node = input(prefix + '-Proxy');

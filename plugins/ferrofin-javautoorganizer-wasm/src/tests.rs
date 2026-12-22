@@ -88,7 +88,8 @@ const R18_JSON: &[u8] = r#"{"dvd_id":"ABP-123","title_ja":"R18 title"}"#.as_byte
 
 fn source_only_config(source: &str, base_url: &str, credential_id: &str) -> Config {
     let mut config = Config::default();
-    for name in ["javbus", "javdb", "r18dev", "jav321", "7mmtv", "dmm"] {
+    for name in ["javbus", "javdb", "r18dev", "jav321", "7mmtv", "dmm"].into_iter()
+        .chain(catalogs::sources().iter().map(|site| site.id)) {
         config.source_configs.insert(name.into(), SourceConfig {
             enabled: Some(name == source),
             credential_id: (name == source).then(|| credential_id.to_owned()),
@@ -145,14 +146,19 @@ fn scraper_failure_does_not_block_a_later_source() {
 fn credential_grants_are_globally_unique_and_bound_to_expected_origins() {
     let mut ids = std::collections::BTreeMap::new();
     let mut origins = std::collections::BTreeSet::new();
-    for (origin, credential_ids) in HTTP_ORIGIN_GRANTS.iter().copied() {
+    for (origin, credential_ids) in origin_grants() {
         assert!(origins.insert(origin), "duplicate origin grant {origin}");
         for id in credential_ids {
             assert!(ids.insert(*id, origin).is_none(), "credential id {id} has multiple origins");
         }
     }
-    assert_eq!(ids.len(), 7);
+    assert_eq!(ids.len(), 12);
     for (id, origin) in [
+        ("javdb_cookie", "https://javdb.com"),
+        ("javdb_www_cookie", "https://www.javdb.com"),
+        ("carib_cookie", "https://www.caribbeancom.com"),
+        ("javlibrary_cookie", "https://www.javlibrary.com"),
+        ("theporndb", "https://api.theporndb.net"),
         ("javbus", "https://www.javbus.com"),
         ("javbus_alt", "https://javbus.com"),
         ("javdb", "https://javdb.com"),
@@ -183,6 +189,8 @@ fn source_requests_use_the_credential_for_each_current_origin() {
     for (base, credential) in [
         (JAVDB, "javdb"),
         ("https://www.javdb.com", "javdb_www"),
+        (JAVDB, "javdb_cookie"),
+        ("https://www.javdb.com", "javdb_www_cookie"),
     ] {
         let config = source_only_config("javdb", base, credential);
         let transport = MockTransport {
@@ -930,6 +938,133 @@ fn public_image_allowlist_rejects_non_artwork_hosts() {
 }
 
 #[test]
+fn additional_sources_are_unique_fixed_origins_and_opt_in() {
+    let config = Config::default();
+    let mut names = std::collections::BTreeSet::from(["javbus", "javdb", "r18dev", "jav321", "7mmtv", "dmm"]);
+    for site in catalogs::sources() {
+        assert!(names.insert(site.id));
+        assert!(!config.source_enabled(site.id));
+        assert_eq!(config.source_base(site.id).as_deref(), Some(site.base));
+        assert!(is_allowed_public_url(&Url::parse(site.base).unwrap()));
+        assert!(source_only_config(site.id, "https://other.example", "").source_base(site.id).is_none());
+    }
+    assert_eq!(names.len(), 22);
+}
+
+#[test]
+fn theporndb_matches_only_the_requested_jav_and_fills_from_its_detail() {
+    let base = "https://api.theporndb.net";
+    let config = source_only_config("theporndb", base, "theporndb");
+    let search = br#"{"data":[
+        {"type":"JAV","external_id":"abp-124","title":"ABP-123 near hit"},
+        {"type":"Movie","sku":"ABP-123","title":"wrong type"},
+        {"type":"JAV","id":"item-one","external_id":"abp-123","title":"Correct"}
+    ]}"#;
+    let detail = br#"{"data":{"id":"item-one","sku":"ABP00123","description":"<p>Overview</p>",
+        "site":{"name":"Studio"},"date":"2025-03-10","performers":[{"name":"Actor"}],
+        "tags":[{"name":"Drama"}],"image":"https://unknown.example/bad.jpg",
+        "background":{"full":"https://cdn.theporndb.net/a.jpg"}}}"#;
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/jav?q=ABP-123&per_page=10", 200, search),
+        ("/jav/item-one", 200, detail)
+    ]));
+    let item = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+    assert_eq!(item.title, "Correct");
+    assert_eq!(item.overview, "Overview");
+    assert_eq!(item.studio, "Studio");
+    assert_eq!(item.release_date, "2025-03-10");
+    assert_eq!(item.actors[0].name, "Actor");
+    assert_eq!(item.genres, ["Drama"]);
+    assert_eq!(item.poster_url, "https://cdn.theporndb.net/a.jpg");
+    let requests = recorded_requests(&engine);
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|(url, id, _)| url.starts_with("https://api.theporndb.net/jav")
+        && id.as_deref() == Some("theporndb") && !url.contains("key=")));
+}
+
+#[test]
+fn theporndb_skips_missing_credentials_and_never_accepts_a_conflicting_sku() {
+    let base = "https://api.theporndb.net";
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/jav?", 200, br#"{"data":[{"sku":"ABP-124","external_id":"abp-123","title":"wrong"}]}"#),
+    ]));
+    for credential in ["", "javdb_cookie"] {
+        let config = source_only_config("theporndb", base, credential);
+        assert!(engine.scrape(&config, "ABP-123").unwrap().is_none());
+    }
+    assert!(recorded_requests(&engine).is_empty());
+    let config = source_only_config("theporndb", base, "theporndb");
+    assert!(engine.scrape(&config, "ABP-123").unwrap().is_none());
+    assert_eq!(recorded_requests(&engine).len(), 2);
+    assert!(!is_allowed_image_url(&Url::parse("https://api.theporndb.net/private").unwrap()));
+}
+
+#[test]
+fn site_specific_json_catalogs_require_matching_search_and_detail() {
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/works?q=", 200, br#"<script id="__NEXT_DATA__">{"props":{"pageProps":{"works":[{"work_id":"ABP-123","prefix":"test"}]}}}</script>"#),
+        ("/works/test:", 200, br#"<script id="__NEXT_DATA__">{"props":{"pageProps":{"work":{"work_id":"ABP-123","title":"Work","casts":[{"actor":{"name":"First"}}]}}}}</script>"#),
+    ]));
+    let config = source_only_config("avbase", "https://www.avbase.net", "");
+    assert_eq!(engine.scrape(&config, "ABP-123").unwrap().unwrap().actors[0].name, "First");
+    for source in ["avmoo", "avsox"] {
+        let config = source_only_config(source, "", "");
+        let engine = Engine::new(MockTransport::default()
+            .with_post("/api/search", 200, br#"{"code":200,"data":[{"movieId":"id","movieFanHao":"ABP-123"}]}"#)
+            .with_post("/api/getMovie", 200, br#"{"code":200,"data":{"movieFanHao":"ABP-123","title_cn":"Work"}}"#));
+        assert_eq!(engine.scrape(&config, "ABP-123").unwrap().unwrap().title, "Work");
+    }
+}
+
+#[test]
+fn carib_and_fc2_use_their_own_number_formats_and_private_grants() {
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/moviepages/010123-001/index.html", 200, br#"<script>var x = {movie_id:"010123-001"}</script><div class="movie-info"><h1 itemprop="name">Title</h1></div>"#),
+        ("/article/1234567/", 200, br#"<div class="items_article_MainitemThumb"><img alt="Title"></div>"#),
+    ]));
+    assert_eq!(extract_number("010123-001.mkv").as_deref(), Some("010123-001"));
+    let config = source_only_config("carib", "", "carib_cookie");
+    assert!(engine.scrape(&config, "ABP-123").unwrap().is_none());
+    let item = engine.scrape(&config, "010123-001").unwrap().unwrap();
+    assert!(item.poster_url.ends_with("/images/jacket.jpg"));
+    assert_eq!(recorded_requests(&engine)[0].1.as_deref(), Some("carib_cookie"));
+    let config = source_only_config("fc2", "", "");
+    assert!(engine.scrape(&config, "FC2-PPV-1234567").unwrap().is_some());
+    assert_eq!(recorded_requests(&engine).len(), 2);
+}
+
+#[test]
+fn html_catalogs_follow_only_same_origin_matching_links() {
+    for (source, route, wrapper, path, number) in [
+        ("airav_io", "?kw=", "oneVideo", "/video", "ABP-123"),
+        ("freejavbt", "/search/", "video-list-item", "/video", "ABP-123"),
+        ("javlibrary", "/cn/vl_searchbyid", "video", "/cn/?v=id", "ABP-123"),
+        ("fc2_hub", "/search?", "search", "/id1234567", "FC2-PPV-1234567"),
+        ("hbox_jp", "?keyword=", "search", "/product/id", "ABP-123"),
+        ("madou", "/?s=", "excerpt", "/video", "MD-001"),
+        ("madouqu", "/search/", "entry", "/video/id", "MD-001"),
+        ("xiao_huang_shu", "/search?", "entry", "/video/id", "MD-001"),
+    ] {
+        let search = format!(r#"<article class="{wrapper}"><a href="https://elsewhere.example/video/">{number}</a><a href="{path}">{number}</a></article>"#);
+        let detail = format!(r#"<meta property="og:title" content="{number} Sample"><meta name="description" content="Details">"#);
+        let id = if source == "javlibrary" { "javlibrary_cookie" } else { "" };
+        let config = source_only_config(source, "", id);
+        let engine = Engine::new(MockTransport::get(vec![(route, 200, search.as_bytes()), (path, 200, detail.as_bytes())]));
+        let item = engine.scrape(&config, number).unwrap().unwrap();
+        assert_eq!(item.overview, "Details", "{source}");
+        let requests = recorded_requests(&engine);
+        assert_eq!(requests.len(), 2);
+        assert!(requests.iter().all(|(url, credential, _)| !url.contains("elsewhere") && credential.as_deref().unwrap_or_default() == id));
+    }
+    for source in ["mgstage", "miss_av"] {
+        let engine = Engine::new(MockTransport::get(vec![("https://", 200, b"<h1>ABP-123 Sample</h1>")]));
+        let config = source_only_config(source, "", "");
+        assert!(engine.scrape(&config, "ABP-123").unwrap().is_some());
+        assert!(engine.scrape(&config, "ABP-124").unwrap().is_none());
+    }
+}
+
+#[test]
 fn dashboard_configuration_page_uses_grouped_form_and_never_exposes_legacy_secret() {
     let page = include_str!("../web/javauto-organizer.html");
     for group in ["基础", "来源", "翻译", "MetaTube", "海报角标"] {
@@ -1009,7 +1144,7 @@ fn guest_defaults_and_schema_match_runtime_configuration() {
         assert_eq!(source["additionalProperties"], true);
         let credential_ids = match name {
             "javbus" => serde_json::json!(["", "javbus", "javbus_alt", null]),
-            "javdb" => serde_json::json!(["", "javdb", "javdb_www", null]),
+            "javdb" => serde_json::json!(["", "javdb", "javdb_www", "javdb_cookie", "javdb_www_cookie", null]),
             _ => serde_json::json!(["", "r18dev", null]),
         };
         assert_eq!(source["properties"]["CredentialId"]["enum"], credential_ids);

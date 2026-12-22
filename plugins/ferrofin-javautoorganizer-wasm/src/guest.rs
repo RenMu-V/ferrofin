@@ -53,6 +53,7 @@ impl Guest for JavautoOrganizer {
         vec![ConfigPage {
             name: "javauto-organizer.html".into(),
             content: include_str!("../web/javauto-organizer.html")
+                .replace("var additionalSources = [];", &format!("var additionalSources = {};", crate::catalogs::CATALOGS))
                 .replace("/* badge-preview */", include_str!("../web/badge-preview.js"))
                 .replace("/* badge-layout */ null", badges::LAYOUT)
                 .replace("/* badge-fonts */ null", badges::FONTS)
@@ -81,17 +82,15 @@ impl Guest for JavautoOrganizer {
                 "http.source-proxy.v1".into(),
             ],
             optional: vec!["http.post-json.v1".into()],
-            http_origins: crate::HTTP_ORIGIN_GRANTS.iter().map(|(origin, ids)| HttpOriginGrant {
-                origin: (*origin).into(),
+            http_origins: crate::origin_grants().map(|(origin, ids)| HttpOriginGrant {
+                origin: origin.into(),
                 credential_ids: ids.iter().map(|id| (*id).to_owned()).collect(),
             }).collect(),
         }
     }
 
     fn config_schema() -> ConfigSchema {
-        ConfigSchema {
-            version: 2,
-            json_schema: r#"{
+        let mut schema: serde_json::Value = serde_json::from_str(r#"{
                 "type":"object","additionalProperties":true,
                 "properties":{
                     "Enabled":{"type":"boolean"},
@@ -127,7 +126,7 @@ impl Guest for JavautoOrganizer {
                         }},
                         "javdb":{"type":"object","additionalProperties":true,"properties":{
                             "Enabled":{"type":["boolean","null"]},
-                            "CredentialId":{"enum":["","javdb","javdb_www",null]},
+                            "CredentialId":{"enum":["","javdb","javdb_www","javdb_cookie","javdb_www_cookie",null]},
                             "BaseUrl":{"type":["string","null"]},
                             "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
                         }},
@@ -154,8 +153,16 @@ impl Guest for JavautoOrganizer {
                         }}
                     }}
                 }
-            }"#.into(),
+            }"#).expect("bundled configuration schema");
+        let properties = &mut schema["properties"]["SourceConfigs"]["properties"];
+        for site in crate::catalogs::sources() {
+            let mut fields = properties["jav321"].clone();
+            let mut ids = vec![Some(""), None];
+            if let Some(id) = site.credential { ids.push(Some(id)); }
+            fields["properties"]["CredentialId"] = serde_json::json!({"enum": ids});
+            properties[site.id] = fields;
         }
+        ConfigSchema { version: 2, json_schema: schema.to_string() }
     }
 
     fn migrate_config(from_version: u32, config_json: String) -> Result<String, String> {
