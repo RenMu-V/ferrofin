@@ -765,6 +765,13 @@ fn sevenmmtv_uses_matched_structured_metadata() {
     let result = Engine::new(transport).scrape(&config, "ABP-123").unwrap().unwrap();
     assert_eq!(result.overview, "A distinct synopsis");
     assert_eq!(result.genres, ["Drama"]);
+
+    let catalog_summary = String::from_utf8_lossy(detail)
+        .replace("A distinct synopsis", &["ABP-123", "Sample title", "Actor"].join(","));
+    let transport = MockTransport::get(vec![("/censored_content/123/", 200, catalog_summary.as_bytes())])
+        .with_post("/searchform_search/", 200, search);
+    let result = Engine::new(transport).scrape(&config, "ABP-123").unwrap().unwrap();
+    assert!(result.overview.is_empty());
 }
 
 #[test]

@@ -283,8 +283,23 @@ fn parse_7mmtv_detail(html: &str, base: &str, number: &str) -> Option<CatalogMet
         return None;
     }
     let mut overview = json_text(&data, &["description"]);
-    if overview == title {
-        overview.clear();
+    let catalog_summary = overview.split_once(',').is_some_and(|(id, rest)| {
+        same_catalog_number(id, number)
+            && rest
+                .trim_start()
+                .strip_prefix(&title)
+                .is_some_and(|suffix| {
+                    suffix.trim().is_empty() || suffix.trim_start().starts_with(',')
+                })
+    });
+    if overview == title || catalog_summary {
+        overview = first(
+            &document,
+            ".fullvideo-description, .fullvideo-details [itemprop=description]",
+        )
+        .map(|node| element_text(node, MAX_TEXT_BYTES))
+        .filter(|value| value != &title)
+        .unwrap_or_default();
     }
     let mut genres = data["genre"]
         .as_array()
