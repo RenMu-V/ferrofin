@@ -137,16 +137,23 @@ impl Guest for JavautoOrganizer {
                             "BaseUrl":{"type":["string","null"]},
                             "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
                         }},
-                        "jav321":{"$ref":"#/$defs/Source"},
-                        "7mmtv":{"$ref":"#/$defs/Source"},
-                        "dmm":{"$ref":"#/$defs/Source"}
+                        "jav321":{"type":"object","additionalProperties":true,"properties":{
+                            "Enabled":{"type":["boolean","null"]},
+                            "BaseUrl":{"type":["string","null"]},
+                            "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
+                        }},
+                        "7mmtv":{"type":"object","additionalProperties":true,"properties":{
+                            "Enabled":{"type":["boolean","null"]},
+                            "BaseUrl":{"type":["string","null"]},
+                            "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
+                        }},
+                        "dmm":{"type":"object","additionalProperties":true,"properties":{
+                            "Enabled":{"type":["boolean","null"]},
+                            "BaseUrl":{"type":["string","null"]},
+                            "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
+                        }}
                     }}
-                },
-                "$defs":{"Source":{"type":"object","additionalProperties":true,"properties":{
-                    "Enabled":{"type":["boolean","null"]},
-                    "BaseUrl":{"type":["string","null"]},
-                    "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
-                }}}
+                }
             }"#.into(),
         }
     }
