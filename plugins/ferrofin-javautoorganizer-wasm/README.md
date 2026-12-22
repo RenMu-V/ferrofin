@@ -3,6 +3,8 @@
 This crate implements the Ferrofin ferrofin:plugin@0.6.0 metadata provider
 world. It recognizes JAV catalog numbers, combines JavDB, R18.dev, JavBus and
 optional MetaTube results, and returns metadata plus artwork candidates.
+Search and metadata titles put the catalog number before the scraped title,
+for example HUNTC-402 A Japanese title.
 
 Artwork is returned through artwork-candidates-v2. The host downloads and
 persists each URL, then applies the bounded resize, crop and watermark plan.
@@ -19,6 +21,7 @@ The six layout styles support independent badge filters, configurable
 placement, and optional thumbnail marking. Settings provide live poster and
 thumbnail previews. Five fonts are built in. A custom font is selected in the
 browser, which saves a compact raster of the badge glyphs with the settings.
+All badge styles render at twice their previous size.
 After changing the badge settings, replace the images on existing media items
 to render with the new options.
 

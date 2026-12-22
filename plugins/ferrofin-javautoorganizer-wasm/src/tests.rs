@@ -105,6 +105,34 @@ fn recognizes_common_numbers_and_returns_miss_without_one() {
 }
 
 #[test]
+fn scraped_titles_put_the_catalog_number_before_the_title() {
+    assert_eq!(
+        title_with_number("HUNTC-402", "A Japanese title"),
+        "HUNTC-402 A Japanese title"
+    );
+    assert_eq!(
+        title_with_number("HUNTC-402", "HUNTC-402 A Japanese title"),
+        "HUNTC-402 A Japanese title"
+    );
+    assert_eq!(title_with_number("HUNTC-402", ""), "HUNTC-402");
+}
+
+#[test]
+fn every_badge_style_uses_the_doubled_font_size() {
+    let layout: serde_json::Value = serde_json::from_str(crate::badges::LAYOUT).unwrap();
+    for (style, size) in [
+        ("pill_row", 48),
+        ("cute_glass", 40),
+        ("ribbon", 38),
+        ("glass", 40),
+        ("capsule", 40),
+        ("gold", 40),
+    ] {
+        assert_eq!(layout["styles"][style]["size"].as_u64(), Some(size));
+    }
+}
+
+#[test]
 fn scraper_failure_does_not_block_a_later_source() {
     let metadata = Engine::new(MockTransport::get(vec![("www.javbus.com/ABP-123", 200, JAVBUS_HTML)]))
         .scrape(&Config::default(), "ABP-123").unwrap().unwrap();
@@ -768,7 +796,7 @@ fn badge_styles_render_bounded_distinct_rgba_overlays() {
     for style in styles {
         for position in positions {
             let (width, height, rgba) = render(&badge_list, style, position, "rounded", "").unwrap();
-            assert!((1..=300).contains(&width) && (1..=300).contains(&height));
+            assert!((1..=600).contains(&width) && (1..=600).contains(&height));
             assert_eq!(rgba.len(), (width * height * 4) as usize);
             assert!(rgba.chunks_exact(4).any(|pixel| pixel[3] == 0));
             assert!(rgba.chunks_exact(4).any(|pixel| pixel[3] == 255));

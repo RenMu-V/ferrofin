@@ -88,7 +88,7 @@ function drawPreviewBox(context, left, top, width, height, radius, fill, border,
 }
 
 function previewRibbonOverlay(labels, style, position) {
-  var width = 240;
+  var width = 480;
   var height = Math.ceil(style.size * 1.55);
   var diagonal = Math.ceil((width + height) * Math.SQRT1_2);
   var step = (height + style.gap) * 1.15;
@@ -109,8 +109,8 @@ function previewRibbonOverlay(labels, style, position) {
     context.fillStyle = previewColor(label.color);
     context.fillRect(0, 0, width, height);
     context.fillStyle = 'rgba(255,255,255,0.63)';
-    context.fillRect(0, 2, width, 2);
-    context.fillRect(0, height - 4, width, 2);
+    context.fillRect(0, 4, width, 4);
+    context.fillRect(0, height - 8, width, 4);
     drawPreviewLabel(context, label, 0, 0, width, height, style.size / 28);
     context.restore();
   });
@@ -153,7 +153,7 @@ function previewBadgeOverlay(badges, styleId, position, encoded) {
     var top = horizontal ? 0 : bottom ? cursor - label.boxHeight : cursor;
     var fill = styleId === 'gold' ? [20, 20, 24, 220] : styleId === 'glass' ? [15, 23, 42, 185] : label.color;
     var border = styleId === 'gold' ? [234, 179, 8, 245] : styleId === 'cute_glass' ? [255, 255, 255, 210] : label.color;
-    drawPreviewBox(context, left + 2, top + 3, label.boxWidth, label.boxHeight, style.radius, [0, 0, 0, style.shadow]);
+    drawPreviewBox(context, left + 4, top + 6, label.boxWidth, label.boxHeight, style.radius, [0, 0, 0, style.shadow]);
     drawPreviewBox(context, left, top, label.boxWidth, label.boxHeight, style.radius, fill, border, style.border);
     drawPreviewLabel(context, label, left, top, label.boxWidth, label.boxHeight, scale);
     cursor = horizontal ? cursor + label.boxWidth + style.gap : bottom ? top - style.gap : top + label.boxHeight + style.gap;

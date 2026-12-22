@@ -455,6 +455,18 @@ pub fn extract_number(value: &str) -> Option<String> {
     None
 }
 
+pub(crate) fn title_with_number(number: &str, title: &str) -> String {
+    let title = title.trim();
+    let first_word = title.split_whitespace().next().unwrap_or_default();
+    if extract_number(first_word).as_deref() == Some(number) {
+        title.to_owned()
+    } else if title.is_empty() {
+        number.to_owned()
+    } else {
+        format!("{number} {title}")
+    }
+}
+
 fn r18_cid_candidates(number: &str) -> Vec<String> {
     let Some((prefix, digits)) = number.rsplit_once('-') else { return vec![number.to_ascii_lowercase().replace('-', "")]; };
     if prefix.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) { return Vec::new(); }

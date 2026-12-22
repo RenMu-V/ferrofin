@@ -1,11 +1,11 @@
 {
   "styles": {
-    "pill_row":   { "size": 24, "padX": 16, "padY": 8, "gap": 10, "radius": 40, "border": 0, "shadow": 95 },
-    "cute_glass": { "size": 20, "padX": 11, "padY": 6, "gap":  7, "radius":  8, "border": 2, "shadow": 80 },
-    "ribbon":     { "size": 19, "padX":  0, "padY": 0, "gap":  6, "radius":  0, "border": 2, "shadow": 0 },
-    "glass":      { "size": 20, "padX": 10, "padY": 5, "gap":  7, "radius":  6, "border": 2, "shadow": 110 },
-    "capsule":    { "size": 20, "padX": 10, "padY": 5, "gap":  7, "radius": 40, "border": 0, "shadow": 110 },
-    "gold":       { "size": 20, "padX": 10, "padY": 5, "gap":  7, "radius":  6, "border": 2, "shadow": 110 }
+    "pill_row":   { "size": 48, "padX": 32, "padY": 16, "gap": 20, "radius": 80, "border": 0, "shadow": 95 },
+    "cute_glass": { "size": 40, "padX": 22, "padY": 12, "gap": 14, "radius": 16, "border": 4, "shadow": 80 },
+    "ribbon":     { "size": 38, "padX":  0, "padY":  0, "gap": 12, "radius":  0, "border": 4, "shadow": 0 },
+    "glass":      { "size": 40, "padX": 20, "padY": 10, "gap": 14, "radius": 12, "border": 4, "shadow": 110 },
+    "capsule":    { "size": 40, "padX": 20, "padY": 10, "gap": 14, "radius": 80, "border": 0, "shadow": 110 },
+    "gold":       { "size": 40, "padX": 20, "padY": 10, "gap": 14, "radius": 12, "border": 4, "shadow": 110 }
   },
   "colors": {
     "classic": {

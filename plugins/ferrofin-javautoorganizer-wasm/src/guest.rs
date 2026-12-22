@@ -246,7 +246,7 @@ fn to_provider_ids(metadata: &CatalogMetadata, number: &str) -> Vec<ProviderId> 
 
 fn to_search_result(number: &str, metadata: &CatalogMetadata) -> SearchResult {
     SearchResult {
-        title: if metadata.title.is_empty() { number.into() } else { metadata.title.clone() },
+        title: crate::title_with_number(number, &metadata.title),
         original_title: (!metadata.original_title.is_empty()).then_some(metadata.original_title.clone()),
         sort_title: None,
         year: metadata.release_date.get(..4).and_then(|year| year.parse().ok()),
@@ -261,7 +261,7 @@ fn to_search_result(number: &str, metadata: &CatalogMetadata) -> SearchResult {
 fn to_metadata_result(number: &str, metadata: CatalogMetadata, language: Option<String>) -> MetadataResult {
     let provider_ids = to_provider_ids(&metadata, number);
     MetadataResult {
-        title: (!metadata.title.is_empty()).then_some(metadata.title),
+        title: Some(crate::title_with_number(number, &metadata.title)),
         original_title: (!metadata.original_title.is_empty()).then_some(metadata.original_title),
         sort_title: None,
         premiere_date: (!metadata.release_date.is_empty()).then_some(metadata.release_date.clone()),
