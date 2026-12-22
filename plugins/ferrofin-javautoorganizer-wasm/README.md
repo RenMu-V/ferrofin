@@ -1,8 +1,9 @@
 # JavautoOrganizer WASM plugin
 
 This crate implements the Ferrofin ferrofin:plugin@0.6.0 metadata provider
-world. It recognizes JAV catalog numbers, combines JavDB, R18.dev, JavBus and
-optional MetaTube results, and returns metadata plus artwork candidates.
+world. It recognizes JAV catalog numbers, combines JavDB, R18.dev and JavBus
+results, and fills missing metadata from Jav321, DMM, 7mmtv, and optional
+MetaTube. DMM must be enabled and have a Japan-egress proxy configured.
 Search and metadata titles put the catalog number before the scraped title,
 for example HUNTC-402 A Japanese title.
 
@@ -31,6 +32,12 @@ from migrated output. Translation updates a fetched title, overview, studio,
 series, and genres; the source title is retained as original_title. Empty
 source fields remain empty. A custom HTTPS translation or MetaTube origin
 requires an exact host origin grant and a service restart after saving.
+Google fallback also translates genres and series. Unavailable translations
+leave the source values in place.
+
+Each catalog source can use its own HTTP(S) proxy from the settings page.
+Proxy URLs are saved in the server's private plugin data and apply only to
+the configured HTTPS origin. Restart Ferrofin after proxy changes.
 
 Build on the build host with:
 

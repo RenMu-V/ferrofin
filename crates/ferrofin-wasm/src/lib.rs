@@ -1577,6 +1577,8 @@ pub const METADATA_ABI: &str = "ferrofin:plugin@0.6.0";
 
 /// Operations supplied by the complete 0.6 world and its host adapter.
 pub const METADATA_FEATURES: &[&str] = &[
+    "http.post-form.v1",
+    "http.source-proxy.v1",
     "metadata.lookup.v2",
     "metadata.identify.v1",
     "metadata.search.v1",
@@ -1590,6 +1592,8 @@ pub const METADATA_FEATURES: &[&str] = &[
 
 /// Features exposed by the UI-capable metadata world.
 pub const METADATA_CONFIG_PAGES_FEATURES: &[&str] = &[
+    "http.post-form.v1",
+    "http.source-proxy.v1",
     "metadata.lookup.v2",
     "metadata.identify.v1",
     "metadata.search.v1",

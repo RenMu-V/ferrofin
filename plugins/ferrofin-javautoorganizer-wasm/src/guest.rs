@@ -11,6 +11,16 @@ use ferrofin::plugin::metadata_v2::*;
 struct HostTransport;
 
 impl Transport for HostTransport {
+    fn proxy_configured(&self, url: &str) -> bool {
+        http::proxy_configured(url)
+    }
+
+    fn post_form(&self, url: &str, credential_id: Option<&str>, body: &[u8]) -> Result<Response, String> {
+        let body_form = std::str::from_utf8(body).map_err(|_| "form request body is not UTF-8".to_owned())?;
+        let response = http::post_form(url, credential_id, body_form)?;
+        Ok(Response { status: response.status, body: response.body })
+    }
+
     fn get(&self, url: &str, credential_id: Option<&str>) -> Result<Response, String> {
         let response = http::get(url, credential_id)?;
         Ok(Response { status: response.status, body: response.body })
@@ -67,6 +77,8 @@ impl Guest for JavautoOrganizer {
                 "config.migration.v1".into(),
                 "config.pages.v1".into(),
                 "http.origin-credentials.v1".into(),
+                "http.post-form.v1".into(),
+                "http.source-proxy.v1".into(),
             ],
             optional: vec!["http.post-json.v1".into()],
             http_origins: crate::HTTP_ORIGIN_GRANTS.iter().map(|(origin, ids)| HttpOriginGrant {
@@ -124,9 +136,17 @@ impl Guest for JavautoOrganizer {
                             "CredentialId":{"enum":["","r18dev",null]},
                             "BaseUrl":{"type":["string","null"]},
                             "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
-                        }}
+                        }},
+                        "jav321":{"$ref":"#/$defs/Source"},
+                        "7mmtv":{"$ref":"#/$defs/Source"},
+                        "dmm":{"$ref":"#/$defs/Source"}
                     }}
-                }
+                },
+                "$defs":{"Source":{"type":"object","additionalProperties":true,"properties":{
+                    "Enabled":{"type":["boolean","null"]},
+                    "BaseUrl":{"type":["string","null"]},
+                    "Retries":{"type":["integer","null"],"minimum":0,"maximum":3}
+                }}}
             }"#.into(),
         }
     }
@@ -252,7 +272,7 @@ fn to_search_result(number: &str, metadata: &CatalogMetadata) -> SearchResult {
         year: metadata.release_date.get(..4).and_then(|year| year.parse().ok()),
         premiere_date: (!metadata.release_date.is_empty()).then_some(metadata.release_date.clone()),
         provider_ids: to_provider_ids(metadata, number),
-        result_language: Some("ja-JP".into()),
+        result_language: metadata.source_language.clone(),
         overview: (!metadata.overview.is_empty()).then_some(metadata.overview.clone()),
         image_url: (!metadata.poster_url.is_empty()).then_some(metadata.poster_url.clone()),
     }

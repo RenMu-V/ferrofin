@@ -394,6 +394,51 @@ async fn http_origin_grants_are_admin_only_and_never_return_tokens() {
 }
 
 #[tokio::test]
+async fn http_origin_proxy_can_be_saved_preserved_and_cleared_without_readback() {
+    let fake = Arc::new(RecordingPlugins::default());
+    let uri = format!("/Plugins/{}/HttpOrigins", known_id());
+    let origin = "https://catalog.example";
+    let proxy = "http://operator:fixture-password@proxy.example:8080";
+    for (extra, configured) in [
+        (serde_json::json!({"ProxyUrl": proxy}), true),
+        (serde_json::json!({}), true),
+        (serde_json::json!({"ClearProxy": true}), false),
+    ] {
+        let mut record = serde_json::json!({"Origin": origin, "CredentialIds": []});
+        record
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let response = router(fake.clone())
+            .oneshot(authed(
+                "PUT",
+                &uri,
+                Body::from(
+                    serde_json::json!({
+                        "Origins": [record], "Credentials": [], "ClearCredentials": []
+                    })
+                    .to_string(),
+                ),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_string(response).await;
+        assert!(!body.contains("ProxyUrl"));
+        assert!(!body.contains(proxy));
+        let public: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(public["Origins"][0]["ProxyConfigured"], configured);
+
+        let stored = fake.private_data.lock().unwrap();
+        let private: serde_json::Value = serde_json::from_slice(&stored[&known_id()]).unwrap();
+        assert_eq!(
+            private["httpOrigins"][0]["proxyUrl"].as_str(),
+            configured.then_some(proxy)
+        );
+    }
+}
+
+#[tokio::test]
 async fn http_origin_grants_reject_wildcards_http_and_unbound_credentials() {
     for (origin, ids, credentials) in [
         (

@@ -3,6 +3,7 @@ use std::cell::RefCell;
 
 #[derive(Default)]
 struct MockTransport {
+    proxied: bool,
     get_routes: Vec<(String, Response)>,
     get_errors: Vec<(String, String)>,
     post_routes: RefCell<Vec<(String, Response)>>,
@@ -31,6 +32,17 @@ impl MockTransport {
 }
 
 impl Transport for MockTransport {
+    fn proxy_configured(&self, url: &str) -> bool {
+        self.proxied && url == "https://api.video.dmm.co.jp/graphql"
+    }
+
+    fn post_form(&self, url: &str, credential_id: Option<&str>, body: &[u8]) -> Result<Response, String> {
+        self.requests.borrow_mut().push((url.into(), credential_id.map(str::to_owned), body.to_vec()));
+        let mut routes = self.post_routes.borrow_mut();
+        routes.iter().position(|(needle, _)| url.contains(needle))
+            .map(|index| routes.remove(index).1).ok_or_else(|| "mock route missing".into())
+    }
+
     fn get(&self, url: &str, credential_id: Option<&str>) -> Result<Response, String> {
         self.requests.borrow_mut().push((url.into(), credential_id.map(str::to_owned), Vec::new()));
         if let Some((_, error)) = self.get_errors.iter().find(|(needle, _)| url.contains(needle)) {
@@ -76,7 +88,7 @@ const R18_JSON: &[u8] = r#"{"dvd_id":"ABP-123","title_ja":"R18 title"}"#.as_byte
 
 fn source_only_config(source: &str, base_url: &str, credential_id: &str) -> Config {
     let mut config = Config::default();
-    for name in ["javbus", "javdb", "r18dev"] {
+    for name in ["javbus", "javdb", "r18dev", "jav321", "7mmtv", "dmm"] {
         config.source_configs.insert(name.into(), SourceConfig {
             enabled: Some(name == source),
             credential_id: (name == source).then(|| credential_id.to_owned()),
@@ -284,7 +296,7 @@ fn metatube_only_config(base_url: &str, credential_id: &str) -> Config {
     config.metatube_enabled = true;
     config.metatube_base_url = base_url.into();
     config.metatube_credential_id = credential_id.into();
-    for source in ["javbus", "javdb", "r18dev"] {
+    for source in ["javbus", "javdb", "r18dev", "jav321", "7mmtv", "dmm"] {
         config.source_configs.insert(source.into(), SourceConfig {
             enabled: Some(false),
             ..Default::default()
@@ -490,7 +502,7 @@ fn metatube_transport_errors_are_sanitized_and_not_retried() {
     let mut config = Config::default();
     config.metatube_enabled = true;
     config.metatube_credential_id = "metatube".into();
-    for source in ["javbus", "javdb", "r18dev"] {
+    for source in ["javbus", "javdb", "r18dev", "jav321", "7mmtv", "dmm"] {
         config.source_configs.insert(source.into(), SourceConfig { enabled: Some(false), ..Default::default() });
     }
     for (host_error, expected) in [
@@ -698,6 +710,77 @@ fn google_translation_is_a_fallback() {
     assert_eq!(metadata.title, "Google译文");
     assert_eq!(metadata.overview, "Google译文");
     assert_eq!(recorded_requests(&engine).len(), 2);
+}
+
+#[test]
+fn google_translates_genres_and_series_in_one_request() {
+    let reply = r#"[[["系列\n","Series\n"],["剧情\n","Drama\n"],["喜剧","Comedy"]],null,"en"]"#;
+    let transport = MockTransport::get(vec![(
+        "q=Series%0ADrama%0AComedy", 200, reply.as_bytes(),
+    )]);
+    let engine = Engine::new(transport);
+    let mut metadata = CatalogMetadata {
+        series: "Series".into(), genres: vec!["Drama".into(), "Comedy".into()], ..Default::default()
+    };
+    let outcome = engine.translate(&Config::default(), &mut metadata);
+    assert!(outcome.translated);
+    assert_eq!(metadata.series, "系列");
+    assert_eq!(metadata.genres, ["剧情", "喜剧"]);
+    assert_eq!(recorded_requests(&engine).len(), 1);
+}
+
+#[test]
+fn jav321_requires_detail_number_and_reads_synopsis() {
+    let html = r#"<div class="panel panel-info">
+      <div class="panel-heading"><h3>Sample title <small>ABP-123</small></h3></div>
+      <div class="panel-body">
+        <div class="row"><div class="col-md-9"><b>品番</b>: abp00123<br>
+          <b>ジャンル</b>: <a>Drama</a> <a>Comedy</a><br></div></div>
+        <div class="row"><div class="col-md-12">A real synopsis.<br>Second line.</div></div>
+      </div>
+    </div>"#;
+    let base = "https://www.jav321.com";
+    let config = source_only_config("jav321", base, "");
+    let engine = Engine::new(MockTransport::default().with_post("/search", 200, html.as_bytes()));
+    let metadata = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+    assert_eq!(metadata.title, "Sample title");
+    assert_eq!(metadata.overview, "A real synopsis. Second line.");
+    assert_eq!(metadata.genres, ["Drama", "Comedy"]);
+    assert_eq!(recorded_requests(&engine)[0].2, ["sn=", "ABP-123"].concat().as_bytes());
+
+    let wrong = html.replace("abp00123", "abp00124");
+    let engine = Engine::new(MockTransport::default().with_post("/search", 200, wrong.as_bytes()));
+    assert!(engine.scrape(&config, "ABP-123").unwrap().is_none());
+}
+
+#[test]
+fn sevenmmtv_uses_matched_structured_metadata() {
+    let search = br#"<a href="/zh/censored_content/123/ABP-123.html">ABP-123 Example</a>"#;
+    let detail = br#"<script type="application/ld+json">
+      {"identifier":"ABP-123","name":"Sample title","description":"A distinct synopsis","genre":["Drama"]}
+    </script>"#;
+    let config = source_only_config("7mmtv", "https://7mmtv.sx", "");
+    let transport = MockTransport::get(vec![("/censored_content/123/", 200, detail)])
+        .with_post("/searchform_search/", 200, search);
+    let result = Engine::new(transport).scrape(&config, "ABP-123").unwrap().unwrap();
+    assert_eq!(result.overview, "A distinct synopsis");
+    assert_eq!(result.genres, ["Drama"]);
+}
+
+#[test]
+fn dmm_requires_proxy_and_uses_graphql_description() {
+    let config = source_only_config("dmm", "https://api.video.dmm.co.jp", "");
+    let response = br#"{"data":{"ppvContent":{"title":"Sample title","description":"First<br>Second","genres":[{"name":"Drama"}]}}}"#;
+    let engine = Engine::new(MockTransport::default().with_post("/graphql", 200, response));
+    assert!(engine.scrape(&config, "ABP-123").unwrap().is_none());
+    assert!(recorded_requests(&engine).is_empty());
+
+    let engine = Engine::new(MockTransport { proxied: true, ..engine.transport });
+    let result = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+    assert_eq!(result.overview, "First Second");
+    assert_eq!(result.genres, ["Drama"]);
+    let request: Value = serde_json::from_slice(&recorded_requests(&engine)[0].2).unwrap();
+    assert_eq!(request["variables"]["id"], "abp00123");
 }
 
 #[test]

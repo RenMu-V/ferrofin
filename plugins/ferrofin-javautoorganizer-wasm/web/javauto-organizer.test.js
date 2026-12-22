@@ -36,7 +36,11 @@ function harness(config = {}, http = { Origins: [], RestartRequired: true }) {
       assert.equal(options.dataType, 'json');
       if (httpError) return Promise.reject(httpError);
       const body = JSON.parse(options.data);
-      httpState = { Origins: body.Origins.map((origin) => ({ Origin: origin.Origin, Credentials: origin.CredentialIds.map((Id) => ({ Id, Configured: true })) })), RestartRequired: true };
+      httpState = { Origins: body.Origins.map((origin) => ({
+        Origin: origin.Origin,
+        Credentials: origin.CredentialIds.map((Id) => ({ Id, Configured: true })),
+        ProxyConfigured: Boolean(origin.ProxyUrl || (!origin.ClearProxy && httpState.Origins.find((old) => old.Origin === origin.Origin)?.ProxyConfigured))
+      })), RestartRequired: true };
       return Promise.resolve(copy(httpState));
     },
     getPluginConfiguration() { network.push('config-get'); return configError ? Promise.reject(configError) : Promise.resolve(copy(currentConfig)); },
@@ -99,6 +103,23 @@ test('tokens only go to HttpOrigins POST and IDs are inferred from URL', async (
   assert.equal(env.updates[0].SourceConfigs.javbus.CredentialId, 'javbus_alt');
   assert.equal(env.updates[0].SourceConfigs.javdb.CredentialId, 'javdb_www');
   assert.deepEqual(env.calls.map((call) => call.type), ['GET', 'GET', 'POST']);
+});
+
+test('source proxies are sent only to private storage and bound to the selected origin', async () => {
+  const env = harness();
+  await env.show();
+  const proxy = 'http://' + 'operator' + ':test-only@proxy.example:8080';
+  env.nodes['SourceConfigs-dmm-Enabled'].checked = true;
+  env.nodes['SourceConfigs-dmm-Proxy'].value = proxy;
+  await env.save();
+  const post = JSON.parse(env.calls.find((call) => call.type === 'POST').data);
+  assert.deepEqual(post.Origins, [{
+    Origin: 'https://api.video.dmm.co.jp', CredentialIds: [], ProxyUrl: proxy
+  }]);
+  assert.equal(env.updates[0].SourceConfigs.dmm.Enabled, true);
+  assert.ok(!JSON.stringify(env.updates[0]).includes(proxy));
+  assert.equal(env.nodes['SourceConfigs-dmm-Proxy'].value, '');
+  assert.equal(env.nodes['SourceConfigs-dmm-ProxyStatus'].textContent, '已配置代理');
 });
 
 test('main service hosts without configured keys write empty IDs and expose no reference control', async () => {

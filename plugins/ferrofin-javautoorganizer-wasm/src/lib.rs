@@ -9,6 +9,7 @@ use url::Url;
 
 #[cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
 mod badges;
+mod sources;
 
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
@@ -24,11 +25,14 @@ pub const REQUIRED_FEATURES: &[&str] = &[
     "config.pages.v1",
     "http.origin-credentials.v1",
     "http.post-json.v1",
+    "http.post-form.v1",
+    "http.source-proxy.v1",
 ];
 pub const DECLARED_EGRESS: &[&str] = &[
     "javbus.com", "www.javbus.com", "javdb.com", "www.javdb.com", "r18.dev",
     "pics.dmm.co.jp", "c0.jdbstatic.com", "api.openai.com",
     "translate.googleapis.com", "metatube",
+    "www.jav321.com", "7mmtv.sx", "7tv066.com", "api.video.dmm.co.jp",
 ];
 
 // A credential id is a global capability name, not a per-source alias. Keep
@@ -45,6 +49,10 @@ pub(crate) const HTTP_ORIGIN_GRANTS: &[(&str, &[&str])] = &[
     ("https://pics.dmm.co.jp", &[]),
     ("https://c0.jdbstatic.com", &[]),
     ("https://translate.googleapis.com", &[]),
+    ("https://www.jav321.com", &[]),
+    ("https://7mmtv.sx", &[]),
+    ("https://7tv066.com", &[]),
+    ("https://api.video.dmm.co.jp", &[]),
 ];
 
 const JAVBUS: &str = "https://www.javbus.com";
@@ -168,12 +176,15 @@ impl Config {
         self.source_configs.iter().find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.clone()).unwrap_or_default()
     }
-    fn source_enabled(&self, name: &str) -> bool { self.source(name).enabled.unwrap_or(true) }
+    fn source_enabled(&self, name: &str) -> bool { self.source(name).enabled.unwrap_or(name != "dmm") }
     fn source_base(&self, name: &str) -> Option<String> {
         let (default, hosts) = match name {
             "javbus" => (JAVBUS, ["javbus.com", "www.javbus.com"]),
             "javdb" => (JAVDB, ["javdb.com", "www.javdb.com"]),
             "r18dev" => (R18DEV, ["r18.dev", "r18.dev"]),
+            "jav321" => ("https://www.jav321.com", ["www.jav321.com", "www.jav321.com"]),
+            "7mmtv" => ("https://7mmtv.sx", ["7mmtv.sx", "7tv066.com"]),
+            "dmm" => ("https://api.video.dmm.co.jp", ["api.video.dmm.co.jp", "api.video.dmm.co.jp"]),
             _ => return None,
         };
         let value = self.source(name).base_url.filter(|value| !value.trim().is_empty())
@@ -207,7 +218,9 @@ impl Config {
         // the diagnostic deliberately names only the expected non-secret ID.
         SourceCredential { id: None, diagnostic: Some(diagnostic) }
     }
-    fn source_retries(&self, name: &str) -> usize { self.source(name).retries.unwrap_or(1).min(3) }
+    fn source_retries(&self, name: &str) -> usize {
+        self.source(name).retries.unwrap_or(usize::from(matches!(name, "javbus" | "javdb" | "r18dev"))).min(3)
+    }
     fn metatube_base(&self) -> Option<String> {
         let value = self.metatube_base_url.trim();
         if value.is_empty() { return Some(METATUBE.into()); }
@@ -426,6 +439,8 @@ pub fn result_language(metadata: &CatalogMetadata, outcome: &TranslationOutcome)
 pub trait Transport {
     fn get(&self, url: &str, credential_id: Option<&str>) -> Result<Response, String>;
     fn post_json(&self, url: &str, credential_id: Option<&str>, body: &[u8]) -> Result<Response, String>;
+    fn post_form(&self, url: &str, credential_id: Option<&str>, body: &[u8]) -> Result<Response, String>;
+    fn proxy_configured(&self, _url: &str) -> bool { false }
 }
 
 fn classify_transport_error(error: &str) -> &'static str {
@@ -502,8 +517,10 @@ impl<T: Transport> Engine<T> {
         if extract_number(number).as_deref() != Some(number) { return Ok(None); }
         let mut merged: Option<CatalogMetadata> = None;
         let mut failures = Vec::new();
-        for source in ["javdb", "r18dev", "javbus"] {
+        for source in ["javdb", "r18dev", "javbus", "jav321", "dmm", "7mmtv"] {
             if !config.source_enabled(source) { continue; }
+            if matches!(source, "jav321" | "dmm" | "7mmtv")
+                && merged.as_ref().is_some_and(|current| !current.needs_fallback()) { break; }
             match self.scrape_source(config, source, number) {
                 Ok(Some(metadata)) => if let Some(current) = &mut merged { current.merge(metadata); } else { merged = Some(metadata); },
                 Ok(None) => {},
@@ -526,6 +543,9 @@ impl<T: Transport> Engine<T> {
             "javbus" => self.scrape_javbus(config, &base, number),
             "javdb" => self.scrape_javdb(config, &base, number),
             "r18dev" => self.scrape_r18(config, &base, number),
+            "jav321" => self.scrape_jav321(config, &base, number),
+            "7mmtv" => self.scrape_7mmtv(config, &base, number),
+            "dmm" => self.scrape_dmm(config, &base, number),
             _ => Ok(None),
         }
     }
@@ -543,8 +563,11 @@ impl<T: Transport> Engine<T> {
         }
     }
     fn fetch_retry(&self, url: &str, credential: Option<&str>, retries: usize) -> Result<Option<Response>, String> {
+        self.fetch_retry_with(retries, || self.transport.get(url, credential))
+    }
+    fn fetch_retry_with(&self, retries: usize, send: impl Fn() -> Result<Response, String>) -> Result<Option<Response>, String> {
         for attempt in 0..=retries {
-            let response = self.transport.get(url, credential).map_err(|error| classify_transport_error(&error).to_owned())?;
+            let response = send().map_err(|error| classify_transport_error(&error).to_owned())?;
             if response.body.len() > MAX_RESPONSE_BYTES { return Err("response too large".into()); }
             if response.status == 404 { return Ok(None); }
             if (200..300).contains(&response.status) { return Ok(Some(response)); }
@@ -612,11 +635,8 @@ impl<T: Transport> Engine<T> {
             }
         }
         append_texts(&document, "span.genre a", &mut result.genres, 64);
-        for css in ["div.movieinfo", "div.col-md-9 div.info", ".movie-info", "[itemprop=description]"] {
+        for css in [".movieinfo", ".movie-info .description", "[itemprop=description]"] {
             if let Some(overview) = select_text(&html, css).filter(|value| value.len() > 20) { result.overview = overview; break; }
-        }
-        if result.overview.is_empty() {
-            result.overview = select_meta_description(&html).unwrap_or_default();
         }
         Ok((!result.title.is_empty() || !result.poster_url.is_empty()).then_some(result))
     }
@@ -649,11 +669,8 @@ impl<T: Transport> Engine<T> {
                 else if label.contains("演員") || label.contains("演员") { for item in block.select(&links) { push_actor(&mut result.actors, text_content(&item.text().collect::<String>(), 512), "Actor"); } }
             }
         }
-        for css in [".movie-panel-info .description", ".movie-info .description", ".description"] {
+        for css in [".movie-panel-info .description", ".movie-info .description", "[itemprop=description]"] {
             if let Some(overview) = select_text(&html, css).filter(|value| value.len() > 20) { result.overview = overview; break; }
-        }
-        if result.overview.is_empty() {
-            result.overview = select_meta_description(&html).unwrap_or_default();
         }
         Ok((!result.title.is_empty() || !result.poster_url.is_empty()).then_some(result))
     }
@@ -729,6 +746,7 @@ impl<T: Transport> Engine<T> {
     }
     pub fn translate(&self, config: &Config, metadata: &mut CatalogMetadata) -> TranslationOutcome {
         if !config.translate_enabled { return TranslationOutcome::unchanged(metadata); }
+        let original = metadata.clone();
         let payload = json!({ "title": metadata.title, "overview": metadata.overview, "studio": metadata.studio, "series": metadata.series, "genres": metadata.genres });
         if metadata.title.is_empty() && metadata.overview.is_empty() && metadata.studio.is_empty() && metadata.series.is_empty() && metadata.genres.is_empty() {
             return TranslationOutcome::unchanged(metadata);
@@ -775,14 +793,10 @@ impl<T: Transport> Engine<T> {
                 }
             }
         }
-        if let Some(value) = translated {
-            if apply_translation(metadata, &value) {
-                return TranslationOutcome { translated: true, language: Some("zh-CN".into()) };
-            }
-        }
+        let mut changed = translated.as_ref().is_some_and(|value| apply_translation(metadata, value));
         if config.google_translate_fallback {
             let mut google_translated = false;
-            if !metadata.title.trim().is_empty() {
+            if metadata.title == original.title && !metadata.title.trim().is_empty() {
                 if let Some(value) = self.translate_google(config, &metadata.title) {
                     if value != metadata.title {
                         if metadata.original_title.is_empty() { metadata.original_title = metadata.title.clone(); }
@@ -791,7 +805,7 @@ impl<T: Transport> Engine<T> {
                     }
                 }
             }
-            if !metadata.overview.trim().is_empty() {
+            if metadata.overview == original.overview && !metadata.overview.trim().is_empty() {
                 if let Some(value) = self.translate_google(config, &metadata.overview) {
                     if value != metadata.overview {
                         metadata.overview = value;
@@ -799,22 +813,42 @@ impl<T: Transport> Engine<T> {
                     }
                 }
             }
-            if google_translated {
-                return TranslationOutcome { translated: true, language: Some("zh-CN".into()) };
+            let mut values = Vec::new();
+            if metadata.studio == original.studio && !metadata.studio.trim().is_empty() { values.push(metadata.studio.clone()); }
+            if metadata.series == original.series && !metadata.series.trim().is_empty() { values.push(metadata.series.clone()); }
+            for (genre, before) in metadata.genres.iter().zip(&original.genres).take(MAX_LIST_ITEMS) {
+                if genre == before && !genre.trim().is_empty() && !values.contains(genre) { values.push(genre.clone()); }
             }
+            if !values.is_empty() {
+                if let Some(reply) = self.translate_google_raw(config, &values.join("\n")) {
+                    let lines: Vec<_> = reply.trim().lines().map(|line| text_content(line, 512)).collect();
+                    if lines.len() == values.len() && lines.iter().all(|line| !line.is_empty()) {
+                        for target in std::iter::once(&mut metadata.studio).chain(std::iter::once(&mut metadata.series)).chain(metadata.genres.iter_mut()) {
+                            if let Some(index) = values.iter().position(|value| value == target) {
+                                if *target != lines[index] { *target = lines[index].clone(); google_translated = true; }
+                            }
+                        }
+                    }
+                }
+            }
+            changed |= google_translated;
         }
+        if changed { return TranslationOutcome { translated: true, language: Some("zh-CN".into()) }; }
         TranslationOutcome::unchanged(metadata)
     }
     fn translate_google(&self, config: &Config, text: &str) -> Option<String> {
+        self.translate_google_raw(config, text).map(|value| text_content(&value, MAX_TEXT_BYTES))
+    }
+    fn translate_google_raw(&self, config: &Config, text: &str) -> Option<String> {
         if text.len() > MAX_TEXT_BYTES { return None; }
         let mut url = Url::parse(&config.google_translate_base_url).ok()?;
         if url.scheme() != "https" || url.host_str() != Some("translate.googleapis.com") || url.port().is_some() || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some() { return None; }
         url.query_pairs_mut().extend_pairs([("client", "gtx"), ("sl", "auto"), ("tl", "zh-CN"), ("dt", "t"), ("q", text)]);
         let response = self.transport.get(url.as_str(), None).ok()?;
-        if !(200..300).contains(&response.status) { return None; }
+        if !(200..300).contains(&response.status) || response.body.len() > MAX_RESPONSE_BYTES { return None; }
         let value: Value = serde_json::from_slice(&response.body).ok()?;
         let result: String = value.get(0)?.as_array()?.iter().filter_map(|part| part.get(0).and_then(Value::as_str)).collect();
-        (!result.trim().is_empty()).then_some(text_content(&result, MAX_TEXT_BYTES))
+        (!result.trim().is_empty() && result.len() <= MAX_TEXT_BYTES).then_some(result)
     }
 }
 
@@ -902,23 +936,17 @@ fn apply_translation(metadata: &mut CatalogMetadata, value: &Value) -> bool {
     }
     changed
 }
-fn json_text(value: &Value, keys: &[&str]) -> String { keys.iter().find_map(|key| value.get(key).and_then(Value::as_str)).map(|value| text_content(value, MAX_TEXT_BYTES)).unwrap_or_default() }
+fn json_text(value: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .filter_map(|key| value.get(key).and_then(Value::as_str))
+        .map(|value| text_content(value, MAX_TEXT_BYTES))
+        .find(|value| !value.is_empty()).unwrap_or_default()
+}
 fn json_names(value: &Value, key: &str, keys: &[&str]) -> Vec<String> { value.get(key).and_then(Value::as_array).into_iter().flatten().take(MAX_LIST_ITEMS).filter_map(|item| keys.iter().find_map(|key| item.get(key).and_then(Value::as_str)).map(|value| text_content(value, 512)).filter(|value| !value.is_empty())).collect() }
 fn parse_html(bytes: &[u8]) -> Result<String, String> { String::from_utf8(bytes.to_vec()).map_err(|_| "catalog HTML is not UTF-8".into()) }
 fn challenge(html: &str) -> bool { let html = html.to_ascii_lowercase(); ["cf-chl-", "just a moment", "checking your browser", "captcha", "age verification"].iter().any(|marker| html.contains(marker)) }
 fn selector(value: &str) -> Option<Selector> { Selector::parse(value).ok() }
 fn select_text(html: &str, css: &str) -> Option<String> { let document = Html::parse_document(html); let selector = selector(css)?; document.select(&selector).next().map(|node| text_content(&node.text().collect::<String>(), MAX_TEXT_BYTES)).filter(|value| !value.is_empty()) }
-fn select_meta_description(html: &str) -> Option<String> {
-    let document = Html::parse_document(html);
-    for css in ["meta[property=og:description]", "meta[name=description]"] {
-        let selector = selector(css)?;
-        if let Some(value) = document.select(&selector).next().and_then(|node| node.value().attr("content")) {
-            let value = text_content(value, MAX_TEXT_BYTES);
-            if value.len() > 20 { return Some(value); }
-        }
-    }
-    None
-}
 fn text_content(value: &str, max: usize) -> String { let normalized = value.split_whitespace().collect::<Vec<_>>().join(" "); let mut size = 0; normalized.chars().take_while(|ch| { let next = size + ch.len_utf8(); if next <= max { size = next; true } else { false } }).collect() }
 fn append_texts(document: &Html, css: &str, output: &mut Vec<String>, limit: usize) { if let Some(selector) = selector(css) { for node in document.select(&selector).take(limit) { push_unique(output, text_content(&node.text().collect::<String>(), 512)); } } }
 fn push_unique(values: &mut Vec<String>, value: String) { if !value.is_empty() && values.len() < MAX_LIST_ITEMS && !values.contains(&value) { values.push(value); } }

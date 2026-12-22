@@ -874,6 +874,24 @@ impl types::Host for HostState {}
 impl metadata_v2::metadata_v2::Host for HostState {}
 
 impl metadata_v2::http::Host for HostState {
+    fn proxy_configured(&mut self, url: String) -> bool {
+        self.egress.proxy_configured(&url)
+    }
+
+    fn post_form(
+        &mut self,
+        url: String,
+        credential_id: Option<String>,
+        body_form: String,
+    ) -> Result<metadata_v2::http::Response, String> {
+        crate::capabilities::metadata_post_form(
+            self,
+            url,
+            credential_id.as_deref(),
+            body_form.into_bytes(),
+        )
+    }
+
     fn get(
         &mut self,
         url: String,

@@ -221,6 +221,8 @@ interface http {
     get: func(url: string, credential-id: option<string>) -> result<response, string>;
     /// JSON-only POST, bound to the same exact origin/credential grant as GET.
     post-json: func(url: string, credential-id: option<string>, body-json: string) -> result<response, string>;
+    post-form: func(url: string, credential-id: option<string>, body-form: string) -> result<response, string>;
+    proxy-configured: func(url: string) -> bool;
 }
 
 /// The independent 0.6 metadata world requires all listed exports.

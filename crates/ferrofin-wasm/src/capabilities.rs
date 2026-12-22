@@ -113,6 +113,16 @@ pub struct EgressPolicy {
     // Revoked origins remain here only to stop a stale manual chooser URL
     // falling through to the generic server downloader. This is never egress.
     artwork_origin_history: Vec<String>,
+    proxies: std::collections::BTreeMap<String, PrivateProxy>,
+}
+
+#[derive(Clone)]
+struct PrivateProxy(String);
+
+impl std::fmt::Debug for PrivateProxy {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("[private proxy]")
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -136,6 +146,8 @@ struct PrivateHttpOrigin {
     origin: String,
     #[serde(default)]
     credential_ids: Vec<String>,
+    #[serde(default)]
+    proxy_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -222,6 +234,15 @@ pub(crate) fn merge_private_http_policy(
 }
 
 impl EgressPolicy {
+    pub(crate) fn proxy_configured(&self, url: &str) -> bool {
+        reqwest::Url::parse(url).is_ok_and(|url| {
+            self.check_origin(&url, None).is_ok()
+                && self
+                    .proxies
+                    .contains_key(&url.origin().ascii_serialization())
+        })
+    }
+
     pub(crate) fn from_origins(
         grants: &[crate::bindings::metadata_v2::metadata_v2::HttpOriginGrant],
     ) -> Result<Self, String> {
@@ -272,6 +293,20 @@ impl EgressPolicy {
         let mut seen_origins = std::collections::HashSet::new();
         for grant in grants {
             let origin = canonical_http_origin(&grant.origin, true)?;
+            if let Some(value) = &grant.proxy_url {
+                let proxy = reqwest::Url::parse(value).map_err(|_| "invalid private HTTP proxy")?;
+                if value.len() > MAX_PRIVATE_HTTP_TOKEN_BYTES
+                    || value.trim() != value
+                    || value.contains(['\\', '?', '#'])
+                    || !matches!(proxy.scheme(), "http" | "https")
+                    || proxy.host_str().is_none()
+                    || proxy.path() != "/"
+                {
+                    return Err("invalid private HTTP proxy".into());
+                }
+                self.proxies
+                    .insert(origin.clone(), PrivateProxy(value.clone()));
+            }
             if !seen_origins.insert(origin.clone()) {
                 return Err("duplicate administrator-approved HTTP origin".into());
             }
@@ -426,6 +461,8 @@ pub struct GuestHttp {
     /// The address test both the vetted resolver and the proxied path refuse on.
     refused: fn(std::net::IpAddr) -> bool,
     fixture: Option<Arc<dyn GuestHttpFixture>>,
+    origin_clients:
+        Arc<std::sync::Mutex<std::collections::HashMap<String, reqwest::blocking::Client>>>,
 }
 
 impl std::fmt::Debug for GuestHttp {
@@ -508,7 +545,50 @@ impl GuestHttp {
             proxied,
             refused,
             fixture: None,
+            origin_clients: Arc::default(),
         })
+    }
+
+    fn origin_client(
+        &self,
+        origin: &str,
+        proxy: &str,
+    ) -> Result<reqwest::blocking::Client, String> {
+        let mut clients = self
+            .origin_clients
+            .lock()
+            .map_err(|_| "proxy client unavailable")?;
+        let key = format!("{origin}|{proxy}");
+        if let Some(client) = clients.get(&key) {
+            return Ok(client.clone());
+        }
+        let proxy_url = reqwest::Url::parse(proxy).map_err(|_| "invalid private HTTP proxy")?;
+        if proxy_url.host_str().is_some_and(|host| {
+            host.trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(self.refused)
+        }) {
+            return Err("private proxy address refused".into());
+        }
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .proxy(reqwest::Proxy::all(proxy).map_err(|_| "invalid private HTTP proxy")?)
+            .dns_resolver(Arc::new(PublicOnlyResolver::new(Arc::new(self.refused))))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
+            .user_agent(format!(
+                "ferrofin-wasm/{}",
+                ferrofin_health::RELEASE_VERSION
+            ))
+            .build()
+            .map_err(|_| "proxy client unavailable")?;
+        if clients.len() >= 128 {
+            clients.clear();
+        }
+        clients.insert(key, client.clone());
+        Ok(client)
     }
 }
 
@@ -643,14 +723,25 @@ pub fn http_fetch(
     {
         return Err(private_destination(host, literal, plugin_name));
     }
-    let client = match &http.proxied {
-        Some(proxied) if !private_http_allowed && literal.is_none() => {
-            check_destination(&url, plugin_name, http.refused)?;
-            proxied
+    let origin_client = if let Some(proxy) = egress.proxies.get(&url.origin().ascii_serialization())
+    {
+        check_destination(&url, plugin_name, http.refused)?;
+        Some(http.origin_client(&url.origin().ascii_serialization(), &proxy.0)?)
+    } else {
+        None
+    };
+    let client = if let Some(client) = &origin_client {
+        client
+    } else {
+        match &http.proxied {
+            Some(proxied) if !private_http_allowed && literal.is_none() => {
+                check_destination(&url, plugin_name, http.refused)?;
+                proxied
+            }
+            Some(_) => &http.open,
+            None if private_http_allowed => &http.open,
+            None => &http.vetted,
         }
-        Some(_) => &http.open,
-        None if private_http_allowed => &http.open,
-        None => &http.vetted,
     };
     let method: reqwest::Method = request
         .method
@@ -688,9 +779,13 @@ pub fn http_fetch(
     if let Some(body) = &request.body {
         builder = builder.body(body.clone());
     }
-    let response = builder
-        .send()
-        .map_err(|e| request_failure(&e, plugin_name))?;
+    let response = builder.send().map_err(|error| {
+        if origin_client.is_some() {
+            "proxied request failed".to_owned()
+        } else {
+            request_failure(&error, plugin_name)
+        }
+    })?;
 
     let status = response.status().as_u16();
     let headers = response
@@ -836,6 +931,85 @@ fn http_post_json(
         return Err("HTTP redirect refused".into());
     }
     Ok(response)
+}
+
+pub(crate) fn metadata_post_form(
+    state: &crate::bindings::HostState,
+    url: String,
+    credential: Option<&str>,
+    body: Vec<u8>,
+) -> Result<crate::bindings::metadata_v2::http::Response, String> {
+    if body.len() > 16 * 1024 || body.len() > state.memory_limit_bytes {
+        return Err("form request body exceeds the plugin limit".into());
+    }
+    let cx = state
+        .collaborators
+        .get()
+        .ok_or("HTTP unavailable during plugin load")?;
+    let mut parsed = reqwest::Url::parse(&url).map_err(|_| "invalid URL")?;
+    state.egress.check_origin(&parsed, credential)?;
+    let mut headers = vec![(
+        "Content-Type".to_owned(),
+        "application/x-www-form-urlencoded".to_owned(),
+    )];
+    if let Some(id) = credential {
+        let plugin_id = state.plugin_id.parse().map_err(|_| "no plugin identity")?;
+        let data = block_on_until(
+            cx,
+            state.call_deadline,
+            cx.plugins.get_plugin_private_data(plugin_id),
+        )?
+        .map_err(|_| "credential store unavailable")?
+        .ok_or("missing credentials")?;
+        headers.push((
+            "Authorization".to_owned(),
+            bearer_token(&data, &parsed, id)?,
+        ));
+    }
+    let mut method = "POST".to_owned();
+    let mut body = Some(body);
+    for _ in 0..4 {
+        let response = http_fetch(
+            &state.http,
+            &state.plugin_name,
+            state.memory_limit_bytes,
+            state.private_http_allowed,
+            &state.egress,
+            crate::bindings::fetch_timeout(state.http_timeout, state.call_deadline)?,
+            &HttpRequest {
+                method: method.clone(),
+                url: parsed.to_string(),
+                headers: headers.clone(),
+                body: body.clone(),
+            },
+        )?;
+        if !(300..400).contains(&response.status) {
+            return Ok(crate::bindings::metadata_v2::http::Response {
+                status: response.status,
+                body: response.body,
+            });
+        }
+        if !matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+            return Err("HTTP redirect refused".into());
+        }
+        let location = response
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+            .map(|(_, value)| value)
+            .ok_or("HTTP redirect missing location")?;
+        let next = parsed.join(location).map_err(|_| "invalid HTTP redirect")?;
+        if next.origin() != parsed.origin() {
+            return Err("cross-origin HTTP redirect refused".into());
+        }
+        state.egress.check_origin(&next, credential)?;
+        parsed = next;
+        if matches!(response.status, 301 | 302 | 303) {
+            method = "GET".into();
+            body = None;
+        }
+    }
+    Err("HTTP redirect limit reached".into())
 }
 
 pub(crate) fn metadata_post_json(

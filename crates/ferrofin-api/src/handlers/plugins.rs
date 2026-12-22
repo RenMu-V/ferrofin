@@ -261,6 +261,7 @@ async fn get_plugins(
 struct HttpOriginView {
     origin: String,
     credentials: Vec<HttpCredentialView>,
+    proxy_configured: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -294,6 +295,10 @@ struct HttpOriginsUpdate {
 struct HttpOriginInput {
     origin: String,
     credential_ids: Vec<String>,
+    #[serde(default)]
+    proxy_url: Option<String>,
+    #[serde(default)]
+    clear_proxy: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -369,6 +374,8 @@ struct StoredHttpOrigin {
     origin: String,
     #[serde(default)]
     credential_ids: Vec<String>,
+    #[serde(default)]
+    proxy_url: Option<String>,
 }
 
 fn http_origins_response(
@@ -415,6 +422,7 @@ fn http_origins_response(
         origins.push(HttpOriginView {
             origin,
             credentials: credential_views,
+            proxy_configured: record.proxy_url.is_some_and(|value| !value.is_empty()),
         });
     }
     Ok(HttpOriginsResponse {
@@ -494,6 +502,7 @@ async fn put_plugin_http_origins(
         ));
     }
 
+    let old_private = private_object(state.plugins.get_plugin_private_data(plugin_id).await?)?;
     let mut origins = Vec::with_capacity(update.origins.len());
     let mut origin_set = std::collections::HashSet::new();
     let mut credential_bindings = std::collections::HashMap::<String, String>::new();
@@ -521,7 +530,45 @@ async fn put_plugin_http_origins(
             }
             ids.push(id);
         }
-        origins.push(serde_json::json!({"origin": origin, "credentialIds": ids}));
+        if record.clear_proxy && record.proxy_url.is_some() {
+            return Err(ApiError::BadRequest(
+                "cannot set and clear a proxy together".to_owned(),
+            ));
+        }
+        let proxy_url = if record.clear_proxy {
+            None
+        } else if let Some(value) = record.proxy_url {
+            let proxy = url::Url::parse(&value)
+                .map_err(|_| ApiError::BadRequest("invalid proxy URL".to_owned()))?;
+            if value.len() > MAX_HTTP_CREDENTIAL_BYTES
+                || value.trim() != value
+                || value.contains(['\\', '?', '#'])
+                || !matches!(proxy.scheme(), "http" | "https")
+                || proxy.host_str().is_none()
+                || proxy.path() != "/"
+            {
+                return Err(ApiError::BadRequest(
+                    "expected an HTTP(S) proxy URL without path or query".to_owned(),
+                ));
+            }
+            Some(value)
+        } else {
+            old_private
+                .get("httpOrigins")
+                .and_then(Value::as_array)
+                .and_then(|entries| {
+                    entries
+                        .iter()
+                        .find(|entry| entry["origin"].as_str() == Some(origin.as_str()))
+                })
+                .and_then(|entry| entry["proxyUrl"].as_str())
+                .map(ToOwned::to_owned)
+        };
+        let mut entry = serde_json::json!({"origin": origin, "credentialIds": ids});
+        if let Some(value) = proxy_url {
+            entry["proxyUrl"] = Value::String(value);
+        }
+        origins.push(entry);
     }
 
     let mut clear_ids = std::collections::HashSet::new();
@@ -540,7 +587,6 @@ async fn put_plugin_http_origins(
 
     let mut new_credentials = serde_json::Map::new();
     let mut requested_ids = std::collections::HashSet::new();
-    let old_private = private_object(state.plugins.get_plugin_private_data(plugin_id).await?)?;
     let old_credentials = http_credentials(&old_private)?;
     for entry in update.credentials {
         if !valid_credential_id(&entry.id) || !requested_ids.insert(entry.id.clone()) {

@@ -22,6 +22,22 @@
         <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-r18dev-BaseUrl">R18.dev 服务地址</label><input is="emby-input" id="SourceConfigs-r18dev-BaseUrl" type="url" placeholder="https://r18.dev" /><div class="fieldDescription">留空使用 https://r18.dev；仅允许 https://r18.dev 下的路径，不允许端口、认证信息、查询或片段。</div></div>
         <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-r18dev-Retries">R18.dev 重试次数</label><input is="emby-input" id="SourceConfigs-r18dev-Retries" type="number" min="0" max="3" step="1" /><div class="fieldDescription">0 到 3；留空使用默认值 1。</div></div>
         <div class="checkboxContainer"><label><input is="emby-checkbox" id="SourceConfigs-r18dev-Enabled" type="checkbox" /><span>启用 R18.dev</span></label></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-javbus-Proxy">JavBus 代理地址</label><input is="emby-input" id="SourceConfigs-javbus-Proxy" type="password" autocomplete="new-password" maxlength="4096" /><div id="SourceConfigs-javbus-ProxyStatus" class="fieldDescription"></div><label><input id="SourceConfigs-javbus-ClearProxy" type="checkbox" />清除该源站的代理</label></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-javdb-Proxy">JavDB 代理地址</label><input is="emby-input" id="SourceConfigs-javdb-Proxy" type="password" autocomplete="new-password" maxlength="4096" /><div id="SourceConfigs-javdb-ProxyStatus" class="fieldDescription"></div><label><input id="SourceConfigs-javdb-ClearProxy" type="checkbox" />清除该源站的代理</label></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-r18dev-Proxy">R18.dev 代理地址</label><input is="emby-input" id="SourceConfigs-r18dev-Proxy" type="password" autocomplete="new-password" maxlength="4096" /><div id="SourceConfigs-r18dev-ProxyStatus" class="fieldDescription"></div><label><input id="SourceConfigs-r18dev-ClearProxy" type="checkbox" />清除该源站的代理</label></div>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="SourceConfigs-jav321-Enabled" type="checkbox" /><span>启用 Jav321</span></label></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-jav321-BaseUrl">Jav321 服务地址</label><input is="emby-input" id="SourceConfigs-jav321-BaseUrl" type="url" placeholder="https://www.jav321.com" /></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-jav321-Retries">Jav321 重试次数</label><input is="emby-input" id="SourceConfigs-jav321-Retries" type="number" min="0" max="3" step="1" /></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-jav321-Proxy">Jav321 代理地址</label><input is="emby-input" id="SourceConfigs-jav321-Proxy" type="password" autocomplete="new-password" maxlength="4096" /><div id="SourceConfigs-jav321-ProxyStatus" class="fieldDescription"></div><label><input id="SourceConfigs-jav321-ClearProxy" type="checkbox" />清除该源站的代理</label></div>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="SourceConfigs-7mmtv-Enabled" type="checkbox" /><span>启用 7mmtv</span></label></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-7mmtv-BaseUrl">7mmtv 服务地址</label><input is="emby-input" id="SourceConfigs-7mmtv-BaseUrl" type="url" placeholder="https://7mmtv.sx" /></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-7mmtv-Retries">7mmtv 重试次数</label><input is="emby-input" id="SourceConfigs-7mmtv-Retries" type="number" min="0" max="3" step="1" /></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-7mmtv-Proxy">7mmtv 代理地址</label><input is="emby-input" id="SourceConfigs-7mmtv-Proxy" type="password" autocomplete="new-password" maxlength="4096" /><div id="SourceConfigs-7mmtv-ProxyStatus" class="fieldDescription"></div><label><input id="SourceConfigs-7mmtv-ClearProxy" type="checkbox" />清除该源站的代理</label></div>
+        <div class="checkboxContainer"><label><input is="emby-checkbox" id="SourceConfigs-dmm-Enabled" type="checkbox" /><span>启用 DMM</span></label></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-dmm-BaseUrl">DMM 服务地址</label><input is="emby-input" id="SourceConfigs-dmm-BaseUrl" type="url" placeholder="https://api.video.dmm.co.jp" /></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-dmm-Retries">DMM 重试次数</label><input is="emby-input" id="SourceConfigs-dmm-Retries" type="number" min="0" max="3" step="1" /></div>
+        <div class="inputContainer"><label class="inputLabel" for="SourceConfigs-dmm-Proxy">DMM 代理地址</label><input is="emby-input" id="SourceConfigs-dmm-Proxy" type="password" autocomplete="new-password" maxlength="4096" /><div id="SourceConfigs-dmm-ProxyStatus" class="fieldDescription"></div><label><input id="SourceConfigs-dmm-ClearProxy" type="checkbox" />清除该源站的代理</label></div>
+        <p class="fieldDescription">代理支持 HTTP 或 HTTPS，可包含账号和密码。各地址独立保存，留空保留已配置的代理。启用 DMM 时需要日本出口的代理。</p>
       </section>
       <section>
         <h2>翻译</h2>
@@ -144,12 +160,23 @@
     var sourceDefaults = {
       javbus: { Enabled: true, CredentialId: '', BaseUrl: 'https://www.javbus.com', Retries: 1 },
       javdb: { Enabled: true, CredentialId: '', BaseUrl: 'https://javdb.com', Retries: 1 },
-      r18dev: { Enabled: true, CredentialId: '', BaseUrl: 'https://r18.dev', Retries: 1 }
+      r18dev: { Enabled: true, CredentialId: '', BaseUrl: 'https://r18.dev', Retries: 1 },
+      jav321: { Enabled: true, CredentialId: '', BaseUrl: 'https://www.jav321.com', Retries: 0 },
+      '7mmtv': { Enabled: true, CredentialId: '', BaseUrl: 'https://7mmtv.sx', Retries: 0 },
+      dmm: { Enabled: false, CredentialId: '', BaseUrl: 'https://api.video.dmm.co.jp', Retries: 0 }
     };
     var sourceCredentialOrigins = {
       javbus: { 'https://www.javbus.com': 'javbus', 'https://javbus.com': 'javbus_alt' },
       javdb: { 'https://javdb.com': 'javdb', 'https://www.javdb.com': 'javdb_www' },
       r18dev: { 'https://r18.dev': 'r18dev' }
+    };
+    var sourceHosts = {
+      javbus: ['javbus.com', 'www.javbus.com'],
+      javdb: ['javdb.com', 'www.javdb.com'],
+      r18dev: ['r18.dev'],
+      jav321: ['www.jav321.com'],
+      '7mmtv': ['7mmtv.sx', '7tv066.com'],
+      dmm: ['api.video.dmm.co.jp']
     };
     var sourceFields = {
       Enabled: 'enabled',
@@ -194,13 +221,13 @@
     function credentialForOrigin(origin, kind) {
       if (kind === 'metatube') return origin === 'https://metatube' ? 'metatube' : 'metatube-custom';
       if (kind === 'openai') return origin === 'https://api.openai.com' ? 'openai' : 'openai-custom';
-      return sourceCredentialOrigins[kind][origin] || '';
+      return (sourceCredentialOrigins[kind] || {})[origin] || '';
     }
     var services = {
       openai: { name: 'OpenAI', base: 'OpenAIBaseUrl', fallback: 'https://api.openai.com/v1' },
       metatube: { name: 'MetaTube', base: 'MetaTubeBaseUrl', fallback: defaults.MetaTubeBaseUrl }
     };
-    sources.forEach(function (name) {
+    Object.keys(sourceCredentialOrigins).forEach(function (name) {
       services[name] = { name: name, base: 'SourceConfigs-' + name + '-BaseUrl', fallback: sourceDefaults[name].BaseUrl };
     });
     function showCredentialStatus(kind) {
@@ -214,9 +241,24 @@
     }
     function showCredentialStatuses() {
       Object.keys(services).forEach(showCredentialStatus);
+      sources.forEach(showProxyStatus);
     }
     Object.keys(services).forEach(function (kind) {
       input(services[kind].base).addEventListener('input', function () { showCredentialStatus(kind); });
+    });
+    function showProxyStatus(name) {
+      var prefix = 'SourceConfigs-' + name;
+      var status = input(prefix + '-ProxyStatus');
+      var origin;
+      try { origin = new URL(input(prefix + '-BaseUrl').value.trim() || sourceDefaults[name].BaseUrl).origin; }
+      catch (error) { status.textContent = '请检查服务地址'; return; }
+      var configured = (httpOriginsState.Origins || []).some(function (entry) {
+        return entry.Origin === origin && entry.ProxyConfigured === true;
+      });
+      status.textContent = configured ? '已配置代理' : '未配置代理';
+    }
+    sources.forEach(function (name) {
+      input('SourceConfigs-' + name + '-BaseUrl').addEventListener('input', function () { showProxyStatus(name); });
     });
     function input(key) { return page.querySelector('#' + key); }
     function isObject(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
@@ -311,7 +353,7 @@
         var base = source.BaseUrl == null || String(source.BaseUrl).trim() === '' ? sourceDefaults[name].BaseUrl : source.BaseUrl;
         var origin;
         try { origin = new URL(String(base)).origin; } catch (error) { return; }
-        var expected = sourceCredentialOrigins[name][origin];
+        var expected = credentialForOrigin(origin, name);
         if (expected === credential) return;
         if (expected) {
           messages.push(name + ' 的 ' + origin + ' 应使用 ' + expected + '；当前引用不匹配，运行层将匿名抓取。需要认证时请管理员为该 id 配置同源 private credential');
@@ -389,7 +431,7 @@
     function readSourceBaseUrl(node, name) {
       var value = String(node.value == null ? '' : node.value).trim();
       if (!value) return '';
-      var allowed = name === 'javbus' ? ['javbus.com', 'www.javbus.com'] : name === 'javdb' ? ['javdb.com', 'www.javdb.com'] : ['r18.dev'];
+      var allowed = sourceHosts[name];
       var url;
       try { url = new URL(value); } catch (error) { invalidInput(node, name + ' 服务地址格式有误，留空可使用默认地址。'); }
       if (url.protocol !== 'https:' || allowed.indexOf(url.hostname) === -1 || url.port || url.username || url.password || value.indexOf('?') !== -1 || value.indexOf('#') !== -1) {
@@ -452,7 +494,7 @@
       var openAiOrigin = new URL(openAiUrl).origin;
       var openAiId = credentialForOrigin(openAiOrigin, 'openai');
       desired.OpenAICredentialId = { id: openAiId, origin: openAiOrigin, fields: credentialInputs[openAiId], managedIds: [openAiId] };
-      sources.forEach(function (name) {
+      Object.keys(sourceCredentialOrigins).forEach(function (name) {
         var source = config.SourceConfigs[name];
         var origin = new URL(source.BaseUrl || services[name].fallback).origin;
         var id = credentialForOrigin(origin, name);
@@ -543,9 +585,27 @@
         var target = targets[name];
         config.SourceConfigs[name].CredentialId = saveTarget(target, name);
       });
-      var origins = Object.keys(records).map(function (origin) {
-        return { Origin: origin, CredentialIds: records[origin].CredentialIds };
+      sources.forEach(function (name) {
+        var prefix = 'SourceConfigs-' + name;
+        var node = input(prefix + '-Proxy');
+        var proxy = String(node.value || '').trim();
+        var clearProxy = input(prefix + '-ClearProxy').checked;
+        if (!proxy && !clearProxy) return;
+        if (proxy && clearProxy) invalidInput(node, '请填写代理或勾选清除。');
+        var origin = new URL(config.SourceConfigs[name].BaseUrl || sourceDefaults[name].BaseUrl).origin;
+        if (proxy) {
+          var parsed;
+          try { parsed = new URL(proxy); } catch (error) { invalidInput(node, '请填写完整的代理地址。'); }
+          if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname || parsed.pathname !== '/' || /[?#\\]/.test(proxy) || proxy.length > 4096) {
+            invalidInput(node, '代理地址需要使用 HTTP 或 HTTPS，且不能包含路径、查询或片段。');
+          }
+        }
+        var record = records[origin] || { Origin: origin, CredentialIds: [] };
+        if (proxy) record.ProxyUrl = proxy;
+        if (clearProxy) record.ClearProxy = true;
+        records[origin] = record;
       });
+      var origins = Object.keys(records).map(function (origin) { return records[origin]; });
       return { Origins: origins, Credentials: credentials, ClearCredentials: clear };
     }
     function grantSignature(state) {
@@ -607,12 +667,17 @@
         if (!confirmed || !Array.isArray(confirmed.Origins)) throw new Error('缺少授权回执');
         httpOriginsState = confirmed;
         privateSaved = true;
-        restartRequired = restartRequired || grantSignature(state) !== grantSignature(httpOriginsState);
+        restartRequired = restartRequired || grantSignature(state) !== grantSignature(httpOriginsState)
+          || update.Origins.some(function (entry) { return entry.ProxyUrl || entry.ClearProxy; });
         showCredentialStatuses();
         Object.keys(services).forEach(function (kind) {
           var fields = credentialInputs[kind];
           input(fields.token).value = '';
           input(fields.clear).checked = false;
+        });
+        sources.forEach(function (name) {
+          input('SourceConfigs-' + name + '-Proxy').value = '';
+          input('SourceConfigs-' + name + '-ClearProxy').checked = false;
         });
         stage = '保存普通插件设置';
         result = await ApiClient.updatePluginConfiguration(pluginId, saved);
