@@ -69,11 +69,11 @@ test('badge preview keeps the same corner size across poster resolutions', () =>
       const [, left, top, badgeWidth, badgeHeight] = draws.at(-1);
       assert.equal(left, 12);
       assert.equal(top, 12);
-      assert.ok(badgeWidth > 0 && badgeWidth <= width * 0.35);
-      assert.ok(badgeHeight > 0 && badgeHeight <= height * 0.25);
+      assert.ok(badgeWidth > 0 && badgeWidth * 100 <= width * 35);
+      assert.ok(badgeHeight > 0 && badgeHeight * 100 <= height * 25);
       if (overlay.width === 68) {
         const shortEdge = Math.min(width, height);
-        assert.ok(badgeWidth >= shortEdge * 0.30 && badgeWidth <= shortEdge * 0.33);
+        assert.ok(badgeWidth * 100 >= shortEdge * 30 && badgeWidth * 100 <= shortEdge * 33);
       }
     }
   }
