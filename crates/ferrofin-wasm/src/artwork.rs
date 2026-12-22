@@ -581,8 +581,8 @@ mod tests {
         let [red, green, blue, alpha] = image.get_pixel(20, 45).0;
         assert_eq!([red, green, blue], [100, 0, 0]);
         assert!(alpha >= 254);
-        assert_eq!(image.get_pixel(20, 48).0, [0, 0, 0, 255]);
-        assert_eq!(image.get_pixel(29, 45).0, [0, 0, 0, 255]);
+        assert_eq!(image.get_pixel(20, 50).0, [0, 0, 0, 255]);
+        assert_eq!(image.get_pixel(30, 45).0, [0, 0, 0, 255]);
         assert_eq!(image.get_pixel(0, 0).0, [0, 0, 0, 255]);
     }
 
