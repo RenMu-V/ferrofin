@@ -1043,7 +1043,7 @@ fn html_catalogs_follow_only_same_origin_matching_links() {
         ("hbox_jp", "?keyword=", "search", "/product/id", "ABP-123"),
         ("madou", "/?s=", "excerpt", "/video", "MD-001"),
         ("madouqu", "/search/", "entry", "/video/id", "MD-001"),
-        ("xiao_huang_shu", "/search?", "entry", "/video/id", "MD-001"),
+        ("xiao_huang_shu", "/search?q=MD-001&type=video", "entry", "/video/id", "MD-001"),
     ] {
         let search = format!(r#"<article class="{wrapper}"><a href="https://elsewhere.example/video/">{number}</a><a href="{path}">{number}</a></article>"#);
         let detail = format!(r#"<meta property="og:title" content="{number} Sample"><meta name="description" content="Details">"#);
@@ -1057,11 +1057,30 @@ fn html_catalogs_follow_only_same_origin_matching_links() {
         assert!(requests.iter().all(|(url, credential, _)| !url.contains("elsewhere") && credential.as_deref().unwrap_or_default() == id));
     }
     for source in ["mgstage", "miss_av"] {
-        let engine = Engine::new(MockTransport::get(vec![("https://", 200, b"<h1>ABP-123 Sample</h1>")]));
+        let engine = Engine::new(MockTransport::get(vec![("https://", 200, b"<script src='/captcha.js'></script><h1>ABP-123 Sample</h1>")]));
         let config = source_only_config(source, "", "");
         assert!(engine.scrape(&config, "ABP-123").unwrap().is_some(), "{source}");
         assert!(engine.scrape(&config, "ABP-124").unwrap().is_none(), "{source}");
     }
+}
+
+#[test]
+fn catalog_search_rejects_challenges_and_checks_distinct_details() {
+    let config = source_only_config("madouqu", "", "");
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/search/MD0362/", 200, br#"<article>
+        <a href="/video/wrong">MD0362</a><a href="/video/wrong">MD0362</a>
+        <a href="/video/missing">MD0362</a><a href="/video/md-0362/">MD-0362</a></article>"#),
+        ("/video/wrong", 200, b"<h1>MD-0363 Other</h1>"),
+        ("/video/missing", 404, b""),
+        ("/video/md-0362/", 200, b"<h1>MD-0362 Sample</h1>"),
+    ]));
+    assert_eq!(engine.scrape(&config, "MD-0362").unwrap().unwrap().title, "MD-0362 Sample");
+    assert_eq!(recorded_requests(&engine).len(), 4);
+    let challenge = Engine::new(MockTransport::get(vec![
+        ("/search/", 200, b"<title>Just a moment</title><h1>MD0362</h1>"),
+    ]));
+    assert!(challenge.scrape(&config, "MD-0362").is_err());
 }
 
 #[test]

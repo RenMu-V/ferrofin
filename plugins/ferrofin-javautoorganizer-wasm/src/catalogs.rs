@@ -197,10 +197,14 @@ impl<T: Transport> Engine<T> {
             Err(_) if source == "carib" => encoding_rs::EUC_JP.decode(&response.body).0,
             Err(_) => return Err("invalid catalog encoding".into()),
         };
-        if challenge(&body) {
+        let doc = Html::parse_document(&body);
+        if challenge(&text(&doc, "title"))
+            || challenge(&text(&doc, "h1"))
+            || first(&doc, "#challenge-form, #cf-challenge-running").is_some()
+        {
             return Err("challenge page".into());
         }
-        Ok(Some(Html::parse_document(&body)))
+        Ok(Some(doc))
     }
 
     fn avbase(&self, config: &Config, base: &str, number: &str) -> Lookup {
@@ -449,7 +453,7 @@ impl<T: Transport> Engine<T> {
                 "article a[href], a[href*='/video/']",
             ),
             "xiao_huang_shu" => (
-                format!("/search?q={compact}&type=video"),
+                format!("/search?q={number}&type=video"),
                 "a[href*='/video']",
             ),
             _ => return Ok(None),
@@ -465,8 +469,9 @@ impl<T: Transport> Engine<T> {
             return Ok(parse_detail(&search, source, base, number));
         }
         let origin = Url::parse(&url).map_err(|_| "invalid catalog URL")?;
-        let selector = selector(links).ok_or("invalid catalog selector")?;
-        for link in search.select(&selector).take(MAX_LIST_ITEMS) {
+        let links = selector(links).ok_or("invalid catalog selector")?;
+        let mut checked = Vec::new();
+        for link in search.select(&links).take(MAX_LIST_ITEMS) {
             let Some(href) = link.value().attr("href").filter(|href| href.len() <= 2048) else {
                 continue;
             };
@@ -486,7 +491,7 @@ impl<T: Transport> Engine<T> {
                     .path()
                     .split('/')
                     .any(|part| part.strip_prefix("id") == Some(article));
-            let alt = crate::selector("img[alt]")
+            let alt = selector("img[alt]")
                 .and_then(|css| link.select(&css).next())
                 .and_then(|img| img.value().attr("alt"))
                 .unwrap_or_default();
@@ -497,10 +502,18 @@ impl<T: Transport> Engine<T> {
             {
                 continue;
             }
-            let Some(doc) = self.page(config, source, detail.as_str())? else {
-                return Ok(None);
-            };
-            return Ok(parse_detail(&doc, source, base, number));
+            if checked.contains(&detail) || detail == origin {
+                continue;
+            }
+            if let Some(doc) = self.page(config, source, detail.as_str())? {
+                if let Some(record) = parse_detail(&doc, source, base, number) {
+                    return Ok(Some(record));
+                }
+            }
+            checked.push(detail);
+            if checked.len() == 3 {
+                break;
+            }
         }
         Ok(None)
     }
