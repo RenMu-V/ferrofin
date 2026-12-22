@@ -171,10 +171,10 @@ function paintBadgePreview(canvas, overlay, position, opacity, margin) {
   if (!overlay) return;
   var shortEdge = Math.min(canvas.width, canvas.height);
   margin = Math.min(margin, Math.floor(shortEdge / 4));
-  var maxWidth = Math.max(1, Math.min(Math.floor(canvas.width * 42 / 100), canvas.width - 2 * margin,
-    Math.floor(overlay.width * shortEdge / 180)));
-  var maxHeight = Math.max(1, Math.min(Math.floor(canvas.height * 30 / 100), canvas.height - 2 * margin,
-    Math.floor(overlay.height * shortEdge / 180)));
+  var maxWidth = Math.max(1, Math.min(Math.floor(canvas.width * 35 / 100), canvas.width - 2 * margin,
+    Math.floor(overlay.width * shortEdge / 216)));
+  var maxHeight = Math.max(1, Math.min(Math.floor(canvas.height * 25 / 100), canvas.height - 2 * margin,
+    Math.floor(overlay.height * shortEdge / 216)));
   var scale = Math.min(maxWidth / overlay.width, maxHeight / overlay.height);
   var width = Math.min(maxWidth, Math.max(1, Math.round(overlay.width * scale)));
   var height = Math.min(maxHeight, Math.max(1, Math.round(overlay.height * scale)));

@@ -57,7 +57,7 @@ const sourceTokenIds = ['SourceConfigs-javbus-Token', 'SourceConfigs-javdb-Token
 test('badge preview keeps the same corner size across poster resolutions', () => {
   const preview = vm.createContext({ input: element, scalarKeys: [], badgeTypes: [] });
   vm.runInContext(badgePreviewScript, preview);
-  for (const [width, height] of [[135, 200], [400, 600], [600, 400]]) {
+  for (const [width, height] of [[135, 200], [180, 270], [300, 450], [600, 400]]) {
     const draws = [];
     const canvas = { width, height, getContext: () => ({
       createLinearGradient: () => ({ addColorStop() {} }),
@@ -69,8 +69,12 @@ test('badge preview keeps the same corner size across poster resolutions', () =>
       const [, left, top, badgeWidth, badgeHeight] = draws.at(-1);
       assert.equal(left, 12);
       assert.equal(top, 12);
-      assert.ok(badgeWidth > 0 && badgeWidth <= width * 0.42);
-      assert.ok(badgeHeight > 0 && badgeHeight <= height * 0.30);
+      assert.ok(badgeWidth > 0 && badgeWidth <= width * 0.35);
+      assert.ok(badgeHeight > 0 && badgeHeight <= height * 0.25);
+      if (overlay.width === 68) {
+        const shortEdge = Math.min(width, height);
+        assert.ok(badgeWidth >= shortEdge * 0.30 && badgeWidth <= shortEdge * 0.33);
+      }
     }
   }
 });

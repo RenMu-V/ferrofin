@@ -22,7 +22,7 @@ The six layout styles support independent badge filters, configurable
 placement, and optional thumbnail marking. Settings provide live poster and
 thumbnail previews. Five fonts are built in. A custom font is selected in the
 browser, which saves a compact raster of the badge glyphs with the settings.
-Automatic badge groups fit within 42% of the image width and 30% of its height.
+Automatic badge groups fit within 35% of the image width and 25% of its height.
 After changing the badge settings, replace the images on existing media items
 to render with the new options.
 
