@@ -893,6 +893,16 @@ fn get_credential_header(
     Ok(("Cookie".into(), token.replace(';', "; ")))
 }
 
+fn default_catalog_headers(url: &reqwest::Url) -> Vec<(String, String)> {
+    match url.host_str() {
+        Some("api.theporndb.net") => vec![("Accept".into(), "application/json".into())],
+        Some("www.javbus.com" | "javbus.com") => vec![("Cookie".into(), "dv=1".into())],
+        Some("www.mgstage.com") => vec![("Cookie".into(), "adc=1".into())],
+        Some("xchina.co") => vec![("Referer".into(), "https://xchina.co/".into())],
+        _ => Vec::new(),
+    }
+}
+
 pub(crate) fn metadata_get(
     state: &crate::bindings::HostState,
     url: &str,
@@ -904,10 +914,7 @@ pub(crate) fn metadata_get(
         .ok_or("HTTP unavailable during plugin load")?;
     let mut parsed = reqwest::Url::parse(url).map_err(|_| "invalid URL")?;
     state.egress.check_origin(&parsed, credential)?;
-    let mut headers = vec![];
-    if parsed.host_str() == Some("api.theporndb.net") {
-        headers.push(("Accept".into(), "application/json".into()));
-    }
+    let mut headers = default_catalog_headers(&parsed);
     if let Some(id) = credential {
         let plugin_id = state.plugin_id.parse().map_err(|_| "no plugin identity")?;
         let data = block_on_until(
@@ -2286,6 +2293,33 @@ mod tests {
         assert!(super::get_credential_header(data, &api, "javdb_cookie").is_err());
         assert!(super::get_credential_header(data, &db, "theporndb").is_err());
         assert!(super::bearer_token(data, &db, "javdb_cookie").is_err());
+    }
+
+    #[test]
+    fn default_catalog_headers_apply_per_host_requirements() {
+        let tpdb = reqwest::Url::parse("https://api.theporndb.net/jav").unwrap();
+        let bus = reqwest::Url::parse("https://www.javbus.com/SSIS-001").unwrap();
+        let mgs = reqwest::Url::parse("https://www.mgstage.com/product/product_detail/SIRO-4500/")
+            .unwrap();
+        let xhs = reqwest::Url::parse("https://xchina.co/video/6ae1be5bb1940").unwrap();
+        let other = reqwest::Url::parse("https://www.jav321.com/").unwrap();
+        assert_eq!(
+            super::default_catalog_headers(&tpdb),
+            vec![("Accept".into(), "application/json".into())]
+        );
+        assert_eq!(
+            super::default_catalog_headers(&bus),
+            vec![("Cookie".into(), "dv=1".into())]
+        );
+        assert_eq!(
+            super::default_catalog_headers(&mgs),
+            vec![("Cookie".into(), "adc=1".into())]
+        );
+        assert_eq!(
+            super::default_catalog_headers(&xhs),
+            vec![("Referer".into(), "https://xchina.co/".into())]
+        );
+        assert!(super::default_catalog_headers(&other).is_empty());
     }
 
     #[test]

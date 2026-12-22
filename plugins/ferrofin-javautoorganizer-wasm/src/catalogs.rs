@@ -1,6 +1,6 @@
 use crate::{
-    candidate_from_raw, catalog_id_matches, challenge, extract_number, json_names, json_text,
-    path_part, push_actor, push_unique, selector, text_content, value_list, value_text,
+    candidate_from_raw, catalog_id_matches, extract_number, is_challenge_document, json_names,
+    json_text, path_part, push_actor, push_unique, selector, text_content, value_list, value_text,
     CatalogMetadata, Config, Engine, Transport, MAX_LIST_ITEMS, MAX_TEXT_BYTES,
 };
 use scraper::{ElementRef, Html};
@@ -98,11 +98,38 @@ fn image(base: &str, candidates: &[&str]) -> String {
 
 fn date(raw: &str) -> String {
     static DATE: OnceLock<regex::Regex> = OnceLock::new();
+    static JS_DATE: OnceLock<regex::Regex> = OnceLock::new();
     let pattern = DATE
         .get_or_init(|| regex::Regex::new(r"([12]\d{3})[-/年](\d{1,2})[-/月](\d{1,2})").unwrap());
-    pattern
+    if let Some(parts) = pattern.captures(raw) {
+        return format!("{}-{:0>2}-{:0>2}", &parts[1], &parts[2], &parts[3]);
+    }
+    let js_pattern = JS_DATE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{1,2})\s+([12]\d{3})\b",
+        )
+        .unwrap()
+    });
+    js_pattern
         .captures(raw)
-        .map(|parts| format!("{}-{:0>2}-{:0>2}", &parts[1], &parts[2], &parts[3]))
+        .and_then(|parts| {
+            let month = match parts[1].to_ascii_lowercase().as_str() {
+                "jan" => "01",
+                "feb" => "02",
+                "mar" => "03",
+                "apr" => "04",
+                "may" => "05",
+                "jun" => "06",
+                "jul" => "07",
+                "aug" => "08",
+                "sep" => "09",
+                "oct" => "10",
+                "nov" => "11",
+                "dec" => "12",
+                _ => return None,
+            };
+            Some(format!("{}-{month}-{:0>2}", &parts[3], &parts[2]))
+        })
         .unwrap_or_default()
 }
 
@@ -198,10 +225,7 @@ impl<T: Transport> Engine<T> {
             Err(_) => return Err("invalid catalog encoding".into()),
         };
         let doc = Html::parse_document(&body);
-        if challenge(&text(&doc, "title"))
-            || challenge(&text(&doc, "h1"))
-            || first(&doc, "#challenge-form, #cf-challenge-running").is_some()
-        {
+        if is_challenge_document(&doc) {
             return Err("challenge page".into());
         }
         Ok(Some(doc))
@@ -253,15 +277,45 @@ impl<T: Transport> Engine<T> {
                 .into_iter()
                 .flatten()
                 .find(|item| item["image_url"].is_string())
+                .or_else(|| hit["products"].as_array().and_then(|items| items.first()))
                 .unwrap_or(&Value::Null);
+            let overview = plain(&json_text(hit, &["description", "summary"]));
+            let overview = if overview.is_empty() {
+                plain(&json_text(&product["iteminfo"], &["description"]))
+            } else {
+                overview
+            };
+            let studio = json_text(&hit["maker"], &["name"]);
+            let studio = if studio.is_empty() {
+                json_text(&product["maker"], &["name"])
+            } else {
+                studio
+            };
+            let series = json_text(&hit["series"], &["name"]);
+            let series = if series.is_empty() {
+                let candidate = json_text(&product["series"], &["name"]);
+                if candidate.is_empty() {
+                    json_text(&product["label"], &["name"])
+                } else {
+                    candidate
+                }
+            } else {
+                series
+            };
+            let release_date = date(&json_text(hit, &["min_date"]));
+            let release_date = if release_date.is_empty() {
+                date(&json_text(product, &["date"]))
+            } else {
+                release_date
+            };
             let mut record = CatalogMetadata {
                 number: number.into(),
                 title: json_text(hit, &["title"]),
-                overview: plain(&json_text(hit, &["description", "summary"])),
-                studio: json_text(&hit["maker"], &["name"]),
-                series: json_text(&hit["series"], &["name"]),
+                overview,
+                studio,
+                series,
                 genres: value_list(hit, &["genres"]),
-                release_date: date(&json_text(hit, &["min_date"])),
+                release_date,
                 poster_url: image(
                     base,
                     &[&json_text(product, &["image_url", "thumbnail_url"])],
@@ -427,7 +481,10 @@ impl<T: Transport> Engine<T> {
             "fc2" => (format!("/article/{article}/"), ""),
             "mgstage" => (format!("/product/product_detail/{number}/"), ""),
             "miss_av" => (format!("/ja/{}", number.to_ascii_lowercase()), ""),
-            "airav_io" => (format!("/{search_path}?kw={number}"), ".oneVideo a[href]"),
+            "airav_io" => (
+                format!("/{search_path}?kw={number}"),
+                ".oneVideo a[href*='/video']",
+            ),
             "fc2_hub" => (
                 format!("/search?kw={article}"),
                 "link[rel=canonical], a[href*='/id']",
@@ -495,8 +552,25 @@ impl<T: Transport> Engine<T> {
                 .and_then(|css| link.select(&css).next())
                 .and_then(|img| img.value().attr("alt"))
                 .unwrap_or_default();
+            let card = match source {
+                "airav_io" => link.ancestors().filter_map(ElementRef::wrap).find(|el| {
+                    el.value()
+                        .classes()
+                        .any(|class| class.eq_ignore_ascii_case("oneVideo"))
+                }),
+                "madou" => link.ancestors().filter_map(ElementRef::wrap).find(|el| {
+                    el.value().name() == "article"
+                        || el.value().classes().any(|class| class == "excerpt")
+                }),
+                _ => None,
+            };
+            let card_text = if source == "airav_io" {
+                card.map(node_text).unwrap_or_default()
+            } else {
+                String::new()
+            };
             if !exact_article
-                && ![title, alt, href, &node_text(link)]
+                && ![title, alt, href, &node_text(link), &card_text]
                     .iter()
                     .any(|raw| mentions(raw, number))
             {
@@ -506,7 +580,12 @@ impl<T: Transport> Engine<T> {
                 continue;
             }
             if let Some(doc) = self.page(config, source, detail.as_str())? {
-                if let Some(record) = parse_detail(&doc, source, base, number) {
+                if let Some(mut record) = parse_detail(&doc, source, base, number) {
+                    if record.poster_url.is_empty() && source == "madou" {
+                        if let Some(card_poster) = card.and_then(card_thumbnail) {
+                            record.poster_url = image(base, &[&card_poster]);
+                        }
+                    }
                     return Ok(Some(record));
                 }
             }
@@ -517,6 +596,22 @@ impl<T: Transport> Engine<T> {
         }
         Ok(None)
     }
+}
+
+fn card_thumbnail(card: ElementRef<'_>) -> Option<String> {
+    let imgs = selector("img")?;
+    for img in card.select(&imgs).take(8) {
+        for attr_name in ["data-src", "src"] {
+            let Some(raw) = img.value().attr(attr_name).map(str::trim) else {
+                continue;
+            };
+            if raw.is_empty() || raw.contains("thumb.png") || raw.contains("logo.png") {
+                continue;
+            }
+            return Some(text_content(raw, MAX_TEXT_BYTES));
+        }
+    }
+    None
 }
 
 fn structured_video(doc: &Html) -> Value {
@@ -551,7 +646,7 @@ fn parse_detail(doc: &Html, source: &str, base: &str, number: &str) -> Option<Ca
         "fc2" => ".items_article_headerInfo h3, .items_article_headerInfo h1",
         _ => "h1, .entry-title, .article-title",
     };
-    let title = [
+    let mut title = [
         text(doc, headings),
         attr(doc, ".items_article_MainitemThumb img", "alt"),
         json_text(&data, &["name", "headline"]),
@@ -560,9 +655,20 @@ fn parse_detail(doc: &Html, source: &str, base: &str, number: &str) -> Option<Ca
     ]
     .into_iter()
     .find(|value| !value.is_empty())?;
+    if source == "freejavbt" {
+        let cleaned = title.trim_end_matches("免費AV在線看").trim();
+        if !cleaned.is_empty() {
+            title = cleaned.to_owned();
+        }
+    }
+    let structured_id = if source == "xiao_huang_shu" {
+        json_text(&data, &["sku", "productID"])
+    } else {
+        json_text(&data, &["sku", "productID", "identifier"])
+    };
     let explicit = [
         text(doc, "#video_id .text, [itemprop=sku], .product-code"),
-        json_text(&data, &["sku", "productID", "identifier"]),
+        structured_id,
     ];
     let mut confirmed = false;
     for code in &explicit {
@@ -691,6 +797,9 @@ fn parse_detail(doc: &Html, source: &str, base: &str, number: &str) -> Option<Ca
         attr(doc, "meta[property='og:description']", "content"),
         attr(doc, "meta[name=description]", "content"),
     ].into_iter().find(|value| !value.is_empty() && value != &result.title).unwrap_or_default();
+    if result.release_date.is_empty() && source == "airav_io" {
+        result.release_date = date(&text(doc, ".me-4"));
+    }
     if result.release_date.is_empty() {
         result.release_date = date(
             &[

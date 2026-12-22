@@ -1,7 +1,7 @@
 use crate::{
-    append_texts, candidate_from_raw, catalog_id_matches, challenge, extract_number, json_names,
-    json_text, parse_html, public_url, push_actor, selector, text_content, CatalogMetadata, Config,
-    Engine, Response, Transport, MAX_LIST_ITEMS, MAX_TEXT_BYTES,
+    append_texts, candidate_from_raw, catalog_id_matches, extract_number, is_challenge_document,
+    json_names, json_text, parse_html, public_url, push_actor, selector, text_content,
+    CatalogMetadata, Config, Engine, Response, Transport, MAX_LIST_ITEMS, MAX_TEXT_BYTES,
 };
 use scraper::{ElementRef, Html};
 use serde_json::{json, Value};
@@ -126,7 +126,11 @@ impl<T: Transport> Engine<T> {
         number: &str,
     ) -> Result<Option<CatalogMetadata>, String> {
         let endpoint = format!("{base}/zh/searchform_search/all/index.html");
-        let query = form_body(&[("search_keyword", number), ("op", "search")]);
+        let query = form_body(&[
+            ("search_keyword", number),
+            ("search_type", "searchall"),
+            ("op", "search"),
+        ]);
         let Some(search) = self.catalog_post(config, "7mmtv", &endpoint, |url, id| {
             self.transport.post_form(url, id, query.as_bytes())
         })?
@@ -248,7 +252,7 @@ fn form_body(fields: &[(&str, &str)]) -> String {
 
 fn catalog_html(response: &Response) -> Result<String, String> {
     let html = parse_html(&response.body)?;
-    if challenge(&html) {
+    if is_challenge_document(&Html::parse_document(&html)) {
         return Err("challenge page".into());
     }
     Ok(html)

@@ -230,6 +230,35 @@ fn r18_current_json_schema_maps_nested_metadata_and_poster() {
     assert_eq!(metadata.genres, ["Drama"]);
     assert!(metadata.poster_url.ends_with("huntc00377pl.jpg"));
     assert!(metadata.overview.is_empty());
+
+    let object_jacket = serde_json::json!({
+        "content_id": "ssis00001",
+        "title": "Sample R18",
+        "actresses": [{"name": "Tsukasa Aoi"}],
+        "images": {"jacket_image": {"large": " ", "large2": "https://pics.dmm.co.jp/digital/video/ssis00001/ssis00001pl.jpg"}}
+    }).to_string();
+    let engine = Engine::new(MockTransport::get(vec![("r18.dev/videos/", 200, object_jacket.as_bytes())]));
+    let metadata = engine.scrape(&config, "SSIS-001").unwrap().unwrap();
+    assert_eq!(metadata.poster_url, "https://pics.dmm.co.jp/digital/video/ssis00001/ssis00001pl.jpg");
+    assert_eq!(metadata.actors.len(), 1);
+    assert_eq!(metadata.actors[0].name, "Tsukasa Aoi");
+}
+
+#[test]
+fn javdb_hidden_login_captcha_does_not_trigger_challenge_detection() {
+    let search = br#"<title>JavDB</title><div data-auth-captcha-url-value="/rucaptcha/"></div>
+        <div class="movie-list"><div class="item"><a class="box" href="/v/abc"><strong>MIDV-852</strong></a></div></div>"#;
+    let detail = br#"<title>MIDV-852 | JavDB</title><input name="_rucaptcha">
+        <h2 class="title"><strong class="current-title">Sample JavDB</strong></h2>
+        <img class="video-cover" src="https://c0.jdbstatic.com/covers/ab/abc.jpg">"#;
+    let config = source_only_config("javdb", JAVDB, "");
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/search?", 200, search),
+        ("/v/abc", 200, detail),
+    ]));
+    let metadata = engine.scrape(&config, "MIDV-852").unwrap().unwrap();
+    assert_eq!(metadata.title, "Sample JavDB");
+    assert_eq!(metadata.poster_url, "https://c0.jdbstatic.com/covers/ab/abc.jpg");
 }
 
 #[test]
@@ -750,14 +779,17 @@ fn jav321_requires_detail_number_and_reads_synopsis() {
 fn sevenmmtv_uses_matched_structured_metadata() {
     let search = br#"<a href="/zh/censored_content/123/ABP-123.html">ABP-123 Example</a>"#;
     let detail = br#"<script type="application/ld+json">
-      {"identifier":"ABP-123","name":"Sample title","description":"A distinct synopsis","genre":["Drama"]}
+      {"identifier":"ABP-123","name":"Sample title","description":"A distinct synopsis","genre":["Drama"],"thumbnailUrl":"https://n3.1024cdn.sx/censored/b/1_ABP-123.jpg"}
     </script>"#;
     let config = source_only_config("7mmtv", "https://7mmtv.sx", "");
     let transport = MockTransport::get(vec![("/censored_content/123/", 200, detail)])
         .with_post("/searchform_search/", 200, search);
-    let result = Engine::new(transport).scrape(&config, "ABP-123").unwrap().unwrap();
+    let engine = Engine::new(transport);
+    let result = engine.scrape(&config, "ABP-123").unwrap().unwrap();
     assert_eq!(result.overview, "A distinct synopsis");
     assert_eq!(result.genres, ["Drama"]);
+    assert_eq!(result.poster_url, "https://n3.1024cdn.sx/censored/b/1_ABP-123.jpg");
+    assert!(String::from_utf8_lossy(&recorded_requests(&engine)[0].2).contains("search_type=searchall"));
 
     let catalog_summary = String::from_utf8_lossy(detail)
         .replace("A distinct synopsis", &["ABP-123", "Sample title", "Actor"].join(","));
@@ -770,7 +802,7 @@ fn sevenmmtv_uses_matched_structured_metadata() {
 #[test]
 fn dmm_requires_proxy_and_uses_graphql_description() {
     let config = source_only_config("dmm", "https://api.video.dmm.co.jp", "");
-    let response = br#"{"data":{"ppvContent":{"title":"Sample title","description":"First<br>Second","genres":[{"name":"Drama"}]}}}"#;
+    let response = br#"{"data":{"ppvContent":{"title":"Sample title","description":"First<br>Second","genres":[{"name":"Drama"}],"packageImage":{"largeUrl":"https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/abp00123/abp00123pl.jpg"}}}}"#;
     let engine = Engine::new(MockTransport::default().with_post("/graphql", 200, response));
     assert!(engine.scrape(&config, "ABP-123").unwrap().is_none());
     assert!(recorded_requests(&engine).is_empty());
@@ -779,6 +811,7 @@ fn dmm_requires_proxy_and_uses_graphql_description() {
     let result = engine.scrape(&config, "ABP-123").unwrap().unwrap();
     assert_eq!(result.overview, "First Second");
     assert_eq!(result.genres, ["Drama"]);
+    assert_eq!(result.poster_url, "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/abp00123/abp00123pl.jpg");
     let request: Value = serde_json::from_slice(&recorded_requests(&engine)[0].2).unwrap();
     assert_eq!(request["variables"]["id"], "abp00123");
 }
@@ -1003,17 +1036,64 @@ fn theporndb_skips_missing_credentials_and_never_accepts_a_conflicting_sku() {
 fn site_specific_json_catalogs_require_matching_search_and_detail() {
     let engine = Engine::new(MockTransport::get(vec![
         ("/works?q=", 200, br#"<script id="__NEXT_DATA__">{"props":{"pageProps":{"works":[{"work_id":"ABP-123","prefix":"test"}]}}}</script>"#),
-        ("/works/test:", 200, br#"<script id="__NEXT_DATA__">{"props":{"pageProps":{"work":{"work_id":"ABP-123","title":"Work","casts":[{"actor":{"name":"First"}}]}}}}</script>"#),
+        ("/works/test:", 200, br#"<script id="__NEXT_DATA__">{"props":{"pageProps":{"work":{"work_id":"ABP-123","title":"Work","min_date":"Fri Apr 11 2025 09:00:00 GMT+0900 (Japan Standard Time)","casts":[{"actor":{"name":"First"}}],"products":[{"image_url":"https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/abp00123/abp00123pl.jpg","maker":{"name":"Studio"},"iteminfo":{"description":"<p>Product synopsis</p>"}}]}}}}</script>"#),
     ]));
     let config = source_only_config("avbase", "https://www.avbase.net", "");
-    assert_eq!(engine.scrape(&config, "ABP-123").unwrap().unwrap().actors[0].name, "First");
+    let avbase = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+    assert_eq!(avbase.actors[0].name, "First");
+    assert_eq!(avbase.release_date, "2025-04-11");
+    assert_eq!(avbase.studio, "Studio");
+    assert_eq!(avbase.overview, "Product synopsis");
+    assert_eq!(avbase.poster_url, "https://awsimgsrc.dmm.co.jp/pics_dig/digital/video/abp00123/abp00123pl.jpg");
     for source in ["avmoo", "avsox"] {
         let config = source_only_config(source, "", "");
         let engine = Engine::new(MockTransport::default()
             .with_post("/api/search", 200, br#"{"code":200,"data":[{"movieId":"id","movieFanHao":"ABP-123"}]}"#)
-            .with_post("/api/getMovie", 200, br#"{"code":200,"data":{"movieFanHao":"ABP-123","title_cn":"Work"}}"#));
-        assert_eq!(engine.scrape(&config, "ABP-123").unwrap().unwrap().title, "Work");
+            .with_post("/api/getMovie", 200, br#"{"code":200,"data":{"movieFanHao":"ABP-123","title_cn":"Work","posterLarge":"https://file.netcdn.space/storage/sample/str.jpg"}}"#));
+        let item = engine.scrape(&config, "ABP-123").unwrap().unwrap();
+        assert_eq!(item.title, "Work");
+        assert_eq!(item.poster_url, "https://file.netcdn.space/storage/sample/str.jpg");
     }
+}
+
+#[test]
+fn airav_madou_madouqu_and_xchina_live_layouts_extract_cards_and_posters() {
+    let airav_search = br#"<div class="col oneVideo"><div class="oneVideo-top"><a href="/video?hid=127999"><img alt="..."></a></div><div class="oneVideo-body"><h5>SSIS-001 Sample</h5></div></div>"#;
+    let airav_detail = br#"<div class="video-title"><h1>SSIS-001 Sample</h1></div><div class="me-4">2021-02-19 00:00:00</div><div class="video-info"><p>Overview</p></div><meta property="og:image" content="https://airav.io/storage/cover/big/127999.jpg">"#;
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/search_result?kw=SSIS-001", 200, airav_search),
+        ("/video?hid=127999", 200, airav_detail),
+    ]));
+    let airav = engine.scrape(&source_only_config("airav_io", "", ""), "SSIS-001").unwrap().unwrap();
+    assert_eq!(airav.release_date, "2021-02-19");
+    assert_eq!(airav.poster_url, "https://airav.io/storage/cover/big/127999.jpg");
+
+    let madou_search = br#"<article class="excerpt"><a href="https://madou.club/md0362.html"><img src="https://madou.club/showcase/img/thumb.png" data-src="https://madou.club/covers/2025/08/sample.jpg"></a><h2><a href="https://madou.club/md0362.html">MD0362 Title</a></h2></article>"#;
+    let madou_detail = br#"<h1>MD0362 Title</h1><div class="article-content"><p>Synopsis</p></div>"#;
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/?s=MD0362", 200, madou_search),
+        ("/md0362.html", 200, madou_detail),
+    ]));
+    let madou = engine.scrape(&source_only_config("madou", "", ""), "MD-0362").unwrap().unwrap();
+    assert_eq!(madou.poster_url, "https://madou.club/covers/2025/08/sample.jpg");
+
+    let mdq_search = br#"<article><a href="https://madouqu.com/video/md-0362/">MD-0362</a></article>"#;
+    let mdq_detail = br#"<h1>MD-0362 Title</h1><meta property="og:image" content="https://md.hm1225.cyou/wp-content/uploads/2025/08/cover.webp">"#;
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/search/MD0362/", 200, mdq_search),
+        ("/video/md-0362/", 200, mdq_detail),
+    ]));
+    let mdq = engine.scrape(&source_only_config("madouqu", "", ""), "MD-0362").unwrap().unwrap();
+    assert_eq!(mdq.poster_url, "https://md.hm1225.cyou/wp-content/uploads/2025/08/cover.webp");
+
+    let xhs_search = br#"<a href="/video/12ab3456">MD-0362 Title</a>"#;
+    let xhs_detail = br#"<script type="application/ld+json">{"@type":"VideoObject","identifier":"12ab3456","name":"MD-0362 Title","thumbnailUrl":"https://r2.xchina.download/cover/x.webp"}</script><h1>MD-0362 Title</h1>"#;
+    let engine = Engine::new(MockTransport::get(vec![
+        ("/search?q=MD-0362&type=video", 200, xhs_search),
+        ("/video/12ab3456", 200, xhs_detail),
+    ]));
+    let xhs = engine.scrape(&source_only_config("xiao_huang_shu", "", ""), "MD-0362").unwrap().unwrap();
+    assert_eq!(xhs.poster_url, "https://r2.xchina.download/cover/x.webp");
 }
 
 #[test]

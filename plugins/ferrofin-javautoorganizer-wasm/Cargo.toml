@@ -1,6 +1,6 @@
 [package]
 name = "ferrofin-javautoorganizer-wasm"
-version = "0.2.12"
+version = "0.2.13"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "JAV metadata, artwork candidates, translation and watermark plans for Ferrofin"

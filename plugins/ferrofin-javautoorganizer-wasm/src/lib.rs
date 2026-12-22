@@ -55,7 +55,9 @@ const ARTWORK_ORIGINS: &[&str] = &[
     "https://thumb.theporndb.net",
     "https://images.theporndb.net",
     "https://p.dmm.co.jp",
+    "https://awsimgsrc.dmm.co.jp",
     "https://img.madouqu.com",
+    "https://md.hm1225.cyou",
     "https://r2.xchina.download",
     "https://d.surrit.com",
     "https://image.mgstage.com",
@@ -67,7 +69,12 @@ const ARTWORK_ORIGINS: &[&str] = &[
     "https://img.airav.cc",
     "https://img.avmoo.shop",
     "https://img.avsox.shop",
+    "https://file.netcdn.space",
     "https://fmtu.sl2025p.com",
+    "https://n3.1024cdn.sx",
+    "https://n3.1025cdn.sx",
+    "https://n3.1026cdn.sx",
+    "https://n3.1027cdn.sx",
 ];
 
 fn origin_grants() -> impl Iterator<Item = (&'static str, &'static [&'static str])> {
@@ -640,10 +647,21 @@ impl<T: Transport> Engine<T> {
         let title = json_text(&value, &["title_ja", "title_en", "title"]);
         let jacket = json_text(&value, &["jacket_full_url", "jacket_url"]);
         let poster_url = if jacket.is_empty() {
-            value.pointer("/images/jacket_image").and_then(Value::as_str).map(str::to_owned).unwrap_or_default()
+            match value.pointer("/images/jacket_image") {
+                Some(Value::String(url)) => text_content(url, MAX_TEXT_BYTES),
+                Some(Value::Object(_)) => json_text(
+                    &value["images"]["jacket_image"],
+                    &["large", "large2", "medium", "small"],
+                ),
+                _ => String::new(),
+            }
         } else { jacket };
         let poster = candidate_from_raw(&poster_url, R18DEV);
         if title.is_empty() && poster.is_empty() { return Ok(None); }
+        let mut actors = Vec::new();
+        for name in json_names(&value, "actresses", &["name_romaji", "name_kanji", "name"]) {
+            push_actor(&mut actors, name, "Actor");
+        }
         Ok(Some(CatalogMetadata {
             number: number.into(), title,
             overview: json_text(&value, &["comment_ja", "comment_en", "comment", "plot", "description"]),
@@ -654,6 +672,7 @@ impl<T: Transport> Engine<T> {
             },
             series: value.pointer("/series/name").and_then(Value::as_str).map(|value| text_content(value, 512)).unwrap_or_default(),
             genres: json_names(&value, "categories", &["name_ja", "name_en", "name"]),
+            actors,
             poster_url: poster, source_language: Some("ja-JP".into()),
             external_ids: vec![("R18.dev".into(), number.into())], ..Default::default()
         }))
@@ -661,8 +680,8 @@ impl<T: Transport> Engine<T> {
     fn scrape_javbus(&self, config: &Config, base: &str, number: &str) -> Result<Option<CatalogMetadata>, String> {
         let Some(response) = self.fetch_source(config, "javbus", &format!("{base}/{number}"))? else { return Ok(None); };
         let html = parse_html(&response.body)?;
-        if challenge(&html) { return Err("challenge page".into()); }
         let document = Html::parse_document(&html);
+        if is_challenge_document(&document) { return Err("challenge page".into()); }
         let poster = selector("div.bigImage img, a.bigImage img").and_then(|selector| document.select(&selector).next()).and_then(|node| node.value().attr("src").or_else(|| node.value().attr("href"))).map(|value| candidate_from_raw(value, base)).unwrap_or_default();
         let heading = select_text(&html, "h3").unwrap_or_default();
         if extract_number(&heading).is_some_and(|found| found != number) { return Ok(None); }
@@ -685,14 +704,14 @@ impl<T: Transport> Engine<T> {
         let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("q", number).append_pair("f", "all").finish();
         let Some(search) = self.fetch_source(config, "javdb", &format!("{base}/search?{query}"))? else { return Ok(None); };
         let search_html = parse_html(&search.body)?;
-        if challenge(&search_html) { return Err("challenge page".into()); }
+        if is_challenge_document(&Html::parse_document(&search_html)) { return Err("challenge page".into()); }
         let Some(href) = javdb_search_href(&search_html, number) else { return Ok(None); };
         let detail_url = Url::parse(base).and_then(|base| base.join(&href)).map_err(|_| "invalid detail URL".to_owned())?;
         if detail_url.origin().ascii_serialization() != Url::parse(base).map_err(|_| "invalid base URL".to_owned())?.origin().ascii_serialization() { return Err("detail URL escaped source origin".into()); }
         let Some(detail) = self.fetch_source(config, "javdb", detail_url.as_str())? else { return Ok(None); };
         let html = parse_html(&detail.body)?;
-        if challenge(&html) { return Err("challenge page".into()); }
         let document = Html::parse_document(&html);
+        if is_challenge_document(&document) { return Err("challenge page".into()); }
         let title = select_text(&html, "h2.title strong.current-title, h2.title").unwrap_or_default();
         let poster = selector("img.video-cover").and_then(|selector| document.select(&selector).next()).and_then(|node| node.value().attr("src")).map(|value| candidate_from_raw(value, base)).unwrap_or_default();
         let mut result = CatalogMetadata { number: number.into(), title, poster_url: poster, source_language: Some("ja-JP".into()), external_ids: vec![("JavDB".into(), number.into())], ..Default::default() };
@@ -986,6 +1005,18 @@ fn json_text(value: &Value, keys: &[&str]) -> String {
 fn json_names(value: &Value, key: &str, keys: &[&str]) -> Vec<String> { value.get(key).and_then(Value::as_array).into_iter().flatten().take(MAX_LIST_ITEMS).filter_map(|item| keys.iter().find_map(|key| item.get(key).and_then(Value::as_str)).map(|value| text_content(value, 512)).filter(|value| !value.is_empty())).collect() }
 fn parse_html(bytes: &[u8]) -> Result<String, String> { String::from_utf8(bytes.to_vec()).map_err(|_| "catalog HTML is not UTF-8".into()) }
 fn challenge(html: &str) -> bool { let html = html.to_ascii_lowercase(); ["cf-chl-", "just a moment", "checking your browser", "captcha", "age verification"].iter().any(|marker| html.contains(marker)) }
+fn is_challenge_document(document: &Html) -> bool {
+    let text = |css: &str| {
+        selector(css)
+            .and_then(|sel| document.select(&sel).next())
+            .map(|node| text_content(&node.text().collect::<Vec<_>>().join(" "), MAX_TEXT_BYTES))
+            .unwrap_or_default()
+    };
+    challenge(&text("title"))
+        || challenge(&text("h1"))
+        || selector("#challenge-form, #cf-challenge-running, .cf-browser-verification")
+            .is_some_and(|sel| document.select(&sel).next().is_some())
+}
 fn selector(value: &str) -> Option<Selector> { Selector::parse(value).ok() }
 fn select_text(html: &str, css: &str) -> Option<String> { let document = Html::parse_document(html); let selector = selector(css)?; document.select(&selector).next().map(|node| text_content(&node.text().collect::<String>(), MAX_TEXT_BYTES)).filter(|value| !value.is_empty()) }
 fn text_content(value: &str, max: usize) -> String { let normalized = value.split_whitespace().collect::<Vec<_>>().join(" "); let mut size = 0; normalized.chars().take_while(|ch| { let next = size + ch.len_utf8(); if next <= max { size = next; true } else { false } }).collect() }
