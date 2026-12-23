@@ -3938,6 +3938,21 @@ mod tests {
         crate::test_support::seed_video_item(&db, id, BaseItemKind::Movie).await;
         let mgr = manager(&db).with_user_data(user_data_manager(&db));
 
+        let default_denied = mgr
+            .get_playback_media_sources(id, user_id, false, false)
+            .await
+            .expect("default denied");
+        assert!(!default_denied[0].supports_direct_stream);
+        assert!(!default_denied[0].supports_transcoding);
+
+        for kind in [
+            PermissionKind::EnablePlaybackRemuxing,
+            PermissionKind::EnableVideoPlaybackTranscoding,
+        ] {
+            crate::user_entity_ext::set_permission(&db, &user.id, kind, true)
+                .await
+                .expect("grant");
+        }
         let granted = mgr
             .get_playback_media_sources(id, user_id, false, false)
             .await

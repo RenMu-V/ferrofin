@@ -4449,7 +4449,27 @@ mod tests {
         let id = Uuid::parse_str(&user.id).expect("uuid");
         let mgr = FerrofinUserDataManager::new(db.clone(), config());
 
-        // `AddDefaultPermissions` grants all three.
+        // `AddDefaultPermissions` leaves all three disabled by default.
+        let default_denied = mgr
+            .get_playback_permissions(id)
+            .await
+            .expect("read")
+            .expect("a known user has a policy");
+        assert!(
+            !default_denied.video_transcoding
+                && !default_denied.audio_transcoding
+                && !default_denied.remuxing
+        );
+
+        for kind in [
+            PermissionKind::EnableVideoPlaybackTranscoding,
+            PermissionKind::EnableAudioPlaybackTranscoding,
+            PermissionKind::EnablePlaybackRemuxing,
+        ] {
+            crate::user_entity_ext::set_permission(&db, &user.id, kind, true)
+                .await
+                .expect("grant");
+        }
         let granted = mgr
             .get_playback_permissions(id)
             .await
