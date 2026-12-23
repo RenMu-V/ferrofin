@@ -670,7 +670,7 @@ mod tests {
         item.media_type = Some("Video".to_owned());
         item.is_folder = false;
         FerrofinItemPersistenceService::new(db.clone())
-            .save_item(&item)
+            .save_items(&[item])
             .await
             .unwrap();
         if with_stream {

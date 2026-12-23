@@ -1859,7 +1859,7 @@ impl LibraryScanner {
             request.media_is_audio,
             FetcherPolicy::default(),
         );
-        self.persistence.save_item(&entity).await?;
+        self.persistence.save_items(&[entity]).await?;
         self.persist_probe_rows(item_id, &rows, None).await?;
         if !rows.chapters.is_empty()
             && let Some(repo) = &self.chapters
