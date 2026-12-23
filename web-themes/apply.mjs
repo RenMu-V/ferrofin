@@ -133,3 +133,34 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
     write(rel, content);
     console.log(`[web-themes] patched ${rel}`);
 }
+
+// 7. Add UI theme switcher card into Dashboard -> Personalization (Branding)
+{
+    const srcCard = path.join(__dirname, 'components', 'ThemeSwitcherCard.tsx');
+    const dstCard = path.join(webDir, 'src', 'apps', 'dashboard', 'features', 'branding', 'ThemeSwitcherCard.tsx');
+    fs.mkdirSync(path.dirname(dstCard), { recursive: true });
+    fs.copyFileSync(srcCard, dstCard);
+    console.log(`[web-themes] copied ThemeSwitcherCard.tsx -> ${dstCard}`);
+
+    const rel = 'src/apps/dashboard/routes/branding/index.tsx';
+    let content = read(rel);
+    const importLine = "import ThemeSwitcherCard from 'apps/dashboard/features/branding/ThemeSwitcherCard';";
+    if (!content.includes(importLine)) {
+        content = replaceOrFail(
+            content,
+            "import { getBrandingOptionsQuery, QUERY_KEY, useBrandingOptions } from 'apps/dashboard/features/branding/api/useBrandingOptions';",
+            `import { getBrandingOptionsQuery, QUERY_KEY, useBrandingOptions } from 'apps/dashboard/features/branding/api/useBrandingOptions';\n${importLine}`,
+            rel
+        );
+    }
+    if (!content.includes('<ThemeSwitcherCard />')) {
+        content = replaceOrFail(
+            content,
+            `                            <Typography variant='h1'>\n                                {globalize.translate('HeaderBranding')}\n                            </Typography>`,
+            `                            <Typography variant='h1'>\n                                {globalize.translate('HeaderBranding')}\n                            </Typography>\n\n                            <ThemeSwitcherCard />`,
+            rel
+        );
+    }
+    write(rel, content);
+    console.log(`[web-themes] patched ${rel}`);
+}

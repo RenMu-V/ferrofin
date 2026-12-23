@@ -197,10 +197,22 @@ h3 {
 }
 
 .navMenuOption-selected {
+    position: relative;
+    overflow: hidden;
     background: $cyan-soft !important;
     color: $cyan-dark !important;
     font-weight: 600;
-    box-shadow: inset 3px 0 0 $pink-main;
+
+    &::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 20%;
+        bottom: 20%;
+        width: 3px;
+        border-radius: 0 3px 3px 0;
+        background: $pink-main;
+    }
 
     .navMenuOptionIcon {
         color: $cyan-main;
@@ -535,9 +547,21 @@ a[data-role='button'],
         margin: 2px 8px;
 
         &.Mui-selected {
+            position: relative;
+            overflow: hidden;
             background-color: $cyan-soft;
             color: $cyan-dark;
-            box-shadow: inset 3px 0 0 $pink-main;
+
+            &::before {
+                content: '';
+                position: absolute;
+                left: 0;
+                top: 20%;
+                bottom: 20%;
+                width: 3px;
+                border-radius: 0 3px 3px 0;
+                background: $pink-main;
+            }
 
             .MuiListItemIcon-root {
                 color: $cyan-main;
