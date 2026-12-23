@@ -1268,6 +1268,41 @@ fn a_changed_library_or_a_moved_artist_requires_its_refresh(
 /// null`), but never for a missing runtime: `IsMissingMediaInfo` is false
 /// for a book.
 #[test]
+fn local_nfo_skips_remote_on_default_scan_but_allows_explicit_refresh() {
+    let default = MetadataRefreshOptions::default();
+    let with_nfo = FileFacts {
+        local_metadata: Some(LocalMetadataFile {
+            mtime: mtime(),
+            format: LocalMetadataFormat::Nfo,
+        }),
+        ..video()
+    };
+
+    // New item with local NFO: reads NFO, skips remote scraper on default scan.
+    let first_with_nfo = plan(None, &with_nfo, &default);
+    assert!(first_with_nfo.local_metadata);
+    assert!(!first_with_nfo.remote_metadata);
+
+    // New item without local NFO: still runs remote scraper on default scan.
+    let first_without_nfo = plan(None, &video(), &default);
+    assert!(first_without_nfo.remote_metadata);
+
+    // Stored item with local NFO: backfill on default scan does not hit remote.
+    let stored_backfill = plan_with(Some(&current()), &with_nfo, &default, None, true);
+    assert!(!stored_backfill.remote_metadata);
+    assert_eq!(stored_backfill.reason, RefreshReason::Unchanged);
+
+    // Explicit FullRefresh (e.g. manual single-item "Search for missing metadata"
+    // or "Replace all metadata") still allows remote scraper even when NFO exists.
+    let manual = plan(
+        Some(&current()),
+        &with_nfo,
+        &options(FullRefresh, FullRefresh),
+    );
+    assert!(manual.remote_metadata);
+}
+
+#[test]
 fn a_book_probes_when_its_file_changes_never_for_missing_media_info() {
     let opts = MetadataRefreshOptions::default();
     let book = FileFacts {

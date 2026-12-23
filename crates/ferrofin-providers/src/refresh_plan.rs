@@ -534,12 +534,22 @@ pub fn plan_item_refresh(
             .or_else(|| (!is_new && photo_changed(stored, fs)).then_some(RefreshReason::Modified));
         let probe_changed = probe_change.is_some();
         let local_changed = local_metadata_changed(stored, fs);
+        let explicit_remote = options.replace_all_metadata
+            || mode == MetadataRefreshMode::FullRefresh
+            || options.search_result.is_some();
+        let has_local_nfo = matches!(
+            fs.local_metadata,
+            Some(LocalMetadataFile {
+                format: LocalMetadataFormat::Nfo,
+                ..
+            })
+        );
         if reason == RefreshReason::Unchanged {
             reason = if local_changed {
                 RefreshReason::LocalMetadata
             } else if let Some(change) = probe_change {
                 change
-            } else if !stored.is_locked && backfill && at_least_default {
+            } else if !stored.is_locked && backfill && at_least_default && !has_local_nfo {
                 RefreshReason::Backfill
             } else {
                 RefreshReason::Unchanged
@@ -553,7 +563,14 @@ pub fn plan_item_refresh(
         // forced probe) and BEFORE the local readers, so an NFO is never
         // read for a locked item either. Its local images are validated
         // outside this decision (`MetadataService.cs:123-143`).
-        let remote = !stored.is_locked && (run_all || (backfill && at_least_default));
+        //
+        // Prefer local NFO on automatic/default scans so libraries that
+        // already ship `.nfo` sidecars do not redundantly hit remote scrapers,
+        // while still allowing explicit FullRefresh / ReplaceAllMetadata /
+        // Identify requests to invoke remote providers on demand.
+        let remote = !stored.is_locked
+            && (run_all || (backfill && at_least_default))
+            && !(has_local_nfo && !explicit_remote);
         // "If any provider reports a change, always run local ones as
         // well" (`MetadataService.cs:689-693`): the backfill counts as a
         // remote provider reporting a change, so the local readers run

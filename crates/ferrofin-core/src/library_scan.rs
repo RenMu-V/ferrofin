@@ -9302,7 +9302,15 @@ impl LibraryScanner {
         // Best-effort: failures don't abort (they only keep the refresh from
         // being stamped), and NFO-provided values and people take
         // precedence.
-        let remote = if plan.remote_metadata && !locked && !nfo_locked {
+        let explicit_remote_refresh =
+            options.metadata_refresh_mode == MetadataRefreshMode::FullRefresh
+                || options.replace_all_metadata
+                || search.is_some();
+        let remote = if plan.remote_metadata
+            && !locked
+            && !nfo_locked
+            && !(local.found && !explicit_remote_refresh)
+        {
             // Identifying runs the provider the chosen result came from
             // first ("When identifying, run the provider the user picked
             // first so the correct IDs are used", `MetadataService.cs:
@@ -9667,6 +9675,10 @@ impl LibraryScanner {
             }
             _ => rows.streams.as_slice(),
         };
+        let explicit_image_refresh =
+            options.image_refresh_mode == MetadataRefreshMode::FullRefresh
+                || options.replace_all_images
+                || search.is_some();
         let art = ArtworkPass {
             entity: &entity,
             streams,
@@ -9674,6 +9686,7 @@ impl LibraryScanner {
             embedded_images,
             nfo_images: local.remote_images,
             remote: plan.remote_images,
+            prefer_local_images: !explicit_image_refresh,
             // `if (refreshOptions.RemoveOldMetadata &&
             // refreshOptions.ReplaceAllImages) ImageProvider.RemoveImages(item)`
             // (`MetadataService.cs:112-118`), whatever the lock or the modes.
@@ -14928,6 +14941,7 @@ impl LibraryScanner {
             embedded_images,
             nfo_images,
             remote: fetch,
+            prefer_local_images,
             remove_existing,
             dynamic_images,
             stored,
@@ -15013,6 +15027,9 @@ impl LibraryScanner {
         // the `TypeOptions.ImageFetchers` check, and that checkbox list only ever
         // names remote fetchers — gating on it silently dropped all sidecar art.
         let mut images = art_cache.discover_local_images(entity, fetch != ImageFetch::All);
+        let has_local_primary = images
+            .iter()
+            .any(|image| image.image_type == ImageType::Primary);
         // Earlier builds stored an album's and its tracks' covers as shared
         // copies in `album-covers/` (gl-692, gl-1633), a row upstream never
         // stores: validation keeps none of them, so the item takes the image
@@ -15093,12 +15110,21 @@ impl LibraryScanner {
                     }
                     image_files_changed(&local, stored)
                 });
+        let effective_fetch =
+            if prefer_local_images && fetch == ImageFetch::MissingOnly && has_local_primary {
+                ImageFetch::None
+            } else {
+                fetch
+            };
         // The NFO's artwork URLs, before any image provider runs.
         // TODO(parity, open work item — gl-1818): an album's or an artist's
         // are not saved. Un-defer path: save them in the music pass, before
         // `music_images`, keeping an NFO Primary ahead of the copy of a
         // track's cover the closing dynamic image pass gives an album.
-        if !nfo_images.is_empty() && !music::owns_providers(short) {
+        if effective_fetch != ImageFetch::None
+            && !nfo_images.is_empty()
+            && !music::owns_providers(short)
+        {
             let saved = self.save_nfo_images(entity, nfo_images, &mut images);
             cut_short |= cancel.unless_cancelled(Box::pin(saved)).await.is_none();
         }
@@ -15107,7 +15133,7 @@ impl LibraryScanner {
             entity,
             streams,
             policy,
-            fetch,
+            effective_fetch,
             dynamic_images,
             &mut images,
             art_cache,
@@ -21384,6 +21410,11 @@ struct ArtworkPass<'a> {
     /// Whether this refresh runs the remote image providers (and the dynamic
     /// ones), and whether they replace what the item already has.
     remote: ImageFetch,
+    /// Prefer local sidecar artwork during default scans: when a local Primary
+    /// image is already present beside the media, skip remote/plugin fetchers
+    /// rather than scraping secondary types (e.g. Thumb). Explicit FullRefresh
+    /// / ReplaceAllImages / Identify requests set this to `false`.
+    prefer_local_images: bool,
     /// Whether the explicit remove-old-images action applies when no image
     /// provider will run. During acquisition, old artwork stays until a
     /// replacement has been written successfully.
