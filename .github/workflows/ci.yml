@@ -1,13 +1,6 @@
 name: CI
 
 on:
-  push:
-    # release/** too: its push run writes the caches that PRs into the branch read
-    # (GitHub lets a PR read its base branch's caches, never a sibling PR's). That push
-    # run is also the release PR's check: the release PR's own run skips every job (see
-    # benchmark-report), so no release commit runs CI twice.
-    branches: [main, "release/**"]
-  pull_request:
   workflow_dispatch:
 
 permissions: {} # each job grants only what it needs

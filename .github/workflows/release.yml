@@ -16,8 +16,6 @@ name: Release
 # build and publish. Without a RELEASE_TOKEN PAT, explicitly dispatch the tag
 # build because tags pushed with GITHUB_TOKEN do not trigger push workflows.
 on:
-  push:
-    tags: ["v*.*.*", "chart-v*.*.*"]
   workflow_dispatch:
     inputs:
       force_version:

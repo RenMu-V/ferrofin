@@ -3,6 +3,12 @@ name: ferrofin Docker Hub
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/zizmor.yml"
+      - ".github/workflows/adoption.yml"
   workflow_dispatch:
 
 permissions: {}

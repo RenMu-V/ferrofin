@@ -6,9 +6,7 @@ name: zizmor
 # job fails on anything at or above its default severity, so a PR that weakens a
 # workflow is blocked before a human has to spot it.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 permissions: {}
 

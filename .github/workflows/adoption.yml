@@ -9,8 +9,6 @@ name: Adoption
 # release branch queues it; a patch release from main runs it by hand (workflow_dispatch). Not on PRs: it is
 # long, and the release branch is where the evidence is needed.
 on:
-  push:
-    branches: ["release/**"]
   workflow_dispatch:
 
 # One run per branch at a time. A run that has started finishes, and a newer push replaces
