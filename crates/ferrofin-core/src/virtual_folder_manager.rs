@@ -372,6 +372,10 @@ pub struct FerrofinVirtualFolderManager {
     /// the composition root; `None` in unit tests leaves the overrides alone.
     server_configuration:
         Option<Arc<dyn ferrofin_traits::configuration::ServerConfigurationManager>>,
+    /// Cleans up a deleted or renamed library's internal metadata folder
+    /// (`{metadata}/library/{xx}/{id}`) when its `CollectionFolder` row goes.
+    /// Set by the composition root; `None` in unit tests skips disk cleanup.
+    item_data: Option<Arc<crate::item_data_cleanup::ItemDataCleanup>>,
 }
 
 impl std::fmt::Debug for FerrofinVirtualFolderManager {
@@ -420,7 +424,20 @@ impl FerrofinVirtualFolderManager {
             unreadable_shortcuts: Arc::default(),
             snapshot: Arc::default(),
             server_configuration: None,
+            item_data: None,
         }
+    }
+
+    /// Cleans up a deleted or renamed library's internal metadata folders
+    /// (`{metadata}/library/{xx}/{id}`) before its `CollectionFolder` row is
+    /// removed. Called once by the composition root.
+    #[must_use]
+    pub fn with_item_data_cleanup(
+        mut self,
+        cleanup: Arc<crate::item_data_cleanup::ItemDataCleanup>,
+    ) -> Self {
+        self.item_data = Some(cleanup);
+        self
     }
 
     /// Lets a new library location drop the folder content-type overrides at
@@ -1115,6 +1132,9 @@ impl FerrofinVirtualFolderManager {
         }
         for id in &stale {
             self.preserve_legacy_children(*id).await?;
+        }
+        if let Some(item_data) = &self.item_data {
+            item_data.delete_metadata_folders_for_ids(&stale).await;
         }
         persistence.delete_items(&stale).await?;
         if let Ok(mut set) = self.parented.lock() {
@@ -2065,6 +2085,11 @@ impl VirtualFolderManager for FerrofinVirtualFolderManager {
             (&self.persistence, self.collection_folder_id(&folder_path))
         {
             self.preserve_legacy_children(id).await?;
+            if let Some(item_data) = &self.item_data {
+                item_data
+                    .delete_metadata_folders_for_ids(std::slice::from_ref(&id))
+                    .await;
+            }
             persistence.delete_items(std::slice::from_ref(&id)).await?;
         }
         tokio::fs::remove_dir_all(&folder_path)
@@ -2173,6 +2198,11 @@ impl VirtualFolderManager for FerrofinVirtualFolderManager {
             if let Some(id) = kept {
                 self.repath_collection_folder(id, &target).await?;
             } else if let (Some(persistence), Some(id)) = (&self.persistence, vacated) {
+                if let Some(item_data) = &self.item_data {
+                    item_data
+                        .delete_metadata_folders_for_ids(std::slice::from_ref(&id))
+                        .await;
+                }
                 persistence.delete_items(std::slice::from_ref(&id)).await?;
                 if let Ok(mut set) = self.parented.lock() {
                     set.remove(&id);
@@ -2788,6 +2818,64 @@ mod tests {
             preference(&db, &user.id, PreferenceKind::EnabledFolders).await,
             [new_id.hyphenated().to_string()]
         );
+    }
+
+    #[tokio::test]
+    async fn rename_remove_and_orphan_prune_clean_library_metadata_folders() {
+        use ferrofin_traits::system::ServerApplicationPaths as _;
+
+        let (tmp, _db, mgr) = manager_with_store().await;
+        let paths = crate::app_paths::test_paths(tmp.path());
+        let art_root = std::path::PathBuf::from(paths.internal_metadata_path()).join("library");
+        let cleanup = Arc::new(crate::item_data_cleanup::ItemDataCleanup::new(paths));
+        let mgr = mgr.with_item_data_cleanup(cleanup);
+
+        // 1. Rename cleans the old CollectionFolder's metadata folder and empty bucket.
+        let media_a = media_dir(&tmp, "movies");
+        mgr.add_virtual_folder("Movies", None, &opts_with_paths(&[media_a]))
+            .await
+            .expect("add movies");
+        let old_id = mgr
+            .collection_folder_id(&mgr.root.join("Movies"))
+            .expect("old id");
+        let old_dir = ferrofin_db::art::own_art_dir(&art_root, old_id);
+        std::fs::create_dir_all(&old_dir).expect("create old art dir");
+        std::fs::write(old_dir.join("folder.png"), b"old-cover").expect("write old cover");
+
+        mgr.rename_virtual_folder("Movies", "Films")
+            .await
+            .expect("rename");
+        assert!(!old_dir.exists(), "renamed library's old art dir is removed");
+        let bucket = old_dir.parent().expect("bucket");
+        assert!(!bucket.exists(), "empty 2-char bucket is pruned");
+
+        // 2. Remove cleans the deleted library's metadata folder.
+        let films_id = mgr
+            .collection_folder_id(&mgr.root.join("Films"))
+            .expect("films id");
+        let films_dir = ferrofin_db::art::own_art_dir(&art_root, films_id);
+        std::fs::create_dir_all(&films_dir).expect("create films art dir");
+        std::fs::write(films_dir.join("folder.png"), b"films-cover").expect("write films cover");
+
+        mgr.remove_virtual_folder("Films").await.expect("remove");
+        assert!(!films_dir.exists(), "removed library's art dir is removed");
+
+        // 3. Orphan prune cleans stale library metadata folders when directories vanish.
+        let media_b = media_dir(&tmp, "shows");
+        mgr.add_virtual_folder("Shows", None, &opts_with_paths(&[media_b]))
+            .await
+            .expect("add shows");
+        let shows_id = mgr
+            .collection_folder_id(&mgr.root.join("Shows"))
+            .expect("shows id");
+        let shows_dir = ferrofin_db::art::own_art_dir(&art_root, shows_id);
+        std::fs::create_dir_all(&shows_dir).expect("create shows art dir");
+        std::fs::write(shows_dir.join("folder.png"), b"shows-cover").expect("write shows cover");
+
+        std::fs::remove_dir_all(mgr.root.join("Shows")).expect("vanish dir");
+        let pruned = mgr.prune_orphan_collection_folders().await.expect("prune");
+        assert_eq!(pruned, 1);
+        assert!(!shows_dir.exists(), "pruned orphan library's art dir is removed");
     }
 
     /// Under lowercased ids a case-only rename changes neither the library id

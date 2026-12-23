@@ -1459,6 +1459,13 @@ pub async fn build_app_state(
         paths.default_user_views_path(),
     );
     let scan_progress = ferrofin_core::scan_progress::ScanProgressTracker::default();
+    // What a deleted or renamed item/library leaves on disk besides its media —
+    // its metadata folders and extracted data — removed before its rows by the
+    // virtual-folder manager, library manager, and every scan removal alike.
+    // The extracted-data half is bound once its managers exist, below.
+    let item_data_cleanup = Arc::new(ferrofin_core::item_data_cleanup::ItemDataCleanup::new(
+        Arc::clone(&paths),
+    ));
     let virtual_folders_impl = Arc::new(
         ferrofin_core::FerrofinVirtualFolderManager::new(paths.default_user_views_path())
             .with_item_store(Arc::clone(&item_persistence_service))
@@ -1470,7 +1477,8 @@ pub async fn build_app_state(
             .with_user_root(user_root_store.clone())
             .with_scan_progress(scan_progress.clone())
             .with_virtual_paths(virtual_paths.clone())
-            .with_server_configuration(Arc::clone(&config_trait)),
+            .with_server_configuration(Arc::clone(&config_trait))
+            .with_item_data_cleanup(Arc::clone(&item_data_cleanup)),
     );
     let virtual_folders: Arc<dyn ferrofin_traits::library::VirtualFolderManager> =
         virtual_folders_impl.clone();
@@ -1823,14 +1831,6 @@ pub async fn build_app_state(
             .with_users(Arc::clone(&users))
             .with_by_name_store(by_name_store.clone()),
     );
-    // What a deleted item leaves on disk besides its media — its metadata
-    // folders and extracted data — removed before its rows by the library
-    // manager's delete and by every scan removal alike
-    // (`LibraryManager.DeleteItem`). The extracted-data half is bound once
-    // its managers exist, below.
-    let item_data_cleanup = Arc::new(ferrofin_core::item_data_cleanup::ItemDataCleanup::new(
-        Arc::clone(&paths),
-    ));
     // The files Live TV is writing (`Video.IsActiveRecording`): the scan gives
     // each its item but does not probe it, and the notifier does not announce
     // it, until its capture ends.

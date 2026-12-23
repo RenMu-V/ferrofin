@@ -104,26 +104,24 @@ impl ItemDataCleanup {
                     .chain(channel_metadata_folder(&channels, row, id))
             })
             .collect();
-        if folders.is_empty() {
+        remove_metadata_folders(art_root, folders).await;
+    }
+
+    /// Removes each item id's internal artwork/metadata folders under
+    /// `{metadata}/library` (and prunes any 2-character hex bucket that becomes
+    /// empty). Used by virtual-folder operations (rename, remove, orphan prune)
+    /// that delete a `CollectionFolder` row by id.
+    pub(crate) async fn delete_metadata_folders_for_ids(&self, ids: &[Uuid]) {
+        if ids.is_empty() {
             return;
         }
-        let removed = tokio::task::spawn_blocking(move || {
-            for folder in folders {
-                match std::fs::remove_dir_all(&folder) {
-                    Ok(()) => {}
-                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(err) => tracing::warn!(
-                        path = %folder.display(),
-                        %err,
-                        "could not delete a deleted item's metadata folder"
-                    ),
-                }
-            }
-        })
-        .await;
-        if let Err(err) = removed {
-            tracing::error!(%err, "deleting item metadata folders panicked");
-        }
+        let metadata = std::path::PathBuf::from(self.paths.internal_metadata_path());
+        let art_root = metadata.join("library");
+        let folders: Vec<std::path::PathBuf> = ids
+            .iter()
+            .flat_map(|id| crate::item_folders::item_art_folders(&art_root, *id))
+            .collect();
+        remove_metadata_folders(art_root, folders).await;
     }
 
     /// `externalDataManager.DeleteExternalItemFiles` for each row
@@ -247,6 +245,38 @@ fn channel_metadata_folder(
             .join(channel.simple().to_string())
             .join(id.simple().to_string()),
     )
+}
+
+/// Best-effort deletion of each metadata folder in `folders`, pruning any
+/// direct parent bucket under `art_root` that becomes empty.
+async fn remove_metadata_folders(art_root: std::path::PathBuf, folders: Vec<std::path::PathBuf>) {
+    if folders.is_empty() {
+        return;
+    }
+    let removed = tokio::task::spawn_blocking(move || {
+        for folder in folders {
+            match std::fs::remove_dir_all(&folder) {
+                Ok(()) => {
+                    if let Some(parent) = folder.parent()
+                        && parent != art_root.as_path()
+                        && parent.starts_with(&art_root)
+                    {
+                        let _ = std::fs::remove_dir(parent);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => tracing::warn!(
+                    path = %folder.display(),
+                    %err,
+                    "could not delete a deleted item's metadata folder"
+                ),
+            }
+        }
+    })
+    .await;
+    if let Err(err) = removed {
+        tracing::error!(%err, "deleting item metadata folders panicked");
+    }
 }
 
 #[cfg(test)]
