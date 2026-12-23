@@ -37,8 +37,10 @@ RUN git clone --depth 1 --branch "v${JELLYFIN_WEB_VERSION}" \
  && n=0; until npm ci --no-audit --no-fund; do \
       n=$((n+1)); [ "$n" -ge 5 ] && echo "npm ci failed after $n attempts" && exit 1; \
       echo "npm ci failed, retry $n/5 after 15s"; sleep 15; \
-    done \
- && JELLYFIN_VERSION="${JELLYFIN_WEB_VERSION}" npm run build:production
+    done
+COPY web-themes /tmp/web-themes
+RUN node /tmp/web-themes/apply.mjs /web \
+ && JELLYFIN_VERSION="${JELLYFIN_WEB_VERSION}-cyanrose1" npm run build:production
 FROM scratch AS web-build
 COPY --from=web-source /web/dist /dist
 

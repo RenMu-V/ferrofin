@@ -1,0 +1,568 @@
+// Core palette — Porcelain off-white canvas + Cyan / Slate Gray / Rose Pink
+$bg-canvas: #f6f8f9;
+$bg-paper: #ffffff;
+$bg-subtle: #eef2f5;
+$border-hairline: #e2e8ec;
+$border-input: #cfd9e0;
+
+$ink-primary: #1f2933;
+$ink-secondary: #5b6875;
+$ink-muted: #7a8794;
+
+$cyan-main: #1496a8;
+$cyan-dark: #0e7888;
+$cyan-light: #36b5c6;
+$cyan-soft: rgba(20, 150, 168, 0.12);
+$cyan-tint: #e6f5f8;
+
+$pink-main: #e06b92;
+$pink-dark: #c44f77;
+$pink-light: #f29ab7;
+$pink-soft: rgba(224, 107, 146, 0.14);
+$pink-tint: #fcebf1;
+
+$bg-ambient: radial-gradient(circle at 10% -8%, rgba(20, 150, 168, 0.085) 0%, transparent 42%),
+    radial-gradient(circle at 90% -6%, rgba(224, 107, 146, 0.08) 0%, transparent 40%);
+$brand-strip: linear-gradient(90deg, $cyan-main 0%, #7ea6b5 52%, $pink-main 100%);
+$progress-gradient: linear-gradient(90deg, $cyan-main 0%, #4fb8c6 55%, $pink-main 100%);
+
+/* Import the base theme with light porcelain + cyan/gray/pink overrides */
+@use '../_base/theme' with (
+    // Theme options
+    $dark: false,
+    $rounded-person-cards: true,
+
+    // Color palette
+    $background-default: $bg-canvas,
+    $background-defaultImage: $bg-ambient,
+    $background-paper: $bg-paper,
+    $primary-main: $cyan-main,
+    $primary-dark: $cyan-dark,
+    $primary-light: $cyan-light,
+    $primary-hover: rgba(20, 150, 168, 0.14),
+    $primary-contrastText: #ffffff,
+    $secondary-main: $pink-main,
+    $secondary-contrastText: #ffffff,
+    $error-main: #d6456b,
+    $error-dark: #b53154,
+    $error-light: $pink-main,
+    $error-contrastText: #ffffff,
+    $text-primary: $ink-primary,
+    $text-secondary: $ink-secondary,
+    $action-focus: rgba(20, 150, 168, 0.16),
+    $action-hover: rgba(20, 150, 168, 0.08),
+    $divider: rgba(31, 41, 51, 0.1),
+
+    // Components
+    $appBar-defaultBg: $bg-paper,
+    $appBar-transparentBg: rgba(255, 255, 255, 0.84),
+    $appBar-gradient: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(246, 248, 249, 0.9) 100%),
+    $surface-overlay: $bg-paper,
+    $filledInput-bg: $bg-paper,
+    $filledInput-borderColor: $border-input,
+    $card-borderRadius: 0.75rem,
+    $alert-infoFilledBg: $cyan-tint,
+    $alert-infoFilledColor: #124c56,
+    $button-inheritContainedBg: #e9eef2,
+    $button-inheritContainedHoverBg: #dce4ea,
+    $snackbarContent-bg: #26323d,
+    $snackbarContent-color: $bg-canvas
+);
+
+/* Refined light scrollbars */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: #c5d0d8 $bg-subtle;
+}
+
+::-webkit-scrollbar-track {
+    box-shadow: none;
+    background-color: $bg-subtle;
+}
+
+::-webkit-scrollbar-track-piece {
+    background-color: $bg-subtle;
+}
+
+::-webkit-scrollbar-thumb:horizontal,
+::-webkit-scrollbar-thumb:vertical {
+    border-radius: 999px;
+    background: #c1cdd6;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: $cyan-main;
+}
+
+/* Base typography & headings */
+html,
+body {
+    color: $ink-primary;
+}
+
+.sectionTitle,
+.sectionTitleTextButton,
+.itemName,
+h1,
+h2,
+h3 {
+    color: $ink-primary;
+}
+
+.sectionTitleTextButton:hover {
+    color: $cyan-main;
+}
+
+.cardText-first {
+    color: $ink-primary;
+    font-weight: 500;
+}
+
+.cardText-secondary,
+.fieldDescription,
+.listItem .secondary,
+.secondaryText {
+    color: $ink-secondary;
+}
+
+/* Frosted pearl-white top bar (keep video player .osdHeader untouched) */
+.skinHeader:not(.osdHeader) {
+    color: $ink-primary;
+
+    &.skinHeader-withBackground,
+    &.semiTransparent {
+        background: rgba(255, 255, 255, 0.86);
+        backdrop-filter: blur(18px) saturate(145%) !important;
+        -webkit-backdrop-filter: blur(18px) saturate(145%) !important;
+        border-bottom: 1px solid $border-hairline;
+        box-shadow: 0 2px 14px rgba(31, 41, 51, 0.045);
+
+        &::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: $brand-strip;
+            pointer-events: none;
+        }
+    }
+}
+
+.layout-tv .skinHeader:not(.osdHeader) {
+    border-bottom: none;
+    box-shadow: none;
+
+    &::before {
+        display: none;
+    }
+}
+
+/* Header navigation tabs */
+.emby-tab-button {
+    color: $ink-secondary;
+    font-weight: 500;
+    transition: color 0.18s ease;
+}
+
+.emby-tab-button-active {
+    color: $cyan-dark;
+    font-weight: 600;
+}
+
+.emby-tab-button:hover,
+.emby-tab-button.show-focus:focus {
+    color: $pink-main;
+}
+
+/* Crisp white navigation drawer with cyan-mist active pill */
+.mainDrawer,
+.drawer-open {
+    background-color: $bg-paper;
+    border-right: 1px solid $border-hairline;
+    box-shadow: 4px 0 24px rgba(31, 41, 51, 0.06);
+}
+
+.navMenuOption {
+    border-radius: 0.6rem;
+    margin: 0.12rem 0.55rem;
+    color: $ink-primary;
+    transition: background-color 0.16s ease, color 0.16s ease;
+
+    &:hover {
+        background: rgba(20, 150, 168, 0.08);
+        color: $cyan-dark;
+    }
+}
+
+.navMenuOption-selected {
+    background: $cyan-soft !important;
+    color: $cyan-dark !important;
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 $pink-main;
+
+    .navMenuOptionIcon {
+        color: $cyan-main;
+    }
+}
+
+/* Cards: tactile porcelain elevation + soft cyan/pink hover glow */
+.cardScalable {
+    border-radius: var(--jf-card-borderRadius, 0.75rem);
+    box-shadow: 0 2px 10px rgba(31, 41, 51, 0.065), 0 0 0 1px rgba(31, 41, 51, 0.05);
+    transition: transform 0.22s ease, box-shadow 0.22s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .card:hover .cardScalable {
+        transform: translateY(-3px);
+        box-shadow: 0 12px 26px rgba(20, 150, 168, 0.13), 0 4px 12px rgba(224, 107, 146, 0.09);
+    }
+}
+
+.cardBox:not(.visualCardBox) .cardPadder {
+    background-color: $bg-subtle;
+}
+
+.cardPadder .cardImageIcon {
+    color: #9baab7;
+}
+
+/* Keep poster hover overlay buttons crisp on any bright or dark artwork */
+.cardOverlayContainer {
+    background: rgba(26, 36, 46, 0.52);
+    color: #ffffff;
+}
+
+.cardOverlayFab-primary {
+    background-color: rgba(20, 150, 168, 0.92);
+    color: #ffffff;
+
+    &:hover {
+        background-color: $pink-main;
+        color: #ffffff;
+    }
+}
+
+.cardOverlayButton {
+    color: rgba(255, 255, 255, 0.92);
+
+    &:hover {
+        color: $pink-light;
+    }
+}
+
+/* Placeholder card colors — harmonious cyan / pink / slate mineral palette */
+.defaultCardBackground1 {
+    background-color: #1496a8;
+}
+
+.defaultCardBackground2 {
+    background-color: #e06b92;
+}
+
+.defaultCardBackground3 {
+    background-color: #6b7d8e;
+}
+
+.defaultCardBackground4 {
+    background-color: #36b5c6;
+}
+
+.defaultCardBackground5 {
+    background-color: #c986a4;
+}
+
+/* Progress bar — signature Cyan to Rose Pink gradient */
+.itemProgressBar {
+    height: 0.24rem;
+    background: rgba(31, 41, 51, 0.16);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.itemProgressBarForeground {
+    background: $progress-gradient;
+}
+
+/* Corner indicators */
+.countIndicator,
+.fullSyncIndicator,
+.mediaSourceIndicator {
+    background: $cyan-main;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(20, 150, 168, 0.35);
+}
+
+.playedIndicator {
+    background: $pink-main;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(224, 107, 146, 0.38);
+}
+
+/* Favorite & watched icons glow in rose pink */
+.ratingbutton-icon-withrating,
+.playstatebutton-icon-played {
+    color: $pink-main !important;
+}
+
+/* Alpha picker */
+.alphaPickerButton {
+    color: $ink-muted;
+
+    &-selected {
+        background-color: $cyan-main;
+        color: #ffffff;
+        border-radius: 0.4rem;
+    }
+}
+
+/* Detail page & frosted backdrop veil */
+.backgroundContainer.withBackdrop {
+    background: linear-gradient(
+        155deg,
+        rgba(246, 248, 249, 0.9) 0%,
+        rgba(240, 247, 249, 0.92) 48%,
+        rgba(250, 243, 246, 0.93) 100%
+    );
+    opacity: 1;
+}
+
+.detailRibbon {
+    background: rgba(255, 255, 255, 0.8);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    color: $ink-primary;
+    border-top: 1px solid rgba(31, 41, 51, 0.06);
+    border-bottom: 1px solid $border-hairline;
+
+    .layout-tv & {
+        background: none;
+        border: none;
+        color: inherit;
+    }
+}
+
+.detailImageContainer .cardScalable {
+    box-shadow: 0 14px 34px rgba(31, 41, 51, 0.16);
+}
+
+.mediaInfoText {
+    background: $bg-subtle;
+    color: #42515f;
+    border: 1px solid #d7e0e6;
+    border-radius: 0.35rem;
+    padding: 0.12em 0.45em;
+}
+
+.mediaInfoOfficialRating {
+    background: $pink-tint;
+    color: #b43c67;
+    border: 1px solid rgba(224, 107, 146, 0.38);
+    border-radius: 0.35rem;
+}
+
+.detailTableBodyRow-shaded:nth-child(even) {
+    background: $bg-subtle;
+}
+
+/* Surfaces, lists, dialogs & action sheets */
+.paperList,
+.visualCardBox {
+    background-color: $bg-paper;
+    border: 1px solid $border-hairline;
+    box-shadow: 0 2px 10px rgba(31, 41, 51, 0.04);
+}
+
+.dialog,
+.actionSheet {
+    background-color: $bg-paper;
+    border: 1px solid $border-hairline;
+    border-radius: 0.9rem;
+    box-shadow: 0 18px 46px rgba(31, 41, 51, 0.13), 0 4px 14px rgba(20, 150, 168, 0.06);
+}
+
+.formDialogHeader:not(.formDialogHeader-clear),
+.formDialogFooter:not(.formDialogFooter-clear) {
+    background-color: $bg-canvas;
+    border-color: $border-hairline;
+}
+
+.formDialogHeader:not(.formDialogHeader-clear) {
+    border-bottom: 1px solid $border-hairline;
+}
+
+.formDialogFooter:not(.formDialogFooter-clear) {
+    border-top: 1px solid $border-hairline;
+}
+
+.collapseContent {
+    background-color: $bg-paper;
+    border: 1px solid $border-hairline;
+    border-radius: 0.65rem;
+}
+
+/* Buttons & form inputs (including plugin configuration pages) */
+.emby-button {
+    border-radius: 0.55rem;
+}
+
+.button-submit {
+    background: $cyan-main;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(20, 150, 168, 0.24);
+
+    &:hover {
+        background: $cyan-dark;
+        box-shadow: 0 4px 12px rgba(14, 120, 136, 0.3);
+    }
+}
+
+a[data-role='button'],
+.fab,
+.raised {
+    background: #e9eef2;
+    color: $ink-primary;
+
+    &:hover {
+        background: #dce4ea;
+    }
+}
+
+.button-delete {
+    background: #d6456b;
+    color: #ffffff;
+
+    &:hover {
+        background: #b53154;
+    }
+}
+
+.emby-input,
+.emby-textarea,
+.emby-select-withcolor {
+    background: $bg-paper;
+    border-color: $border-input;
+    border-width: 1.5px;
+    border-radius: 0.55rem;
+    color: $ink-primary;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
+
+    &:focus {
+        border-color: $cyan-main !important;
+        box-shadow: 0 0 0 3px rgba(20, 150, 168, 0.15);
+    }
+}
+
+.emby-select-withcolor > option {
+    background: $bg-paper;
+    color: $ink-primary;
+}
+
+.inputLabelFocused,
+.selectLabelFocused,
+.textareaLabelFocused {
+    color: $cyan-dark;
+}
+
+.emby-checkbox:checked + span + .checkboxOutline {
+    border-color: $cyan-main;
+    background-color: $cyan-main;
+}
+
+.emby-checkbox:focus + span + .checkboxOutline {
+    border-color: $pink-main;
+}
+
+.infoBanner {
+    background: $cyan-tint;
+    color: #124c56;
+    border-left: 3px solid $cyan-main;
+    border-radius: 0.55rem;
+}
+
+/* Now-playing footer bar */
+.appfooter,
+.playlistSectionButton {
+    background: rgba(255, 255, 255, 0.9);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    color: $ink-primary;
+    border-top: 1px solid $border-hairline;
+}
+
+/* Live TV guide */
+.channelPrograms,
+.guide-channelHeaderCell,
+.programCell {
+    border-color: $border-hairline;
+}
+
+.programCell-active {
+    background: $cyan-tint !important;
+}
+
+/* Harmonized MUI Dashboard & React modern views */
+[data-theme='cyanrose'] {
+    .MuiAppBar-root {
+        background: rgba(255, 255, 255, 0.88);
+        backdrop-filter: blur(18px) saturate(145%);
+        -webkit-backdrop-filter: blur(18px) saturate(145%);
+        color: $ink-primary;
+        border-bottom: 1px solid $border-hairline;
+        box-shadow: 0 2px 14px rgba(31, 41, 51, 0.045);
+
+        &::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: $brand-strip;
+            pointer-events: none;
+        }
+    }
+
+    .MuiDrawer-paper {
+        background-color: $bg-paper;
+        border-right: 1px solid $border-hairline;
+    }
+
+    .MuiDrawer-paper .MuiListItemButton-root {
+        border-radius: 0.6rem;
+        margin: 2px 8px;
+
+        &.Mui-selected {
+            background-color: $cyan-soft;
+            color: $cyan-dark;
+            box-shadow: inset 3px 0 0 $pink-main;
+
+            .MuiListItemIcon-root {
+                color: $cyan-main;
+            }
+        }
+    }
+
+    .MuiCard-root,
+    .MuiPaper-outlined {
+        border: 1px solid $border-hairline;
+        border-radius: 0.75rem;
+        box-shadow: 0 2px 10px rgba(31, 41, 51, 0.04);
+    }
+
+    .MuiButton-containedPrimary {
+        border-radius: 0.55rem;
+        box-shadow: 0 2px 8px rgba(20, 150, 168, 0.24);
+    }
+
+    .MuiChip-colorSecondary {
+        background-color: $pink-tint;
+        color: $pink-dark;
+    }
+
+    .MuiLinearProgress-bar {
+        background: $progress-gradient;
+    }
+}

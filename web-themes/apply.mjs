@@ -1,0 +1,135 @@
+#!/usr/bin/env node
+/**
+ * Applies Ferrofin's custom Web UI themes onto a cloned jellyfin-web tree
+ * prior to `npm run build:production`.
+ *
+ * Usage: node web-themes/apply.mjs <jellyfin-web-dir>
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const webDir = process.argv[2];
+
+if (!webDir) {
+    console.error('Usage: node apply.mjs <jellyfin-web-dir>');
+    process.exit(1);
+}
+
+const THEME_ID = 'cyanrose';
+const THEME_ENTRY = {
+    name: '青灰粉 · 浅白 (Cyan Rose)',
+    id: THEME_ID,
+    color: '#f6f8f9',
+    default: true
+};
+
+function read(relPath) {
+    return fs.readFileSync(path.join(webDir, relPath), 'utf8').replace(/\r\n/g, '\n');
+}
+
+function write(relPath, content) {
+    fs.writeFileSync(path.join(webDir, relPath), content, 'utf8');
+}
+
+function replaceOrFail(content, search, replacement, label) {
+    if (!content.includes(search)) {
+        throw new Error(`Expected anchor not found in ${label}: ${JSON.stringify(search)}`);
+    }
+    return content.replace(search, replacement);
+}
+
+// 1. Copy theme source directory into src/themes/<id>
+const srcThemeDir = path.join(__dirname, THEME_ID);
+const dstThemeDir = path.join(webDir, 'src', 'themes', THEME_ID);
+fs.cpSync(srcThemeDir, dstThemeDir, { recursive: true });
+console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
+
+// 2. Extend MUI ColorSchemeOverrides in src/themes/styles.d.ts
+{
+    const rel = 'src/themes/styles.d.ts';
+    let content = read(rel);
+    if (!content.includes(`${THEME_ID}: true;`)) {
+        content = replaceOrFail(
+            content,
+            '        blueradiance: true;',
+            `        blueradiance: true;\n        ${THEME_ID}: true;`,
+            rel
+        );
+        write(rel, content);
+    }
+    console.log(`[web-themes] patched ${rel}`);
+}
+
+// 3. Register theme in src/themes/index.ts
+{
+    const rel = 'src/themes/index.ts';
+    let content = read(rel);
+    if (!content.includes(`import ${THEME_ID} from './${THEME_ID}';`)) {
+        content = replaceOrFail(
+            content,
+            "import blueradiance from './blueradiance';",
+            `import blueradiance from './blueradiance';\nimport ${THEME_ID} from './${THEME_ID}';`,
+            rel
+        );
+    }
+    if (!content.includes(`        ${THEME_ID},`)) {
+        content = replaceOrFail(
+            content,
+            '        blueradiance,',
+            `        blueradiance,\n        ${THEME_ID},`,
+            rel
+        );
+    }
+    write(rel, content);
+    console.log(`[web-themes] patched ${rel}`);
+}
+
+// 4. Register theme as default in src/config.json (keeping dark & all built-in themes)
+{
+    const rel = 'src/config.json';
+    const cfg = JSON.parse(read(rel));
+    if (!Array.isArray(cfg.themes)) {
+        throw new Error(`${rel} missing themes array`);
+    }
+    const existing = cfg.themes
+        .filter((t) => t.id !== THEME_ID)
+        .map((t) => {
+            const copy = { ...t };
+            delete copy.default;
+            return copy;
+        });
+    cfg.themes = [THEME_ENTRY, ...existing];
+    write(rel, `${JSON.stringify(cfg, null, 2)}\n`);
+    console.log(`[web-themes] patched ${rel} (${cfg.themes.length} themes, default=${THEME_ID})`);
+}
+
+// 5. Update initial synchronous fallback theme in src/scripts/settings/webSettings.js
+{
+    const rel = 'src/scripts/settings/webSettings.js';
+    let content = read(rel);
+    const oldBlock = `const baseDefaultTheme = {\n    'name': 'Dark',\n    'id': 'dark',\n    'default': true\n};`;
+    const newBlock = `const baseDefaultTheme = {\n    'name': '${THEME_ENTRY.name}',\n    'id': '${THEME_ID}',\n    'color': '${THEME_ENTRY.color}',\n    'default': true\n};`;
+    if (!content.includes(`'id': '${THEME_ID}'`)) {
+        content = replaceOrFail(content, oldBlock, newBlock, rel);
+        write(rel, content);
+    }
+    console.log(`[web-themes] patched ${rel}`);
+}
+
+// 6. Set light porcelain pre-paint background & theme-color in src/index.html
+{
+    const rel = 'src/index.html';
+    let content = read(rel);
+    content = content.replace(
+        '<meta id="themeColor" name="theme-color" content="#202020">',
+        `<meta id="themeColor" name="theme-color" content="${THEME_ENTRY.color}">`
+    );
+    content = content.replace(
+        'background-color: #101010;\n            color: rgba(255, 255, 255, 0.7);',
+        'background-color: #f6f8f9;\n            color: #5b6875;'
+    );
+    write(rel, content);
+    console.log(`[web-themes] patched ${rel}`);
+}
