@@ -2845,7 +2845,10 @@ mod tests {
         mgr.rename_virtual_folder("Movies", "Films")
             .await
             .expect("rename");
-        assert!(!old_dir.exists(), "renamed library's old art dir is removed");
+        assert!(
+            !old_dir.exists(),
+            "renamed library's old art dir is removed"
+        );
         let bucket = old_dir.parent().expect("bucket");
         assert!(!bucket.exists(), "empty 2-char bucket is pruned");
 
@@ -2875,7 +2878,10 @@ mod tests {
         std::fs::remove_dir_all(mgr.root.join("Shows")).expect("vanish dir");
         let pruned = mgr.prune_orphan_collection_folders().await.expect("prune");
         assert_eq!(pruned, 1);
-        assert!(!shows_dir.exists(), "pruned orphan library's art dir is removed");
+        assert!(
+            !shows_dir.exists(),
+            "pruned orphan library's art dir is removed"
+        );
     }
 
     /// Under lowercased ids a case-only rename changes neither the library id
