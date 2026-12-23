@@ -3871,7 +3871,29 @@ mod tests {
             .expect("no user");
         assert!(unowned[0].supports_direct_stream && unowned[0].supports_transcoding);
 
-        // A default policy grants both, so both come back true.
+        // A default policy leaves transcoding/remuxing disabled.
+        let default_denied = mgr
+            .get_playback_media_sources(channel, user_id, false, false)
+            .await
+            .expect("default denied");
+        assert!(
+            !default_denied[0].supports_direct_stream,
+            "default EnablePlaybackRemuxing is false"
+        );
+        assert!(
+            !default_denied[0].supports_transcoding,
+            "default EnableVideoPlaybackTranscoding is false"
+        );
+
+        // Grant both and both come back true.
+        for kind in [
+            PermissionKind::EnablePlaybackRemuxing,
+            PermissionKind::EnableVideoPlaybackTranscoding,
+        ] {
+            crate::user_entity_ext::set_permission(&db, &user.id, kind, true)
+                .await
+                .expect("grant");
+        }
         let granted = mgr
             .get_playback_media_sources(channel, user_id, false, false)
             .await

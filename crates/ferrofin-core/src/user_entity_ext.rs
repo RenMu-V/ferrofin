@@ -38,17 +38,17 @@ const DEFAULT_PERMISSIONS: &[(PermissionKind, bool)] = &[
     (PermissionKind::EnableAllFolders, true),
     (PermissionKind::EnableContentDeletion, false),
     (PermissionKind::EnableContentDownloading, true),
-    (PermissionKind::EnableMediaConversion, true),
+    (PermissionKind::EnableMediaConversion, false),
     (PermissionKind::EnableMediaPlayback, true),
-    (PermissionKind::EnablePlaybackRemuxing, true),
+    (PermissionKind::EnablePlaybackRemuxing, false),
     (PermissionKind::EnablePublicSharing, true),
     (PermissionKind::EnableRemoteAccess, true),
-    (PermissionKind::EnableSyncTranscoding, true),
-    (PermissionKind::EnableAudioPlaybackTranscoding, true),
+    (PermissionKind::EnableSyncTranscoding, false),
+    (PermissionKind::EnableAudioPlaybackTranscoding, false),
     (PermissionKind::EnableLiveTvAccess, true),
     (PermissionKind::EnableLiveTvManagement, false),
     (PermissionKind::EnableSharedDeviceControl, true),
-    (PermissionKind::EnableVideoPlaybackTranscoding, true),
+    (PermissionKind::EnableVideoPlaybackTranscoding, false),
     (PermissionKind::ForceRemoteSourceTranscoding, false),
     (PermissionKind::EnableRemoteControlOfOtherUsers, false),
     (PermissionKind::EnableCollectionManagement, false),
@@ -499,6 +499,19 @@ mod tests {
                 .await
                 .expect("has perm")
         );
+        for kind in [
+            PermissionKind::EnableAudioPlaybackTranscoding,
+            PermissionKind::EnableVideoPlaybackTranscoding,
+            PermissionKind::EnablePlaybackRemuxing,
+            PermissionKind::EnableSyncTranscoding,
+            PermissionKind::EnableMediaConversion,
+        ] {
+            assert!(
+                !has_permission(db.pool(), &guid_to_db(id), kind)
+                    .await
+                    .expect("has perm")
+            );
+        }
     }
 
     #[tokio::test]

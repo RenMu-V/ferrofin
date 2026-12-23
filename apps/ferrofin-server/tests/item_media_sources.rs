@@ -402,6 +402,32 @@ async fn item_media_sources_follow_the_users_playback_policy() {
         None,
     )
     .await;
+    // Freshly created users default to transcoding and remuxing disabled.
+    assert_eq!(user["Policy"]["EnableVideoPlaybackTranscoding"], false);
+    assert_eq!(user["Policy"]["EnablePlaybackRemuxing"], false);
+
+    // Grant transcoding/remuxing on admin while leaving viewer disabled.
+    let (_, admin_user) = call(
+        &f.router,
+        "GET",
+        &format!("/Users/{}", f.admin_id),
+        Some(&f.admin),
+        None,
+    )
+    .await;
+    let mut admin_policy = admin_user["Policy"].clone();
+    admin_policy["EnableVideoPlaybackTranscoding"] = json!(true);
+    admin_policy["EnablePlaybackRemuxing"] = json!(true);
+    let (status, body) = call(
+        &f.router,
+        "POST",
+        &format!("/Users/{}/Policy", f.admin_id),
+        Some(&f.admin),
+        Some(admin_policy),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+
     let mut policy = user["Policy"].clone();
     policy["EnableVideoPlaybackTranscoding"] = json!(false);
     policy["EnablePlaybackRemuxing"] = json!(false);

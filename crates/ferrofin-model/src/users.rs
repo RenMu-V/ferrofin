@@ -364,12 +364,7 @@ pub(crate) fn constructor_policy() -> UserPolicy {
         enable_live_tv_management: true,
         enable_live_tv_access: true,
         enable_media_playback: true,
-        enable_audio_playback_transcoding: true,
-        enable_video_playback_transcoding: true,
-        enable_playback_remuxing: true,
         enable_content_downloading: true,
-        enable_sync_transcoding: true,
-        enable_media_conversion: true,
         enable_all_devices: true,
         enable_all_channels: true,
         enable_all_folders: true,
@@ -419,6 +414,13 @@ mod tests {
         let omitted: super::UserPolicy = serde_json::from_str("{}").unwrap();
         assert_eq!(omitted, super::constructor_policy());
         assert!(omitted.enable_all_devices && omitted.enable_media_playback);
+        assert!(
+            !omitted.enable_audio_playback_transcoding
+                && !omitted.enable_video_playback_transcoding
+                && !omitted.enable_playback_remuxing
+                && !omitted.enable_sync_transcoding
+                && !omitted.enable_media_conversion
+        );
         assert_eq!(omitted.login_attempts_before_lockout, -1);
         assert_eq!(
             omitted.sync_play_access,

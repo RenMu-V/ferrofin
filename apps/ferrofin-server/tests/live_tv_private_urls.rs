@@ -231,11 +231,18 @@ async fn fixture() -> Fixture {
     })
     .await;
     let admin = Caller::sign_in(&client, &base, "admin", ADMIN_PASSWORD).await;
-    admin
+    let created_viewer = admin
         .post(
             "/Users/New",
             &json!({ "Name": "viewer", "Password": VIEWER_PASSWORD }),
         )
+        .await;
+    let viewer_json: Value = serde_json::from_str(&created_viewer).expect("created viewer");
+    let viewer_id = viewer_json["Id"].as_str().expect("viewer id");
+    let mut viewer_policy = viewer_json["Policy"].clone();
+    viewer_policy["EnablePlaybackRemuxing"] = json!(true);
+    admin
+        .post(&format!("/Users/{viewer_id}/Policy"), &viewer_policy)
         .await;
     admin
         .post(
