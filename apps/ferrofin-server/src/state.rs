@@ -3159,11 +3159,14 @@ pub async fn build_app_state(
             Arc::clone(&library),
             Arc::clone(&config_trait),
         )));
-        task_manager.register(Arc::new(ferrofin_core::IdleStrmProbeTask::new(
-            db.clone(),
-            Arc::clone(&sessions),
-            Arc::clone(&library),
-        )));
+        task_manager.register(Arc::new(
+            ferrofin_core::IdleStrmProbeTask::new(
+                db.clone(),
+                Arc::clone(&sessions),
+                Arc::clone(&library),
+            )
+            .with_scanner(Arc::clone(&library_scanner)),
+        ));
     }
     let tv_series: Arc<dyn ferrofin_traits::tv::TvSeriesManager> =
         Arc::new(FerrofinTvSeriesManager::new(

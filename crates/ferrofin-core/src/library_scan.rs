@@ -1722,6 +1722,154 @@ fn spawn_probe(
     }))
 }
 
+/// Warms a local cloud/FUSE file by reading its head (512 KiB) and tail (1 MiB)
+/// concurrently across two blocking threads so both faststart and tail-moov
+/// containers populate the mount's local cache in parallel before `ffprobe`.
+async fn prewarm_local_media_file(target: &str, threads: usize) {
+    if threads < 2 {
+        return;
+    }
+    const HEAD_BYTES: usize = 512 * 1024;
+    const TAIL_BYTES: usize = 1024 * 1024;
+
+    fn read_file_slice(path: std::path::PathBuf, offset: u64, len: usize) {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut file) = std::fs::File::open(path) else {
+            return;
+        };
+        if offset > 0 && file.seek(SeekFrom::Start(offset)).is_err() {
+            return;
+        }
+        let mut remaining = len;
+        let mut buf = [0_u8; 64 * 1024];
+        while remaining > 0 {
+            let want = remaining.min(buf.len());
+            match file.read(&mut buf[..want]) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => remaining -= n,
+            }
+        }
+    }
+
+    let path = std::path::PathBuf::from(target);
+    let Ok(meta) = tokio::fs::metadata(&path).await else {
+        return;
+    };
+    let size = meta.len();
+    if size <= TAIL_BYTES as u64 {
+        return;
+    }
+
+    let head_path = path.clone();
+    let tail_offset = size.saturating_sub(TAIL_BYTES as u64);
+    let head = tokio::task::spawn_blocking(move || read_file_slice(head_path, 0, HEAD_BYTES));
+    let tail = tokio::task::spawn_blocking(move || read_file_slice(path, tail_offset, TAIL_BYTES));
+    let _ = tokio::join!(head, tail);
+}
+
+impl LibraryScanner {
+    /// Probes a single `.strm` item directly (bypassing the serial scan queue
+    /// and fanout budget) so [`crate::IdleStrmProbeTask`] can probe multiple
+    /// items concurrently when the server is idle.
+    ///
+    /// Updates only media streams, runtime, dimensions, container, chapters,
+    /// attachments and canonical `ShortcutPath` — leaving NFO metadata and
+    /// artwork untouched.
+    ///
+    /// # Errors
+    ///
+    /// Propagates database read/write errors; probe or target-IO failures are
+    /// logged and return `Ok(false)`.
+    pub async fn probe_strm_item(
+        &self,
+        item_id: Uuid,
+        path: &str,
+        prewarm_threads: usize,
+    ) -> Result<bool, ServiceError> {
+        let (Some(encoder), Some(items)) = (&self.media_encoder, &self.item_repository) else {
+            return Ok(false);
+        };
+        let Some(mut entity) = items.retrieve_item(item_id).await? else {
+            return Ok(false);
+        };
+        let Some(mut request) = probe_request(&entity) else {
+            return Ok(false);
+        };
+        let Some(target) = shortcut::read_target(path, &self.strm_local_roots, true).await else {
+            return Ok(false);
+        };
+        let protocol = ferrofin_model::media_info::path_protocol(&target);
+        request.media_source.protocol = protocol;
+        request.media_source.path = Some(target.clone());
+
+        if protocol == ferrofin_model::media_info::MediaProtocol::File {
+            prewarm_local_media_file(&target, prewarm_threads).await;
+        }
+
+        let run = crate::scan_metrics::ProbeRun::start();
+        let mut probed = match encoder.get_media_info_full(&request).await {
+            Ok(probed) => {
+                run.finish(crate::scan_metrics::ProbeResult::Ok);
+                probed
+            }
+            Err(err) => {
+                run.finish(crate::scan_metrics::ProbeResult::Failed);
+                let redacted = ferrofin_util::source_url::redact_url(&target);
+                tracing::warn!(error = %err, path = %redacted, "idle .strm probe failed");
+                return Ok(false);
+            }
+        };
+
+        if let Some(seam) = self.external_probe_seam(None)
+            && let Some(external) = seam.for_item(item_id, &entity, request.media_is_audio)
+        {
+            match external {
+                ExternalProbe::Audio {
+                    resolvers,
+                    path,
+                    internal_metadata_path,
+                } => off_runtime(|| {
+                    let track = resolvers.target_for(&path, internal_metadata_path);
+                    add_external_lyrics(&resolvers, &track, &mut probed);
+                }),
+                ExternalProbe::Video { resolvers, target } => {
+                    let externals = resolvers.external_streams(&target, 0).await;
+                    if !externals.is_empty() {
+                        let embedded = std::mem::take(&mut probed.media_source.media_streams);
+                        probed.media_source.media_streams =
+                            ExternalStreamResolvers::merge_with_embedded(externals, embedded);
+                    }
+                }
+            }
+        }
+
+        if let Some(data) = crate::item_data::merge_data_fields(
+            entity.data.as_deref(),
+            &[
+                ("IsShortcut", Some(serde_json::json!(true))),
+                ("ShortcutPath", Some(serde_json::json!(target))),
+            ],
+        ) {
+            entity.data = Some(data);
+        }
+
+        let rows = Self::apply_probe(
+            &mut entity,
+            Some(&probed),
+            request.media_is_audio,
+            FetcherPolicy::default(),
+        );
+        self.persistence.save_item(&entity).await?;
+        self.persist_probe_rows(item_id, &rows, None).await?;
+        if !rows.chapters.is_empty()
+            && let Some(repo) = &self.chapters
+        {
+            repo.save_chapters(item_id, &rows.chapters).await?;
+        }
+        Ok(!rows.streams.is_empty())
+    }
+}
+
 /// `AudioFileProber.AddExternalLyrics`: every lyric sidecar of the track is
 /// recorded in [`MediaInfo::lyric_files`], and the first one is appended as a
 /// `Lyric` stream numbered after the probe's last stream.

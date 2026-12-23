@@ -1,15 +1,15 @@
 //! Idle background `.strm` media-info prober.
 //!
 //! Library scans intentionally index `.strm` items with NFO and local artwork
-//! first without running `ffprobe` over slow cloud/FUSE mounts. Once a scan
-//! finishes and the server is idle (no active playback, no library scan
-//! running), [`IdleStrmProbeTask`] gently probes unprobed `.strm` items one at
-//! a time using a probe-only refresh (`ValidationOnly` + no image refresh +
-//! `enable_remote_content_probe: true`) so streams, resolution and duration are
-//! cached in SQLite ahead of playback without re-scraping metadata or tripping
-//! cloud storage rate limits.
+//! first without running `ffprobe` over cloud/FUSE mounts. Once a scan finishes
+//! and the server is idle (no active playback, no library scan running),
+//! [`IdleStrmProbeTask`] runs a bounded worker pool (default 4 concurrent items
+//! × 2 threads per item = 8 concurrent requests, leaving 2 slots headroom under
+//! 115 Cloud's 10-connection limit) to warm and probe uncached `.strm` items
+//! into SQLite without re-scraping metadata or artwork.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,13 +20,18 @@ use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::library::{LibraryManager, ScanTarget};
 use ferrofin_traits::providers::{MetadataRefreshMode, MetadataRefreshOptions};
 use ferrofin_traits::session::SessionManager;
+use futures_util::future::join_all;
+use uuid::Uuid;
 
 use crate::db_error::db_err;
+use crate::library_scan::LibraryScanner;
 
 use super::{ScheduledTask, TaskProgress, interval_hours};
 
-const DEFAULT_GRACE_SECS: u64 = 15;
-const DEFAULT_DELAY_MS: u64 = 2_000;
+const DEFAULT_GRACE_SECS: u64 = 5;
+const DEFAULT_DELAY_MS: u64 = 200;
+const DEFAULT_CONCURRENCY: usize = 4;
+const DEFAULT_THREADS_PER_ITEM: usize = 2;
 const DEFAULT_MAX_BUSY_WAIT_SECS: u64 = 300;
 const DEFAULT_BUSY_POLL_SECS: u64 = 10;
 const FAILED_RETRY_COOLDOWN: Duration = Duration::from_secs(24 * 3600);
@@ -38,12 +43,23 @@ fn env_u64(key: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-/// Probes uncached `.strm` video/audio items in the background when the server
-/// has no active playback and no running library scan.
+fn env_usize(key: &str, default: usize, min: usize, max: usize) -> usize {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(default)
+        .clamp(min, max)
+}
+
+/// Probes uncached `.strm` video/audio items in parallel when the server has
+/// no active playback and no running library scan.
 pub struct IdleStrmProbeTask {
     db: Database,
     sessions: Arc<dyn SessionManager>,
     library: Arc<dyn LibraryManager>,
+    scanner: Option<Arc<LibraryScanner>>,
+    concurrency: usize,
+    threads_per_item: usize,
     grace: Duration,
     between_probes: Duration,
     max_busy_wait: Duration,
@@ -55,7 +71,8 @@ impl IdleStrmProbeTask {
     /// Stable task key for scheduling and API lookups.
     pub const KEY: &str = "IdleStrmProbeTask";
 
-    /// Builds the idle `.strm` probe task with environment-tunable pacing.
+    /// Builds the idle `.strm` probe task with environment-tunable concurrency
+    /// and pacing (defaults: 4 concurrent items × 2 threads/item = 8 streams).
     #[must_use]
     pub fn new(
         db: Database,
@@ -66,6 +83,14 @@ impl IdleStrmProbeTask {
             db,
             sessions,
             library,
+            scanner: None,
+            concurrency: env_usize("FERROFIN_IDLE_PROBE_CONCURRENCY", DEFAULT_CONCURRENCY, 1, 8),
+            threads_per_item: env_usize(
+                "FERROFIN_IDLE_PROBE_THREADS_PER_ITEM",
+                DEFAULT_THREADS_PER_ITEM,
+                1,
+                4,
+            ),
             grace: Duration::from_secs(env_u64(
                 "FERROFIN_IDLE_PROBE_GRACE_SECS",
                 DEFAULT_GRACE_SECS,
@@ -78,6 +103,15 @@ impl IdleStrmProbeTask {
             busy_poll: Duration::from_secs(DEFAULT_BUSY_POLL_SECS),
             failed_recently: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Attaches the concrete [`LibraryScanner`] so workers can run concurrent
+    /// head+tail prewarm and `ffprobe` directly without serializing behind the
+    /// scan queue.
+    #[must_use]
+    pub fn with_scanner(mut self, scanner: Arc<LibraryScanner>) -> Self {
+        self.scanner = Some(scanner);
+        self
     }
 
     /// Overrides timings for deterministic tests.
@@ -120,7 +154,9 @@ impl IdleStrmProbeTask {
             .failed_recently
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        failed.retain(|_, failed_at| now.saturating_duration_since(*failed_at) < FAILED_RETRY_COOLDOWN);
+        failed.retain(|_, failed_at| {
+            now.saturating_duration_since(*failed_at) < FAILED_RETRY_COOLDOWN
+        });
         Ok(rows
             .into_iter()
             .filter(|(_, path)| !failed.contains_key(path))
@@ -151,14 +187,17 @@ impl IdleStrmProbeTask {
         &self,
         progress: &TaskProgress,
         remaining: usize,
+        busy_logged: &AtomicBool,
     ) -> Result<IdleWait, ServiceError> {
         if self.is_idle().await? {
             return Ok(IdleWait::Ready);
         }
-        tracing::info!(
-            remaining,
-            "pausing idle .strm probe: playback or library scan is active"
-        );
+        if !busy_logged.swap(true, Ordering::AcqRel) {
+            tracing::info!(
+                remaining,
+                "pausing idle .strm probe: playback or library scan is active"
+            );
+        }
         let started = Instant::now();
         loop {
             if progress.stop_requested() {
@@ -181,10 +220,32 @@ impl IdleStrmProbeTask {
                 return Ok(IdleWait::Cancelled);
             }
             if self.is_idle().await? {
-                tracing::info!(remaining, "resuming idle .strm probe: server is idle");
+                if busy_logged.swap(false, Ordering::AcqRel) {
+                    tracing::info!(remaining, "resuming idle .strm probe: server is idle");
+                }
                 return Ok(IdleWait::Ready);
             }
         }
+    }
+
+    async fn probe_one(&self, item_id: &str, path: &str) -> Result<bool, ServiceError> {
+        if let Some(scanner) = &self.scanner
+            && let Ok(uuid) = Uuid::parse_str(item_id)
+        {
+            return scanner
+                .probe_strm_item(uuid, path, self.threads_per_item)
+                .await;
+        }
+        let probe_options = MetadataRefreshOptions {
+            metadata_refresh_mode: MetadataRefreshMode::ValidationOnly,
+            image_refresh_mode: MetadataRefreshMode::None,
+            enable_remote_content_probe: true,
+            ..MetadataRefreshOptions::default()
+        };
+        self.library
+            .run_refresh_scan(ScanTarget::Items(vec![path.to_owned()]), &probe_options)
+            .await?;
+        self.has_cached_streams(item_id).await
     }
 
     fn record_failed(&self, path: String) {
@@ -219,7 +280,7 @@ impl ScheduledTask for IdleStrmProbeTask {
     }
 
     fn description(&self) -> &str {
-        "扫库完成且无播放、无扫库空闲时，使用 ffprobe 低速后台探测未缓存流信息的 .strm 影片并写入数据库，加速后续起播。"
+        "扫库完成且无播放、无扫库空闲时，以 4 并发 × 单条双线程预热并调用 ffprobe 缓存未探测 .strm 影片的流信息（峰值 8 路，为 115 留 2 路冗余）。"
     }
 
     fn category(&self) -> &str {
@@ -254,9 +315,6 @@ impl ScheduledTask for IdleStrmProbeTask {
         let total = candidates.len();
         progress.report(0.0);
 
-        // Give newly finished scans or startup boot a brief settle window so
-        // posters/UI requests land before background ffprobe starts. Manual
-        // Dashboard runs (`api`) begin immediately once idle.
         if progress.trigger() != "api"
             && !self.grace.is_zero()
             && progress
@@ -269,90 +327,145 @@ impl ScheduledTask for IdleStrmProbeTask {
             return Ok(());
         }
 
-        let probe_options = MetadataRefreshOptions {
-            metadata_refresh_mode: MetadataRefreshMode::ValidationOnly,
-            image_refresh_mode: MetadataRefreshMode::None,
-            enable_remote_content_probe: true,
-            ..MetadataRefreshOptions::default()
-        };
+        let worker_count = self.concurrency.min(total).max(1);
+        tracing::info!(
+            total,
+            concurrency = worker_count,
+            threads_per_item = self.threads_per_item,
+            "starting idle .strm probe pass"
+        );
 
-        let mut probed = 0_usize;
-        let mut skipped = 0_usize;
-        let mut failed = 0_usize;
+        let cursor = AtomicUsize::new(0);
+        let completed = AtomicUsize::new(0);
+        let probed = AtomicUsize::new(0);
+        let skipped = AtomicUsize::new(0);
+        let failed = AtomicUsize::new(0);
+        let yielded = AtomicBool::new(false);
+        let cancelled = AtomicBool::new(false);
+        let busy_logged = AtomicBool::new(false);
 
-        for (index, (item_id, path)) in candidates.into_iter().enumerate() {
-            if progress.stop_requested() {
-                progress.stopped();
-                return Ok(());
-            }
-
-            let remaining = total.saturating_sub(index);
-            match self.wait_until_idle(progress, remaining).await? {
-                IdleWait::Ready => {}
-                IdleWait::Cancelled => {
-                    progress.stopped();
-                    return Ok(());
-                }
-                IdleWait::Yield => {
-                    tracing::info!(
-                        probed,
-                        skipped,
-                        failed,
-                        remaining,
-                        "yielding idle .strm probe: server stayed busy"
-                    );
-                    return Ok(());
-                }
-            }
-
-            if self.has_cached_streams(&item_id).await? {
-                skipped += 1;
-            } else {
-                let run = progress
-                    .cancel_token()
-                    .unless_cancelled(
-                        self.library
-                            .run_refresh_scan(ScanTarget::Items(vec![path.clone()]), &probe_options),
-                    )
-                    .await;
-                match run {
-                    None => {
-                        progress.stopped();
-                        return Ok(());
+        let workers = (0..worker_count).map(|_| {
+            let candidates = &candidates;
+            let cursor = &cursor;
+            let completed = &completed;
+            let probed = &probed;
+            let skipped = &skipped;
+            let failed = &failed;
+            let yielded = &yielded;
+            let cancelled = &cancelled;
+            let busy_logged = &busy_logged;
+            async move {
+                loop {
+                    if progress.stop_requested() {
+                        cancelled.store(true, Ordering::Release);
+                        break;
                     }
-                    Some(Ok(_)) => {
-                        if self.has_cached_streams(&item_id).await? {
-                            probed += 1;
-                        } else {
-                            self.record_failed(path);
-                            failed += 1;
+                    if yielded.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let done_so_far = completed.load(Ordering::Acquire);
+                    let remaining = total.saturating_sub(done_so_far);
+                    match self.wait_until_idle(progress, remaining, busy_logged).await {
+                        Ok(IdleWait::Ready) => {}
+                        Ok(IdleWait::Cancelled) => {
+                            cancelled.store(true, Ordering::Release);
+                            break;
+                        }
+                        Ok(IdleWait::Yield) => {
+                            yielded.store(true, Ordering::Release);
+                            break;
+                        }
+                        Err(err) => {
+                            tracing::warn!(%err, "idle check failed; yielding .strm probe");
+                            yielded.store(true, Ordering::Release);
+                            break;
                         }
                     }
-                    Some(Err(err)) => {
-                        tracing::warn!(%err, item_id, "idle .strm probe failed for item");
-                        self.record_failed(path);
-                        failed += 1;
+
+                    let index = cursor.fetch_add(1, Ordering::AcqRel);
+                    if index >= total {
+                        break;
+                    }
+                    let (item_id, path) = &candidates[index];
+
+                    if self.has_cached_streams(item_id).await.unwrap_or(false) {
+                        skipped.fetch_add(1, Ordering::Relaxed);
+                    } else {
+                        let run = progress
+                            .cancel_token()
+                            .unless_cancelled(self.probe_one(item_id, path))
+                            .await;
+                        match run {
+                            None => {
+                                cancelled.store(true, Ordering::Release);
+                                break;
+                            }
+                            Some(Ok(true)) => {
+                                probed.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Some(Ok(false)) => {
+                                self.record_failed(path.clone());
+                                failed.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Some(Err(err)) => {
+                                tracing::warn!(%err, item_id, "idle .strm probe failed for item");
+                                self.record_failed(path.clone());
+                                failed.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
+                    }
+
+                    let finished = completed.fetch_add(1, Ordering::AcqRel) + 1;
+                    let tenths =
+                        u32::try_from(finished.saturating_mul(1000) / total).unwrap_or(1000);
+                    progress.report(f64::from(tenths.min(1000)) / 10.0);
+
+                    if finished < total
+                        && !self.between_probes.is_zero()
+                        && progress
+                            .cancel_token()
+                            .unless_cancelled(tokio::time::sleep(self.between_probes))
+                            .await
+                            .is_none()
+                    {
+                        cancelled.store(true, Ordering::Release);
+                        break;
                     }
                 }
             }
+        });
 
-            let tenths = u32::try_from((index + 1).saturating_mul(1000) / total).unwrap_or(1000);
-            progress.report(f64::from(tenths.min(1000)) / 10.0);
+        join_all(workers).await;
 
-            if index + 1 < total
-                && !self.between_probes.is_zero()
-                && progress
-                    .cancel_token()
-                    .unless_cancelled(tokio::time::sleep(self.between_probes))
-                    .await
-                    .is_none()
-            {
-                progress.stopped();
-                return Ok(());
-            }
+        let probed = probed.load(Ordering::Relaxed);
+        let skipped = skipped.load(Ordering::Relaxed);
+        let failed = failed.load(Ordering::Relaxed);
+
+        if cancelled.load(Ordering::Acquire) || progress.stop_requested() {
+            progress.stopped();
+            return Ok(());
+        }
+        if yielded.load(Ordering::Acquire) {
+            let remaining = total.saturating_sub(completed.load(Ordering::Acquire));
+            tracing::info!(
+                probed,
+                skipped,
+                failed,
+                remaining,
+                "yielding idle .strm probe: server stayed busy"
+            );
+            return Ok(());
         }
 
-        tracing::info!(probed, skipped, failed, total, "idle .strm probe finished");
+        tracing::info!(
+            probed,
+            skipped,
+            failed,
+            total,
+            concurrency = worker_count,
+            threads_per_item = self.threads_per_item,
+            "idle .strm probe finished"
+        );
         progress.report(100.0);
         Ok(())
     }
@@ -597,13 +710,20 @@ mod tests {
             Duration::from_millis(30),
             Duration::from_millis(10),
         );
+        assert_eq!(playing_task.concurrency, DEFAULT_CONCURRENCY);
+        assert_eq!(playing_task.threads_per_item, DEFAULT_THREADS_PER_ITEM);
+
         let candidates = playing_task.unprobed_strm_items().await.unwrap();
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].1, "/lib/a.strm");
 
         let progress = TaskProgress::default();
+        let busy_logged = AtomicBool::new(false);
         assert_eq!(
-            playing_task.wait_until_idle(&progress, 1).await.unwrap(),
+            playing_task
+                .wait_until_idle(&progress, 1, &busy_logged)
+                .await
+                .unwrap(),
             IdleWait::Yield
         );
 
@@ -618,8 +738,12 @@ mod tests {
             Duration::from_millis(30),
             Duration::from_millis(10),
         );
+        let busy_logged2 = AtomicBool::new(false);
         assert_eq!(
-            scanning_task.wait_until_idle(&progress, 1).await.unwrap(),
+            scanning_task
+                .wait_until_idle(&progress, 1, &busy_logged2)
+                .await
+                .unwrap(),
             IdleWait::Yield
         );
     }
