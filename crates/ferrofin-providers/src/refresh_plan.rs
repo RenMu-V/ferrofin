@@ -555,7 +555,10 @@ pub fn plan_item_refresh(
                 RefreshReason::Unchanged
             };
         }
-        let probe = fs.probe != ProbeKind::None && (run_all || probe_changed);
+        let probe = fs.probe != ProbeKind::None
+            && (run_all
+                || probe_changed
+                || (options.enable_remote_content_probe && fs.is_shortcut));
         // `CanRefreshMetadata` (`ProviderManager.cs:588-592`): a locked
         // item runs local and forced providers only — and of those,
         // `RefreshWithProviders` returns on `item.IsLocked`

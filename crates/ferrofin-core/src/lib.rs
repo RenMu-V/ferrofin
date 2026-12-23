@@ -336,6 +336,7 @@ pub use plugin_manager::{
     FerrofinPluginManager, PluginConfigPage, RegisteredPlugin, merge_plugin_registrations,
 };
 pub use quick_connect_manager::FerrofinQuickConnect;
+pub use scheduled_tasks::idle_strm_probe::IdleStrmProbeTask;
 pub use scheduled_tasks::{FerrofinTaskManager, RefreshLibraryTask, ScheduledTask, TaskProgress};
 pub use search_manager::FerrofinSearchManager;
 pub use server_discovery::{ServerDiscovery, ServerDiscoveryError};

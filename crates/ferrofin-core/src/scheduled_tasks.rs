@@ -40,6 +40,7 @@ use tracing::Instrument as _;
 
 pub mod application;
 pub mod channels;
+pub mod idle_strm_probe;
 pub mod library;
 pub mod live_tv;
 pub mod maintenance;
@@ -1164,6 +1165,12 @@ impl FerrofinTaskManager {
         self.queue_with_trigger(key, "api", None)
     }
 
+    /// Starts the named task in the background with `trigger` if it is
+    /// registered and currently idle; silently does nothing if missing or busy.
+    pub fn queue_if_idle(&self, key: &str, trigger: &'static str) {
+        let _ = self.queue_with_trigger(key, trigger, None);
+    }
+
     /// `LibraryManager.QueueLibraryScan`: queues the "Scan Media Library"
     /// task for a library change, which starts it now or, while it runs,
     /// once that run ends. The run scans what the library changes asked for
@@ -1892,6 +1899,7 @@ pub(crate) const LIBRARY_CHANGE_TRIGGER: &str = "library_change";
 /// button (which starts the task by that key) drives it.
 pub struct RefreshLibraryTask {
     library: Arc<dyn ferrofin_traits::library::LibraryManager>,
+    on_complete: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl RefreshLibraryTask {
@@ -1901,7 +1909,18 @@ impl RefreshLibraryTask {
     /// Builds the task over the library-manager seam it scans through.
     #[must_use]
     pub fn new(library: Arc<dyn ferrofin_traits::library::LibraryManager>) -> Self {
-        Self { library }
+        Self {
+            library,
+            on_complete: None,
+        }
+    }
+
+    /// Invokes `callback` once a scan finishes cleanly (e.g. to kick off idle
+    /// `.strm` media probing after NFO and local artwork have been indexed).
+    #[must_use]
+    pub fn with_on_complete(mut self, callback: impl Fn() + Send + Sync + 'static) -> Self {
+        self.on_complete = Some(Arc::new(callback));
+        self
     }
 }
 
@@ -1978,6 +1997,8 @@ impl ScheduledTask for RefreshLibraryTask {
         // aborts this run first and records it Aborted.
         if finished != Some(true) {
             progress.stopped();
+        } else if let Some(on_complete) = &self.on_complete {
+            on_complete();
         }
         Ok(())
     }

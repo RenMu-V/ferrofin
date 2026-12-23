@@ -2214,9 +2214,12 @@ pub async fn build_app_state(
     // Core task names, descriptions and categories are shown in the request's
     // UI culture, else the live server `UICulture`.
     task_manager.set_localization_manager(Arc::clone(&localization));
-    task_manager.register(Arc::new(ferrofin_core::RefreshLibraryTask::new(
-        Arc::clone(&library),
-    )));
+    let tasks_after_scan = task_manager.clone();
+    task_manager.register(Arc::new(
+        ferrofin_core::RefreshLibraryTask::new(Arc::clone(&library)).with_on_complete(move || {
+            tasks_after_scan.queue_if_idle(ferrofin_core::IdleStrmProbeTask::KEY, "post_scan");
+        }),
+    ));
     // The curated, compiled-in extensions (Intro Skipper, …). Their descriptors
     // feed the plugin manager below (so they appear in `/Plugins`); their tasks
     // are registered once `media_segments` exists, and the `task_manager` is
@@ -3155,6 +3158,11 @@ pub async fn build_app_state(
             Arc::clone(&sessions),
             Arc::clone(&library),
             Arc::clone(&config_trait),
+        )));
+        task_manager.register(Arc::new(ferrofin_core::IdleStrmProbeTask::new(
+            db.clone(),
+            Arc::clone(&sessions),
+            Arc::clone(&library),
         )));
     }
     let tv_series: Arc<dyn ferrofin_traits::tv::TvSeriesManager> =

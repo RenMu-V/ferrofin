@@ -282,10 +282,21 @@ async fn scan_records_local_target_without_probing_and_remote_probe_verifies_und
     );
     assert_eq!(h.stream_count("Local (2020)").await, 0);
 
-    // On-demand playback probe (`EnableRemoteContentProbe`) canonicalizes and
-    // probes the real file once present under the explicit media root.
+    // Probe-only idle refresh (`ValidationOnly` + no images + `EnableRemoteContentProbe`)
+    // canonicalizes and probes the real file once present under the explicit media root.
     std::fs::write(&target, b"media").unwrap();
-    h.full_refresh("Local (2020)", true).await;
+    h.scanner
+        .scan_paths_with(
+            &[h.strm("Local (2020)")],
+            &MetadataRefreshOptions {
+                metadata_refresh_mode: MetadataRefreshMode::ValidationOnly,
+                image_refresh_mode: MetadataRefreshMode::None,
+                enable_remote_content_probe: true,
+                ..MetadataRefreshOptions::default()
+            },
+        )
+        .await
+        .unwrap();
 
     let data = h.data("Local (2020)").await;
     assert_eq!(data["IsShortcut"], true);
