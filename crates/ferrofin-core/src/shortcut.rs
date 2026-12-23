@@ -21,9 +21,46 @@ pub(crate) fn is_strm(path: &str) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("strm"))
 }
 
+/// Media file extensions a local `.strm` target may point to.
+const LOCAL_MEDIA_EXTENSIONS: [&str; 31] = [
+    "3g2", "3gp", "asf", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts",
+    "ogv", "ts", "vob", "webm", "wmv", "aac", "ac3", "aiff", "alac", "ape", "flac", "m4a", "mka",
+    "mp3", "ogg", "opus", "wav", "wma",
+];
+
 /// `ProbeProvider.NormalizeStrmLine`: tabs and line breaks removed, then trimmed.
 fn normalize_line(line: &str) -> String {
     line.replace(['\t', '\r', '\n'], "").trim().to_owned()
+}
+
+fn first_usable_line(contents: &str) -> Option<String> {
+    contents
+        .split(['\r', '\n'])
+        .map(normalize_line)
+        .find(|line| !line.trim().is_empty() && !line.starts_with('#'))
+}
+
+fn has_local_media_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|ext| LOCAL_MEDIA_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
+fn clean_absolute_path(path: &Path) -> Option<std::path::PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let mut out = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::Prefix(prefix) => out.push(prefix.as_os_str()),
+            std::path::Component::RootDir => out.push(component.as_os_str()),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => return None,
+            std::path::Component::Normal(part) => out.push(part),
+        }
+    }
+    Some(out)
 }
 
 /// The target a `.strm`'s text names: its first line that is not blank or a
@@ -32,10 +69,7 @@ fn normalize_line(line: &str) -> String {
 /// (`Ignoring invalid or non-remote .strm path`).
 #[must_use]
 pub(crate) fn remote_target(contents: &str) -> Option<String> {
-    let line = contents
-        .split(['\r', '\n'])
-        .map(normalize_line)
-        .find(|line| !line.trim().is_empty() && !line.starts_with('#'))?;
+    let line = first_usable_line(contents)?;
     let remote = reqwest::Url::parse(&line)
         .is_ok_and(|url| REMOTE_SCHEMES.contains(&url.scheme().to_ascii_lowercase().as_str()));
     if !remote {
@@ -51,24 +85,46 @@ pub(crate) fn remote_target(contents: &str) -> Option<String> {
 
 #[must_use]
 pub(crate) fn local_target(contents: &str, roots: &[std::path::PathBuf]) -> Option<String> {
-    let line = contents
-        .split(['\r', '\n'])
-        .map(normalize_line)
-        .find(|line| !line.trim().is_empty() && !line.starts_with('#'))?;
+    let line = first_usable_line(contents)?;
     validate_local_target(&line, roots)
+}
+
+/// Validates a local `.strm` target lexically without touching the filesystem
+/// (no `stat`/`readlink`/`canonicalize` against FUSE/cloud mounts). Playback
+/// and on-demand probes still run [`validate_local_target`] before opening the
+/// target file.
+#[must_use]
+pub(crate) fn validate_local_target_lexical(
+    target: &str,
+    roots: &[std::path::PathBuf],
+) -> Option<String> {
+    if roots.is_empty() {
+        return None;
+    }
+    let clean = clean_absolute_path(Path::new(target))?;
+    if !has_local_media_extension(&clean) {
+        return None;
+    }
+    roots
+        .iter()
+        .filter_map(|root| clean_absolute_path(root))
+        .any(|root| clean.starts_with(&root))
+        .then(|| clean.to_string_lossy().into_owned())
+}
+
+#[must_use]
+pub(crate) fn local_target_lexical(contents: &str, roots: &[std::path::PathBuf]) -> Option<String> {
+    let line = first_usable_line(contents)?;
+    validate_local_target_lexical(&line, roots)
 }
 
 #[must_use]
 pub(crate) fn validate_local_target(target: &str, roots: &[std::path::PathBuf]) -> Option<String> {
+    if roots.is_empty() {
+        return None;
+    }
     let path = Path::new(target);
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    if ![
-        "3g2", "3gp", "asf", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg",
-        "mts", "ogv", "ts", "vob", "webm", "wmv", "aac", "ac3", "aiff", "alac", "ape", "flac",
-        "m4a", "mka", "mp3", "ogg", "opus", "wav", "wma",
-    ]
-    .contains(&extension.as_str())
-    {
+    if !has_local_media_extension(path) {
         return None;
     }
     let canonical = path.canonicalize().ok()?;
@@ -86,7 +142,7 @@ pub(crate) fn validate_local_target(target: &str, roots: &[std::path::PathBuf]) 
 
 #[must_use]
 pub(crate) fn target(contents: &str, roots: &[std::path::PathBuf]) -> Option<String> {
-    remote_target(contents).or_else(|| local_target(contents, roots))
+    local_target(contents, roots).or_else(|| remote_target(contents))
 }
 
 /// Reads an approved local target, or a remote target when probing allows it.
@@ -95,9 +151,27 @@ pub(crate) async fn read_target(
     roots: &[std::path::PathBuf],
     allow_remote: bool,
 ) -> Option<String> {
+    read_target_for_scan(path, roots, allow_remote, true).await
+}
+
+/// Reads a `.strm` target during library scanning. When `verify_local` is
+/// `false`, local paths are validated lexically against `roots` so scanning a
+/// library of cloud-mount `.strm` shortcuts never blocks on FUSE syscalls.
+pub(crate) async fn read_target_for_scan(
+    path: &str,
+    roots: &[std::path::PathBuf],
+    allow_remote: bool,
+    verify_local: bool,
+) -> Option<String> {
     match tokio::fs::read_to_string(path).await {
-        Ok(contents) if allow_remote => target(&contents, roots),
-        Ok(contents) => local_target(&contents, roots),
+        Ok(contents) => {
+            let local = if verify_local {
+                local_target(&contents, roots)
+            } else {
+                local_target_lexical(&contents, roots)
+            };
+            local.or_else(|| allow_remote.then(|| remote_target(&contents)).flatten())
+        }
         Err(error) => {
             tracing::warn!(%error, path, "cannot read .strm file");
             None
@@ -176,5 +250,18 @@ mod tests {
         assert!(local_target("/etc/passwd", &roots).is_none());
         assert!(local_target(&format!("{}\n", secrets.display()), &roots).is_none());
         assert!(local_target(&format!("{}\n", media.display()), &[]).is_none());
+    }
+
+    #[test]
+    fn lexical_local_target_validates_without_touching_disk() {
+        let roots = vec![std::path::PathBuf::from("/mnt/cloud/115")];
+        assert_eq!(
+            local_target_lexical("/mnt/cloud/115/movies/sample.mp4\n", &roots).as_deref(),
+            Some("/mnt/cloud/115/movies/sample.mp4")
+        );
+        assert!(local_target_lexical("/mnt/cloud/115/../etc/passwd.mp4", &roots).is_none());
+        assert!(local_target_lexical("/mnt/cloud/115/readme.txt", &roots).is_none());
+        assert!(local_target_lexical("/etc/other/sample.mp4", &roots).is_none());
+        assert!(local_target_lexical("/mnt/cloud/115/movies/sample.mp4", &[]).is_none());
     }
 }

@@ -1028,12 +1028,45 @@ impl FerrofinMediaSourceManager {
         apply_local_shortcut(&mut source, item, local_roots);
         source
     }
+
+    /// Builds a static source for list/DTO rendering without hitting FUSE/disk
+    /// (`canonicalize`) on local `.strm` shortcuts. Playback routes always use
+    /// [`Self::static_source_with_roots`] for full canonical root verification.
+    pub(crate) fn static_source_with_roots_lexical(
+        item: &BaseItemEntity,
+        streams: Vec<MediaStream>,
+        attachments: Vec<MediaAttachment>,
+        local_roots: &[std::path::PathBuf],
+    ) -> MediaSourceInfo {
+        let mut source = Self::static_source(item, streams, attachments);
+        apply_local_shortcut_with(
+            &mut source,
+            item,
+            local_roots,
+            crate::shortcut::validate_local_target_lexical,
+        );
+        source
+    }
 }
 
 pub(crate) fn apply_local_shortcut(
     source: &mut MediaSourceInfo,
     item: &BaseItemEntity,
     local_roots: &[std::path::PathBuf],
+) {
+    apply_local_shortcut_with(
+        source,
+        item,
+        local_roots,
+        crate::shortcut::validate_local_target,
+    );
+}
+
+fn apply_local_shortcut_with(
+    source: &mut MediaSourceInfo,
+    item: &BaseItemEntity,
+    local_roots: &[std::path::PathBuf],
+    validate: fn(&str, &[std::path::PathBuf]) -> Option<String>,
 ) {
     if !item.path.as_deref().is_some_and(crate::shortcut::is_strm) {
         return;
@@ -1045,7 +1078,7 @@ pub(crate) fn apply_local_shortcut(
     let Some(target) = crate::item_data::read_data_string(&data, "ShortcutPath") else {
         return;
     };
-    if let Some(target) = crate::shortcut::validate_local_target(&target, local_roots) {
+    if let Some(target) = validate(&target, local_roots) {
         source.path = Some(target.clone());
         source.protocol = MediaProtocol::File;
         source.is_remote = false;

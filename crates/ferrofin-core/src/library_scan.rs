@@ -1923,11 +1923,14 @@ impl<'a> ProbePipeline<'a> {
             if self.eligible.get(index).copied().flatten().is_none() {
                 continue;
             }
+            if !remote {
+                self.eligible[index] = None;
+                continue;
+            }
             let contents = std::fs::read_to_string(path).ok();
-            let target = contents.as_deref().and_then(|contents| {
-                shortcut::local_target(contents, local_roots)
-                    .or_else(|| remote.then(|| shortcut::remote_target(contents)).flatten())
-            });
+            let target = contents
+                .as_deref()
+                .and_then(|contents| shortcut::target(contents, local_roots));
             match target {
                 Some(target) => {
                     self.shortcuts.insert(index, target);
@@ -2607,17 +2610,17 @@ impl<'a> ScanRun<'a> {
     }
 }
 
-/// Reports the item walk's progress — 0–96 % by items done over items
-/// planned — whenever its whole percent moves, so a large library costs at
-/// most 96 reports.
-fn report_items(run: &ScanRun<'_>, scanned: usize, total: usize, reported: &mut u32) {
+/// Reports the item walk's progress — 0–96 % in 0.1 % steps by items done
+/// over items planned — whenever the tenth-percent moves, so large libraries
+/// update smoothly without flooding the progress sink.
+fn report_items(run: &ScanRun<'_>, scanned: usize, total: usize, reported_tenths: &mut u32) {
     if run.progress.is_none() || total == 0 {
         return;
     }
-    let percent = u32::try_from(scanned.saturating_mul(96) / total).unwrap_or(96);
-    if percent != *reported {
-        *reported = percent;
-        run.report(f64::from(percent));
+    let tenths = u32::try_from(scanned.saturating_mul(960) / total).unwrap_or(960);
+    if tenths != *reported_tenths {
+        *reported_tenths = tenths;
+        run.report(f64::from(tenths) / 10.0);
     }
 }
 
@@ -9170,7 +9173,13 @@ impl LibraryScanner {
         {
             state.art_cache.album_gains.entry(album).or_insert(gain);
         }
-        Self::apply_shortcut(&mut entity, plan.probe, &self.strm_local_roots).await;
+        Self::apply_shortcut(
+            &mut entity,
+            plan.probe,
+            options.enable_remote_content_probe,
+            &self.strm_local_roots,
+        )
+        .await;
         // "Identify → Apply" (`POST /Items/RemoteSearch/Apply`): the chosen
         // result rides on the options of the items the refresh covers.
         // `ApplySearchResult` (`MetadataService.cs:272-293`) hands a season or
@@ -12494,6 +12503,7 @@ impl LibraryScanner {
     async fn apply_shortcut(
         entity: &mut BaseItemEntity,
         probing: bool,
+        verify_local: bool,
         local_roots: &[std::path::PathBuf],
     ) {
         let Some(path) = entity
@@ -12506,7 +12516,9 @@ impl LibraryScanner {
             return;
         };
         let mut fields = vec![("IsShortcut", Some(serde_json::json!(true)))];
-        if let Some(target) = shortcut::read_target(&path, local_roots, probing).await {
+        if let Some(target) =
+            shortcut::read_target_for_scan(&path, local_roots, probing, verify_local).await
+        {
             fields.push(("ShortcutPath", Some(serde_json::json!(target))));
         }
         if let Some(data) = crate::item_data::merge_data_fields(entity.data.as_deref(), &fields) {

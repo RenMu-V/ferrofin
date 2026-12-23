@@ -2601,7 +2601,7 @@ impl FerrofinDtoService {
             let mut sources = prefetched.versions.media_sources(item, |row| {
                 let id = row_id(row);
                 let pinned = own_pinned || id != item_id;
-                crate::media_source_manager::FerrofinMediaSourceManager::static_source_with_roots(
+                crate::media_source_manager::FerrofinMediaSourceManager::static_source_with_roots_lexical(
                     row,
                     take_or_clone(streams, &id, pinned).unwrap_or_default(),
                     take_or_clone(attachments, &id, pinned).unwrap_or_default(),

@@ -259,17 +259,33 @@ impl Harness {
 const REMOTE: &str = "# the movie\n\nhttp://origin.example/stream/movie.mp4\n";
 
 #[tokio::test(flavor = "multi_thread")]
-async fn scan_probes_a_local_target_only_under_an_explicit_media_root() {
+async fn scan_records_local_target_without_probing_and_remote_probe_verifies_under_root() {
     let media = tempfile::tempdir().unwrap();
     let target = media.path().join("Movie.mp4");
-    std::fs::write(&target, b"media").unwrap();
     let h = harness_with_roots(
         &[("Local (2020)", &format!("{}\n", target.display()))],
         &[media.path().to_path_buf()],
     )
     .await;
 
+    // Normal library scan records the approved local target lexically without
+    // touching the target file (so cloud/FUSE mounts are not blocked or probed).
     h.scanner.scan_all().await.unwrap();
+
+    let data = h.data("Local (2020)").await;
+    assert_eq!(data["IsShortcut"], true);
+    assert_eq!(data["ShortcutPath"], target.to_string_lossy().as_ref());
+    assert!(
+        h.probed().is_empty(),
+        "normal scan must not probe .strm local targets: {:?}",
+        h.probed()
+    );
+    assert_eq!(h.stream_count("Local (2020)").await, 0);
+
+    // On-demand playback probe (`EnableRemoteContentProbe`) canonicalizes and
+    // probes the real file once present under the explicit media root.
+    std::fs::write(&target, b"media").unwrap();
+    h.full_refresh("Local (2020)", true).await;
 
     let data = h.data("Local (2020)").await;
     assert_eq!(data["IsShortcut"], true);

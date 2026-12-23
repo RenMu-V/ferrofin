@@ -164,3 +164,20 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
     write(rel, content);
     console.log(`[web-themes] patched ${rel}`);
 }
+
+// 8. Always render crisp percentage beside task progress bars (including library scan)
+{
+    const srcTaskProgress = path.join(__dirname, 'components', 'TaskProgress.tsx');
+    const dstTaskProgress = path.join(
+        webDir,
+        'src',
+        'apps',
+        'dashboard',
+        'features',
+        'tasks',
+        'components',
+        'TaskProgress.tsx'
+    );
+    fs.copyFileSync(srcTaskProgress, dstTaskProgress);
+    console.log(`[web-themes] copied TaskProgress.tsx -> ${dstTaskProgress}`);
+}
