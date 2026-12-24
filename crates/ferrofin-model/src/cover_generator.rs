@@ -3,7 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-use uuid::Uuid;
 
 /// Metadata for one of the 16 built-in cover styles (`1`..=`16`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -81,10 +80,10 @@ pub struct CoverGenerateRequestDto {
     pub seed: Option<u64>,
     /// Recently previewed item IDs to avoid repeating when shuffling.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub exclude_item_ids: Vec<Uuid>,
+    pub exclude_item_ids: Vec<String>,
     /// Optional pinned item IDs (e.g. from the approved preview) to reuse first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pin_item_ids: Vec<Uuid>,
+    pub pin_item_ids: Vec<String>,
 }
 
 impl Default for CoverGenerateRequestDto {
@@ -134,7 +133,7 @@ pub struct CoverGenerateResultDto {
     pub seed: u64,
     /// Exact item IDs whose artwork was staged for this render.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sampled_item_ids: Vec<Uuid>,
+    pub sampled_item_ids: Vec<String>,
     /// Number of candidate items with artwork found in this library sample pool.
     #[serde(default)]
     pub pool_count: usize,

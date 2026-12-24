@@ -430,13 +430,23 @@ impl FerrofinCoverGenerator {
             .await
             .map_err(|err| ServiceError::backend(format!("creating media dir: {err}")))?;
 
+        let pin_ids: Vec<Uuid> = req
+            .pin_item_ids
+            .iter()
+            .filter_map(|s| Uuid::parse_str(s).ok())
+            .collect();
+        let exclude_ids: Vec<Uuid> = req
+            .exclude_item_ids
+            .iter()
+            .filter_map(|s| Uuid::parse_str(s).ok())
+            .collect();
         let sample_plan = SamplePlan {
             library_id,
             prefer_poster,
             target_count,
             seed,
-            pin_ids: &req.pin_item_ids,
-            exclude_ids: &req.exclude_item_ids,
+            pin_ids: &pin_ids,
+            exclude_ids: &exclude_ids,
         };
         let (staged_ids, pool_count) = self.stage_library_artwork(&sample_plan, &media_dir).await?;
         let source_count = staged_ids.len();
@@ -535,7 +545,7 @@ impl FerrofinCoverGenerator {
             animated,
             applied: apply,
             seed,
-            sampled_item_ids: staged_ids,
+            sampled_item_ids: staged_ids.into_iter().map(|id| id.to_string()).collect(),
             pool_count,
         })
     }
