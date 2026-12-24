@@ -288,9 +288,10 @@ impl FerrofinCoverGenerator {
         providers: Arc<dyn ProviderManager>,
         cache_dir: &Path,
     ) -> Self {
-        let root = std::env::var_os("FERROFIN_COVERGEN_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/usr/share/ferrofin/covergen"));
+        let root = std::env::var_os("FERROFIN_COVERGEN_DIR").map_or_else(
+            || PathBuf::from("/usr/share/ferrofin/covergen"),
+            PathBuf::from,
+        );
         let script_path = root.join("render.py");
         let fonts_dir = root.join("fonts");
         let cache_fonts_dir = cache_dir.join("cover-fonts");
@@ -429,12 +430,7 @@ impl FerrofinCoverGenerator {
             .filter(|s| !s.is_empty())
             .unwrap_or(&library_name)
             .to_owned();
-        let title_en = req
-            .title_en
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or_default()
-            .to_owned();
+        let title_en = req.title_en.as_deref().map_or("", str::trim).to_owned();
 
         let job_json = json!({
             "mode": if apply { "generate" } else { "preview" },
