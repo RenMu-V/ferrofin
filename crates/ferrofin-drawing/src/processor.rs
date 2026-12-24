@@ -95,9 +95,13 @@ fn is_animated_webp_file(path: &str) -> bool {
         || buf.windows(4).any(|chunk| chunk == b"ANIM")
 }
 
-/// Async wrapper that skips `spawn_blocking` for non-WebP MIME types.
-async fn is_animated_webp(path: &str, mime_type: &str) -> bool {
-    if !mime_type.eq_ignore_ascii_case(WEBP_MIME_TYPE) {
+/// Returns `true` when the original image should be served untouched without
+/// resizing (GIFs always, and animated WebP when resize options are requested).
+async fn pass_through_animated(path: &str, mime_type: &str, default_options: bool) -> bool {
+    if mime_type.eq_ignore_ascii_case(GIF_MIME_TYPE) {
+        return true;
+    }
+    if default_options || !mime_type.eq_ignore_ascii_case(WEBP_MIME_TYPE) {
         return false;
     }
     let probe = path.to_owned();
@@ -646,17 +650,14 @@ impl<F: FileMeta + 'static> ImageProcessorTrait for ImageProcessor<F> {
         });
         // Original file is gif, animated WebP, or doesn't exist. Either way the
         // original is served untouched so multi-frame covers keep moving.
-        let (original_exists, cached) = if mime_type.eq_ignore_ascii_case(GIF_MIME_TYPE)
-            || (!default_options && is_animated_webp(&original_image_path, &mime_type).await)
-        {
-            (false, None)
-        } else {
-            self.stat_original_and_cache(
+        let (original_exists, cached) = self
+            .stat_unless_animated(
                 &original_image_path,
+                &mime_type,
+                default_options,
                 cache_file_path.as_ref().and_then(|path| path.as_ref().ok()),
             )
-            .await?
-        };
+            .await?;
         if !original_exists {
             return Ok(ProcessedImage {
                 path: original_image_path,
@@ -748,6 +749,21 @@ impl<F: FileMeta + 'static> ImageProcessor<F> {
         tokio::task::spawn_blocking(move || call(&meta))
             .await
             .map_err(ServiceError::backend_source)
+    }
+
+    /// Stats the original/cache unless the image is an animated GIF or WebP
+    /// that must pass through untouched.
+    async fn stat_unless_animated(
+        &self,
+        original: &str,
+        mime_type: &str,
+        default_options: bool,
+        cache: Option<&String>,
+    ) -> Result<(bool, Option<DateTime<Utc>>), ServiceError> {
+        if pass_through_animated(original, mime_type, default_options).await {
+            return Ok((false, None));
+        }
+        self.stat_original_and_cache(original, cache).await
     }
 
     /// `File.Exists(original)`, and when it holds and `cache` is given,
