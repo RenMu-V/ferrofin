@@ -53,7 +53,7 @@ impl Extension for PlaybackStatsExtension {
                 "/assets/ferrofin/playback_stats.html"
             ))
             .to_vec(),
-            enable_in_main_menu: true,
+            enable_in_main_menu: false,
             content_type: None,
         }]
     }
@@ -72,7 +72,7 @@ mod tests {
         let pages = PlaybackStatsExtension.config_pages();
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].name, "FerrofinPlaybackStats");
-        assert!(pages[0].enable_in_main_menu);
+        assert!(!pages[0].enable_in_main_menu);
 
         let html = String::from_utf8(pages[0].bytes.clone()).expect("UTF-8 HTML");
         assert!(html.contains(r#"<div data-role="page""#));

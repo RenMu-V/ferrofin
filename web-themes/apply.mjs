@@ -181,3 +181,51 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
     fs.copyFileSync(srcTaskProgress, dstTaskProgress);
     console.log(`[web-themes] copied TaskProgress.tsx -> ${dstTaskProgress}`);
 }
+
+// 9. Place "播放统计" as the first sub-item under Dashboard -> Playback
+{
+    const serverDrawerRel = 'src/apps/dashboard/components/drawer/sections/ServerDrawerSection.tsx';
+    let serverDrawer = read(serverDrawerRel);
+    const playbackStatsPath = '/configurationpage?name=FerrofinPlaybackStats';
+    if (!serverDrawer.includes(playbackStatsPath)) {
+        serverDrawer = replaceOrFail(
+            serverDrawer,
+            `const PLAYBACK_PATHS = [\n    '/dashboard/playback/transcoding',`,
+            `const PLAYBACK_STATS_PATH = '${playbackStatsPath}';\n\nconst isPlaybackStatsRoute = (loc: { pathname: string; search: string }) =>\n    loc.pathname === '/configurationpage'\n    && new URLSearchParams(loc.search).get('name') === 'FerrofinPlaybackStats';\n\nconst PLAYBACK_PATHS = [\n    '/dashboard/playback/transcoding',`,
+            serverDrawerRel
+        );
+        serverDrawer = replaceOrFail(
+            serverDrawer,
+            'const [ isPlaybackSectionOpen, setIsPlaybackSectionOpen ] = useState(PLAYBACK_PATHS.includes(location.pathname));',
+            'const [ isPlaybackSectionOpen, setIsPlaybackSectionOpen ] = useState(PLAYBACK_PATHS.includes(location.pathname) || isPlaybackStatsRoute(location));',
+            serverDrawerRel
+        );
+        serverDrawer = replaceOrFail(
+            serverDrawer,
+            `            <Collapse in={isPlaybackSectionOpen} timeout='auto' unmountOnExit>\n                <List component='div' disablePadding>\n                    <ListItemLink to='/dashboard/playback/transcoding' sx={{ pl: 4 }}>`,
+            `            <Collapse in={isPlaybackSectionOpen} timeout='auto' unmountOnExit>\n                <List component='div' disablePadding>\n                    <ListItemLink to={PLAYBACK_STATS_PATH} sx={{ pl: 4 }}>\n                        <ListItemText inset primary='播放统计' />\n                    </ListItemLink>\n                    <ListItemLink to='/dashboard/playback/transcoding' sx={{ pl: 4 }}>`,
+            serverDrawerRel
+        );
+        write(serverDrawerRel, serverDrawer);
+    }
+    console.log(`[web-themes] patched ${serverDrawerRel}`);
+
+    const pluginDrawerRel = 'src/apps/dashboard/components/drawer/sections/PluginDrawerSection.tsx';
+    let pluginDrawer = read(pluginDrawerRel);
+    if (!pluginDrawer.includes(playbackStatsPath)) {
+        pluginDrawer = replaceOrFail(
+            pluginDrawer,
+            '                excludePaths={pagesInfo?.map(p => `/${Dashboard.getPluginUrl(p.Name)}`)}',
+            `                excludePaths={[\n                    '${playbackStatsPath}',\n                    ...(pagesInfo?.map(p => \`/\${Dashboard.getPluginUrl(p.Name)}\`) ?? [])\n                ]}`,
+            pluginDrawerRel
+        );
+        pluginDrawer = replaceOrFail(
+            pluginDrawer,
+            '            {pagesInfo?.map(pageInfo => (',
+            `            {pagesInfo?.filter(pageInfo => pageInfo.Name !== 'FerrofinPlaybackStats').map(pageInfo => (`,
+            pluginDrawerRel
+        );
+        write(pluginDrawerRel, pluginDrawer);
+    }
+    console.log(`[web-themes] patched ${pluginDrawerRel}`);
+}
