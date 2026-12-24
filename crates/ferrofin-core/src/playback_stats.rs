@@ -66,7 +66,8 @@ END"#;
 
 /// SQL expression converting UTC `StartedAt` (`YYYY-MM-DD HH:MM:SS[.fff]`) to
 /// a `+08:00` calendar date (`YYYY-MM-DD`) without sub-second rounding drift.
-const SHANGHAI_DATE_EXPR: &str = r#"substr(datetime(substr(e."StartedAt", 1, 19), '+8 hours'), 1, 10)"#;
+const SHANGHAI_DATE_EXPR: &str =
+    r#"substr(datetime(substr(e."StartedAt", 1, 19), '+8 hours'), 1, 10)"#;
 
 /// One queued write event, stamped at submission time.
 enum Event {
@@ -122,7 +123,10 @@ impl FerrofinPlaybackStats {
 
     /// Marks stale `playing` sessions (older than [`STALE_MINUTES`] before `now`)
     /// as `abandoned` with `StoppedAt = LastReportAt`.
-    pub(crate) async fn sweep_stale_at(db: &Database, now: DateTime<Utc>) -> Result<u64, sqlx::Error> {
+    pub(crate) async fn sweep_stale_at(
+        db: &Database,
+        now: DateTime<Utc>,
+    ) -> Result<u64, sqlx::Error> {
         let cutoff = datetime_to_db(now - TimeDelta::minutes(STALE_MINUTES));
         let res = sqlx::query(
             r#"UPDATE "FerrofinPlayEvents"
@@ -1072,7 +1076,11 @@ mod tests {
         .expect("seed item");
     }
 
-    async fn await_status(db: &Database, play_key: &str, expected_status: &str) -> (i64, i64, Option<i64>, Option<String>, String) {
+    async fn await_status(
+        db: &Database,
+        play_key: &str,
+        expected_status: &str,
+    ) -> (i64, i64, Option<i64>, Option<String>, String) {
         for _ in 0..200 {
             let row: Option<(i64, i64, Option<i64>, Option<String>, String)> = sqlx::query_as(
                 r#"SELECT "StartPositionTicks","MaxPositionTicks","EndPositionTicks","StoppedAt","Status"
@@ -1178,11 +1186,10 @@ mod tests {
         assert_eq!(row.2, Some(250_000_000));
         assert!(row.3.is_some());
 
-        let count: i64 =
-            sqlx::query_scalar(r#"SELECT COUNT(*) FROM "FerrofinPlayEvents""#)
-                .fetch_one(db.pool())
-                .await
-                .unwrap();
+        let count: i64 = sqlx::query_scalar(r#"SELECT COUNT(*) FROM "FerrofinPlayEvents""#)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
         assert_eq!(count, 1);
     }
 
@@ -1341,41 +1348,60 @@ mod tests {
         seed_item(&db, i3, "Gamma", None, Some(1_000_000_000)).await;
 
         let now = Utc::now();
-        let insert_ev = |key: &str, u: Uuid, i: Uuid, at: DateTime<Utc>, s: i64, m: i64, st: &str| {
-            let db = db.clone();
-            let key = key.to_owned();
-            let st = st.to_owned();
-            async move {
-                let at_s = datetime_to_db(at);
-                sqlx::query(
-                    r#"INSERT INTO "FerrofinPlayEvents"
+        let insert_ev =
+            |key: &str, u: Uuid, i: Uuid, at: DateTime<Utc>, s: i64, m: i64, st: &str| {
+                let db = db.clone();
+                let key = key.to_owned();
+                let st = st.to_owned();
+                async move {
+                    let at_s = datetime_to_db(at);
+                    sqlx::query(
+                        r#"INSERT INTO "FerrofinPlayEvents"
                        ("PlayKey","UserId","ItemId","StartedAt","LastReportAt",
                         "StartPositionTicks","MaxPositionTicks","Status")
                        VALUES (?1,?2,?3,?4,?4,?5,?6,?7)"#,
-                )
-                .bind(key)
-                .bind(guid_to_db(u))
-                .bind(guid_to_db(i))
-                .bind(at_s)
-                .bind(s)
-                .bind(m)
-                .bind(st)
-                .execute(db.writer())
-                .await
-                .unwrap();
-            }
-        };
+                    )
+                    .bind(key)
+                    .bind(guid_to_db(u))
+                    .bind(guid_to_db(i))
+                    .bind(at_s)
+                    .bind(s)
+                    .bind(m)
+                    .bind(st)
+                    .execute(db.writer())
+                    .await
+                    .unwrap();
+                }
+            };
 
         // i1: play 1 = exactly 90% (completed), watched = 90_000 ms
         insert_ev("e1", u1, i1, now, 0, 900_000_000, "stopped").await;
         // i1: play 2 = 89.9% (NOT completed), watched = 89_900 ms
         insert_ev("e2", u2, i1, now, 0, 899_000_000, "playing").await;
         // i2: max exceeds runtime -> clamped to 100_000 ms (completed)
-        insert_ev("e3", u1, i2, now - TimeDelta::days(2), 0, 1_500_000_000, "abandoned").await;
+        insert_ev(
+            "e3",
+            u1,
+            i2,
+            now - TimeDelta::days(2),
+            0,
+            1_500_000_000,
+            "abandoned",
+        )
+        .await;
         // i3: start > max -> watched = 0 ms, not completed
         insert_ev("e4", u1, i3, now, 500_000_000, 100_000_000, "stopped").await;
         // Out of 7-day window (10 days ago) -> excluded
-        insert_ev("e5-old", u2, i3, now - TimeDelta::days(10), 0, 950_000_000, "stopped").await;
+        insert_ev(
+            "e5-old",
+            u2,
+            i3,
+            now - TimeDelta::days(10),
+            0,
+            950_000_000,
+            "stopped",
+        )
+        .await;
 
         let stats = FerrofinPlaybackStats::new(db);
 

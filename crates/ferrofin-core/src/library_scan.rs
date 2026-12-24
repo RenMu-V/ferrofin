@@ -9459,10 +9459,10 @@ impl LibraryScanner {
         // Best-effort: failures don't abort (they only keep the refresh from
         // being stamped), and NFO-provided values and people take
         // precedence.
-        let explicit_remote_refresh =
-            options.metadata_refresh_mode == MetadataRefreshMode::FullRefresh
-                || options.replace_all_metadata
-                || search.is_some();
+        let explicit_remote_refresh = options.metadata_refresh_mode
+            == MetadataRefreshMode::FullRefresh
+            || options.replace_all_metadata
+            || search.is_some();
         let remote = if plan.remote_metadata
             && !locked
             && !nfo_locked
@@ -9832,10 +9832,9 @@ impl LibraryScanner {
             }
             _ => rows.streams.as_slice(),
         };
-        let explicit_image_refresh =
-            options.image_refresh_mode == MetadataRefreshMode::FullRefresh
-                || options.replace_all_images
-                || search.is_some();
+        let explicit_image_refresh = options.image_refresh_mode == MetadataRefreshMode::FullRefresh
+            || options.replace_all_images
+            || search.is_some();
         let art = ArtworkPass {
             entity: &entity,
             streams,

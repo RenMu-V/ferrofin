@@ -31,8 +31,9 @@ impl Extension for PlaybackStatsExtension {
             id: EXTENSION_ID,
             name: "播放统计".to_owned(),
             version: crate::ferrofin_settings::plugin_version(ferrofin_health::build_version()),
-            description: "管理员播放统计看板：实时在播、今日概览、用户播放榜与单部影片观看时长及完播率统计。"
-                .to_owned(),
+            description:
+                "管理员播放统计看板：实时在播、今日概览、用户播放榜与单部影片观看时长及完播率统计。"
+                    .to_owned(),
             enabled: true,
             has_image: false,
             can_uninstall: false,

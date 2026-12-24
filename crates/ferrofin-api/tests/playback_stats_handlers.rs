@@ -43,11 +43,7 @@ impl PlaybackStats for EmptyStats {
     async fn users(&self, _: PlayStatsQuery) -> Result<PlayUserPageDto, ServiceError> {
         Ok(PlayUserPageDto::default())
     }
-    async fn user_detail(
-        &self,
-        user_id: Uuid,
-        _: i64,
-    ) -> Result<PlayUserDetailDto, ServiceError> {
+    async fn user_detail(&self, user_id: Uuid, _: i64) -> Result<PlayUserDetailDto, ServiceError> {
         Ok(PlayUserDetailDto {
             summary: PlayUserRowDto {
                 user_id,
@@ -67,11 +63,7 @@ impl PlaybackStats for EmptyStats {
     async fn items(&self, _: PlayStatsQuery) -> Result<PlayItemPageDto, ServiceError> {
         Ok(PlayItemPageDto::default())
     }
-    async fn item_detail(
-        &self,
-        item_id: Uuid,
-        _: i64,
-    ) -> Result<PlayItemDetailDto, ServiceError> {
+    async fn item_detail(&self, item_id: Uuid, _: i64) -> Result<PlayItemDetailDto, ServiceError> {
         Ok(PlayItemDetailDto {
             summary: PlayItemRowDto {
                 item_id,

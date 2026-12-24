@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use ferrofin_model::dto::SessionInfoDto;
@@ -18,48 +18,32 @@ use ferrofin_model::playback_stats::{
 };
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::options::AuthorizationInfo;
-use ferrofin_traits::playback_stats::{
-    PlayStatsQuery, PlaybackStats, RANGE_DAYS, TICKS_PER_MS,
-};
+use ferrofin_traits::playback_stats::{PlayStatsQuery, PlaybackStats, RANGE_DAYS, TICKS_PER_MS};
 use uuid::Uuid;
 
 use crate::auth::RequireAdmin;
 use crate::error::ApiError;
-use crate::extract::{DotnetGuid, Query};
+use crate::extract::DotnetGuid;
 use crate::state::AppState;
 
-/// Query parameters for endpoints taking only `RangeDays`.
-#[derive(Debug, Default, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RangeDaysQuery {
-    /// Window length in days (`1 | 7 | 30 | 90`).
-    #[serde(default)]
-    range_days: Option<i64>,
+type RawParams = Vec<(String, String)>;
+
+fn find_param<'a>(params: &'a [(String, String)], name_lower: &str) -> Option<&'a str> {
+    params
+        .iter()
+        .rev()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name_lower))
+        .map(|(_, v)| v.as_str())
 }
 
-/// Query parameters for paginated list endpoints (`/Users` and `/Items`).
-#[derive(Debug, Default, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListStatsQuery {
-    /// Window length in days (`1 | 7 | 30 | 90`, default `30`).
-    #[serde(default)]
-    range_days: Option<i64>,
-    /// Sort key (invalid values fall back to the endpoint's default).
-    #[serde(default)]
-    sort: Option<String>,
-    /// Case-insensitive substring search filter.
-    #[serde(default)]
-    search: Option<String>,
-    /// 1-based page number (default `1`).
-    #[serde(default)]
-    page: Option<i64>,
-    /// Page size (`1..=200`, default `50`).
-    #[serde(default)]
-    page_size: Option<i64>,
-}
-
-fn validate_range_days(value: Option<i64>, default: i64) -> Result<i64, ApiError> {
-    let days = value.unwrap_or(default);
+fn parse_range_days(params: &[(String, String)], default: i64) -> Result<i64, ApiError> {
+    let days = match find_param(params, "rangedays").filter(|s| !s.trim().is_empty()) {
+        Some(raw) => raw
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| ApiError::BadRequest(format!("invalid RangeDays: {raw}")))?,
+        None => default,
+    };
     if RANGE_DAYS.contains(&days) {
         Ok(days)
     } else {
@@ -67,6 +51,38 @@ fn validate_range_days(value: Option<i64>, default: i64) -> Result<i64, ApiError
             "RangeDays must be one of {RANGE_DAYS:?}, got {days}"
         )))
     }
+}
+
+fn parse_list_query(
+    params: &[(String, String)],
+    default_days: i64,
+    default_sort: &str,
+) -> Result<PlayStatsQuery, ApiError> {
+    let range_days = parse_range_days(params, default_days)?;
+    let sort = find_param(params, "sort")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(default_sort)
+        .to_owned();
+    let search = find_param(params, "search")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let page = find_param(params, "page")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let page_size = find_param(params, "pagesize")
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .unwrap_or(50)
+        .clamp(1, 200);
+    Ok(PlayStatsQuery {
+        range_days,
+        search,
+        sort,
+        page,
+        page_size,
+    })
 }
 
 fn stats_service(state: &AppState) -> Result<&Arc<dyn PlaybackStats>, ApiError> {
@@ -124,8 +140,8 @@ fn session_to_live_dto(session: SessionInfoDto) -> Option<LiveSessionDto> {
     let play_method = play_state
         .and_then(|ps| ps.play_method)
         .map(|m| format!("{m:?}"));
-    let started_at = (session.last_playback_check_in.timestamp() > 0)
-        .then_some(session.last_playback_check_in);
+    let started_at =
+        (session.last_playback_check_in.timestamp() > 0).then_some(session.last_playback_check_in);
 
     Some(LiveSessionDto {
         user_id: session.user_id,
@@ -158,9 +174,9 @@ fn session_to_live_dto(session: SessionInfoDto) -> Option<LiveSessionDto> {
 async fn get_overview(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
-    Query(query): Query<RangeDaysQuery>,
+    Query(params): Query<RawParams>,
 ) -> Result<Json<PlaybackOverviewDto>, ApiError> {
-    let range_days = validate_range_days(query.range_days, 7)?;
+    let range_days = parse_range_days(&params, 7)?;
     let mut overview = stats_service(&state)?.overview(range_days).await?;
     let live = active_sessions(&state, &auth).await?;
     let live_users: HashSet<Uuid> = live.iter().map(|s| s.user_id).collect();
@@ -204,16 +220,9 @@ async fn get_live(
 async fn get_users(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
-    Query(query): Query<ListStatsQuery>,
+    Query(params): Query<RawParams>,
 ) -> Result<Json<PlayUserPageDto>, ApiError> {
-    let range_days = validate_range_days(query.range_days, 30)?;
-    let q = PlayStatsQuery {
-        range_days,
-        search: query.search,
-        sort: query.sort.unwrap_or_else(|| "PlaysDesc".to_owned()),
-        page: query.page.unwrap_or(1).max(1),
-        page_size: query.page_size.unwrap_or(50).clamp(1, 200),
-    };
+    let q = parse_list_query(&params, 30, "PlaysDesc")?;
     let mut page = stats_service(&state)?.users(q).await?;
     let live = active_sessions(&state, &auth).await?;
     let live_counts = count_live_by_user(&live);
@@ -243,9 +252,9 @@ async fn get_user_detail(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
     Path(DotnetGuid(user_id)): Path<DotnetGuid>,
-    Query(query): Query<RangeDaysQuery>,
+    Query(params): Query<RawParams>,
 ) -> Result<Json<PlayUserDetailDto>, ApiError> {
-    let range_days = validate_range_days(query.range_days, 30)?;
+    let range_days = parse_range_days(&params, 30)?;
     let mut detail = stats_service(&state)?
         .user_detail(user_id, range_days)
         .await?;
@@ -272,16 +281,9 @@ async fn get_user_detail(
 async fn get_items(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
-    Query(query): Query<ListStatsQuery>,
+    Query(params): Query<RawParams>,
 ) -> Result<Json<PlayItemPageDto>, ApiError> {
-    let range_days = validate_range_days(query.range_days, 30)?;
-    let q = PlayStatsQuery {
-        range_days,
-        search: query.search,
-        sort: query.sort.unwrap_or_else(|| "WatchedDesc".to_owned()),
-        page: query.page.unwrap_or(1).max(1),
-        page_size: query.page_size.unwrap_or(50).clamp(1, 200),
-    };
+    let q = parse_list_query(&params, 30, "WatchedDesc")?;
     let mut page = stats_service(&state)?.items(q).await?;
     let live = active_sessions(&state, &auth).await?;
     let live_counts = count_live_by_item(&live);
@@ -311,9 +313,9 @@ async fn get_item_detail(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
     Path(DotnetGuid(item_id)): Path<DotnetGuid>,
-    Query(query): Query<RangeDaysQuery>,
+    Query(params): Query<RawParams>,
 ) -> Result<Json<PlayItemDetailDto>, ApiError> {
-    let range_days = validate_range_days(query.range_days, 30)?;
+    let range_days = parse_range_days(&params, 30)?;
     let mut detail = stats_service(&state)?
         .item_detail(item_id, range_days)
         .await?;
