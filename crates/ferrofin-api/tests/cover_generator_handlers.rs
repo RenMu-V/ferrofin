@@ -59,6 +59,8 @@ impl CoverGenerator for StubCoverGen {
             animated: false,
             applied: false,
             seed: 42,
+            sampled_item_ids: Vec::new(),
+            pool_count: 6,
         })
     }
 
@@ -77,6 +79,8 @@ impl CoverGenerator for StubCoverGen {
             animated: req.animated,
             applied: true,
             seed: 42,
+            sampled_item_ids: Vec::new(),
+            pool_count: 6,
         })
     }
 }

@@ -40,7 +40,7 @@ RUN git clone --depth 1 --branch "v${JELLYFIN_WEB_VERSION}" \
     done
 COPY web-themes /tmp/web-themes
 RUN node /tmp/web-themes/apply.mjs /web \
- && JELLYFIN_VERSION="${JELLYFIN_WEB_VERSION}-cyanrose6" npm run build:production
+ && JELLYFIN_VERSION="${JELLYFIN_WEB_VERSION}-cyanrose7" npm run build:production
 FROM scratch AS web-build
 COPY --from=web-source /web/dist /dist
 

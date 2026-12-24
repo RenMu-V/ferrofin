@@ -23,7 +23,7 @@ import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ShuffleIcon from '@mui/icons-material/Shuffle';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ServerConnections } from 'lib/jellyfin-apiclient';
 
@@ -74,6 +74,8 @@ interface CoverGenerateRequestDto {
     BlurSize: number;
     ColorRatio: number;
     Seed?: number;
+    ExcludeItemIds?: string[];
+    PinItemIds?: string[];
 }
 
 interface CoverGenerateResultDto {
@@ -86,6 +88,8 @@ interface CoverGenerateResultDto {
     Animated: boolean;
     Applied: boolean;
     Seed: number;
+    SampledItemIds?: string[];
+    PoolCount?: number;
 }
 
 const DEFAULT_CONFIG: CoverGenerateRequestDto = {
@@ -128,6 +132,7 @@ export default function LibraryCoverDialog({
     const [ result, setResult ] = useState<CoverGenerateResultDto | null>(null);
     const [ error, setError ] = useState<string | null>(null);
     const [ notice, setNotice ] = useState<string | null>(null);
+    const seenItemIdsRef = useRef<string[]>([]);
 
     const activeLibrary = useMemo(
         () => libraries.find((lib) => lib.id === selectedLibraryId) || libraries[0],
@@ -189,6 +194,7 @@ export default function LibraryCoverDialog({
         setResult(null);
         setError(null);
         setNotice(null);
+        seenItemIdsRef.current = [];
         apiClient
             .getJSON(apiClient.getUrl(`Ferrofin/LibraryCover/${encodeURIComponent(selectedLibraryId)}/Config`))
             .then((saved: CoverGenerateRequestDto) => {
@@ -213,7 +219,11 @@ export default function LibraryCoverDialog({
         };
     }, [ open, selectedLibraryId ]);
 
-    const buildPayload = useCallback((overrideSeed?: number): CoverGenerateRequestDto => {
+    const buildPayload = useCallback((
+        overrideSeed?: number,
+        excludeItemIds?: string[],
+        pinItemIds?: string[]
+    ): CoverGenerateRequestDto => {
         const payload: CoverGenerateRequestDto = {
             StyleIndex: config.StyleIndex,
             Animated: config.Animated,
@@ -233,10 +243,19 @@ export default function LibraryCoverDialog({
         if (accent) payload.AccentColor = accent;
         const seed = overrideSeed ?? config.Seed;
         if (seed !== undefined) payload.Seed = seed;
+        if (excludeItemIds && excludeItemIds.length > 0) {
+            payload.ExcludeItemIds = excludeItemIds;
+        }
+        if (pinItemIds && pinItemIds.length > 0) {
+            payload.PinItemIds = pinItemIds;
+        }
         return payload;
     }, [ config ]);
 
-    const runAction = useCallback(async (action: 'preview' | 'generate', overrideSeed?: number) => {
+    const runAction = useCallback(async (
+        action: 'preview' | 'generate',
+        options?: { seed?: number; shuffle?: boolean }
+    ) => {
         if (!selectedLibraryId) return;
         const apiClient = ServerConnections.currentApiClient();
         if (!apiClient) return;
@@ -247,7 +266,25 @@ export default function LibraryCoverDialog({
 
         const endpoint = action === 'preview' ? 'Preview' : 'Generate';
         try {
-            const payload = buildPayload(overrideSeed);
+            let excludeItemIds: string[] | undefined;
+            let pinItemIds: string[] | undefined;
+
+            if (options?.shuffle) {
+                const lastBatch = result?.SampledItemIds || [];
+                const poolCount = result?.PoolCount || 0;
+                const combined = Array.from(new Set([ ...seenItemIdsRef.current, ...lastBatch ]));
+                if (poolCount > 0 && combined.length >= poolCount) {
+                    // Cycled through the entire pool; start a fresh cycle excluding only the immediately shown batch.
+                    seenItemIdsRef.current = [ ...lastBatch ];
+                } else {
+                    seenItemIdsRef.current = combined;
+                }
+                excludeItemIds = seenItemIdsRef.current;
+            } else if (result?.SampledItemIds && result.SampledItemIds.length > 0) {
+                pinItemIds = result.SampledItemIds;
+            }
+
+            const payload = buildPayload(options?.seed, excludeItemIds, pinItemIds);
             const data = await apiClient.ajax({
                 type: 'POST',
                 url: apiClient.getUrl(
@@ -258,6 +295,11 @@ export default function LibraryCoverDialog({
                 dataType: 'json'
             }) as CoverGenerateResultDto;
 
+            if (data.SampledItemIds && data.SampledItemIds.length > 0) {
+                seenItemIdsRef.current = Array.from(
+                    new Set([ ...seenItemIdsRef.current, ...data.SampledItemIds ])
+                );
+            }
             setResult(data);
             setConfig((prev) => ({ ...prev, Seed: data.Seed }));
             if (action === 'generate' && data.Applied) {
@@ -283,12 +325,12 @@ export default function LibraryCoverDialog({
         } finally {
             setRendering(null);
         }
-    }, [ selectedLibraryId, buildPayload, onApplied ]);
+    }, [ selectedLibraryId, result, buildPayload, onApplied ]);
 
     const onShufflePreview = useCallback(() => {
         const nextSeed = randomSeed();
         setConfig((prev) => ({ ...prev, Seed: nextSeed }));
-        void runAction('preview', nextSeed);
+        void runAction('preview', { seed: nextSeed, shuffle: true });
     }, [ runAction ]);
 
     const previewSrc = result ? `data:${result.MimeType};base64,${result.DataBase64}` : null;
@@ -507,7 +549,11 @@ export default function LibraryCoverDialog({
                                     <Chip
                                         size='small'
                                         variant='outlined'
-                                        label={`${result.StyleName} · ${result.MimeType.replace('image/', '').toUpperCase()} · ${formatBytes(result.SizeBytes)} · 采样 ${result.SourceCount} 部`}
+                                        label={
+                                            `${result.StyleName} · ${result.MimeType.replace('image/', '').toUpperCase()}`
+                                            + ` · ${formatBytes(result.SizeBytes)}`
+                                            + ` · 采样 ${result.SourceCount}${result.PoolCount ? `/${result.PoolCount}` : ''} 部`
+                                        }
                                     />
                                 )}
                             </Stack>

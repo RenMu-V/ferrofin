@@ -6,6 +6,7 @@
 //! runs `covergen/render.py` under a bounded concurrency semaphore, and saves
 //! the finished static or animated cover directly via [`ProviderManager::save_image`].
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -42,8 +43,18 @@ const MAX_CONCURRENT_RENDERS: usize = 2;
 /// Hard timeout per render invocation (animated WebP/GIF encoding uses ffmpeg).
 const RENDER_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Maximum candidate items sampled from a library before staging artwork.
-const CANDIDATE_LIMIT: i32 = 48;
+/// Maximum candidate items sampled randomly from a library before staging artwork.
+const CANDIDATE_LIMIT: i32 = 256;
+
+/// Parameters for one library artwork sampling pass.
+struct SamplePlan<'a> {
+    library_id: Uuid,
+    prefer_poster: bool,
+    target_count: usize,
+    seed: u64,
+    pin_ids: &'a [Uuid],
+    exclude_ids: &'a [Uuid],
+}
 
 /// Static definition of the 16 cover styles ported from `wio-ki/MoviePilot-Plugins`.
 const STYLES: &[(u8, &str, &str, &str, u8, bool)] = &[
@@ -318,21 +329,18 @@ impl FerrofinCoverGenerator {
             .unwrap_or_else(|| "媒体库".to_owned()))
     }
 
-    /// Samples up to `target_count` items from `library_id` that have local
-    /// poster/backdrop artwork and stages them into `dest_dir` using the
+    /// Samples up to `plan.target_count` items from `plan.library_id` that have
+    /// local poster/backdrop artwork and stages them into `dest_dir` using the
     /// `framing.py` convention (`1.<ext>` + optional `1.alt.<ext>`).
     async fn stage_library_artwork(
         &self,
-        library_id: Uuid,
-        prefer_poster: bool,
-        target_count: usize,
-        seed: u64,
+        plan: &SamplePlan<'_>,
         dest_dir: &Path,
-    ) -> Result<usize, ServiceError> {
-        let mut ids = self
+    ) -> Result<(Vec<Uuid>, usize), ServiceError> {
+        let mut pool_ids = self
             .items
             .get_item_ids(&InternalItemsQuery {
-                parent_id: library_id,
+                parent_id: plan.library_id,
                 recursive: true,
                 include_item_types: vec![
                     BaseItemKind::Movie,
@@ -340,6 +348,7 @@ impl FerrofinCoverGenerator {
                     BaseItemKind::MusicAlbum,
                     BaseItemKind::Video,
                     BaseItemKind::BoxSet,
+                    BaseItemKind::Photo,
                 ],
                 image_types: vec![ImageType::Primary, ImageType::Backdrop, ImageType::Thumb],
                 order_by: vec![(ItemSortBy::Random, SortOrder::Ascending)],
@@ -348,46 +357,54 @@ impl FerrofinCoverGenerator {
             })
             .await?;
 
-        // Fallback for photo/home-video/folder libraries without typed primary kinds.
-        if ids.is_empty() {
-            ids = self
+        // Supplement with any descendant items (including Folder items with
+        // local artwork) when typed items alone leave a small pool.
+        if pool_ids.len() < plan.target_count.saturating_mul(4) {
+            let extra = self
                 .items
                 .get_item_ids(&InternalItemsQuery {
-                    parent_id: library_id,
+                    parent_id: plan.library_id,
                     recursive: true,
-                    is_folder: Some(false),
                     image_types: vec![ImageType::Primary, ImageType::Backdrop, ImageType::Thumb],
                     order_by: vec![(ItemSortBy::Random, SortOrder::Ascending)],
                     limit: Some(CANDIDATE_LIMIT),
                     ..InternalItemsQuery::default()
                 })
                 .await?;
+            let mut seen_pool: HashSet<Uuid> = pool_ids.iter().copied().collect();
+            seen_pool.insert(plan.library_id);
+            for id in extra {
+                if seen_pool.insert(id) {
+                    pool_ids.push(id);
+                }
+            }
         }
 
-        let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-        ids.shuffle(&mut rng);
+        let candidates = order_candidates(&pool_ids, plan.pin_ids, plan.exclude_ids, plan.seed);
+        let pool_count = pool_ids.len();
 
-        let mut staged = 0usize;
-        for id in ids {
-            if staged >= target_count {
+        let mut staged_ids = Vec::with_capacity(plan.target_count);
+        for id in candidates {
+            if staged_ids.len() >= plan.target_count {
                 break;
             }
             let Ok(served) = self.items.get_image_infos_to_serve(id).await else {
                 continue;
             };
-            let (main_img, alt_img) = pick_pair(&served.images, prefer_poster);
+            let (main_img, alt_img) = pick_pair(&served.images, plan.prefer_poster);
             let Some(main_path) = main_img else {
                 continue;
             };
-            let idx = staged + 1;
+            let idx = staged_ids.len() + 1;
             if stage_image_file(&main_path, dest_dir, &idx.to_string()).await {
                 if let Some(alt_path) = alt_img {
                     let _ = stage_image_file(&alt_path, dest_dir, &format!("{idx}.alt")).await;
                 }
-                staged += 1;
+                staged_ids.push(id);
             }
         }
-        Ok(staged)
+        let effective_pool = pool_count.max(staged_ids.len());
+        Ok((staged_ids, effective_pool))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -413,9 +430,16 @@ impl FerrofinCoverGenerator {
             .await
             .map_err(|err| ServiceError::backend(format!("creating media dir: {err}")))?;
 
-        let source_count = self
-            .stage_library_artwork(library_id, prefer_poster, target_count, seed, &media_dir)
-            .await?;
+        let sample_plan = SamplePlan {
+            library_id,
+            prefer_poster,
+            target_count,
+            seed,
+            pin_ids: &req.pin_item_ids,
+            exclude_ids: &req.exclude_item_ids,
+        };
+        let (staged_ids, pool_count) = self.stage_library_artwork(&sample_plan, &media_dir).await?;
+        let source_count = staged_ids.len();
         if source_count == 0 {
             return Err(ServiceError::invalid_input(
                 "该媒体库暂无可用的本地海报或背景图，请先扫描并刮削媒体库后再生成封面",
@@ -479,6 +503,8 @@ impl FerrofinCoverGenerator {
                 blur_size: req.blur_size.min(120),
                 color_ratio: req.color_ratio.clamp(0.0, 1.0),
                 seed: Some(seed),
+                exclude_item_ids: Vec::new(),
+                pin_item_ids: Vec::new(),
             };
             if let Ok(raw) = serde_json::to_string(&saved_cfg) {
                 let key = format!("{META_KEY_PREFIX}{library_id}");
@@ -494,6 +520,7 @@ impl FerrofinCoverGenerator {
                 mime_type,
                 size_bytes,
                 source_count,
+                pool_count,
                 "applied dynamically generated library cover"
             );
         }
@@ -508,6 +535,8 @@ impl FerrofinCoverGenerator {
             animated,
             applied: apply,
             seed,
+            sampled_item_ids: staged_ids,
+            pool_count,
         })
     }
 
@@ -626,6 +655,46 @@ fn normalize_anim_format(raw: &str) -> &'static str {
     }
 }
 
+/// Orders candidates so pinned items come first, followed by shuffled unseen
+/// items (not in `exclude_ids`), and finally shuffled previously-seen items as
+/// fallback when the library has few items with artwork.
+fn order_candidates(
+    pool_ids: &[Uuid],
+    pin_ids: &[Uuid],
+    exclude_ids: &[Uuid],
+    seed: u64,
+) -> Vec<Uuid> {
+    let excluded: HashSet<Uuid> = exclude_ids.iter().copied().collect();
+    let mut emitted = HashSet::with_capacity(pool_ids.len() + pin_ids.len());
+    let mut ordered = Vec::with_capacity(pool_ids.len() + pin_ids.len());
+
+    for &id in pin_ids {
+        if emitted.insert(id) {
+            ordered.push(id);
+        }
+    }
+
+    let mut unseen = Vec::new();
+    let mut seen = Vec::new();
+    for &id in pool_ids {
+        if !emitted.insert(id) {
+            continue;
+        }
+        if excluded.contains(&id) {
+            seen.push(id);
+        } else {
+            unseen.push(id);
+        }
+    }
+
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+    unseen.shuffle(&mut rng);
+    seen.shuffle(&mut rng);
+    ordered.extend(unseen);
+    ordered.extend(seen);
+    ordered
+}
+
 fn default_seed() -> u64 {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -735,5 +804,23 @@ mod tests {
         assert_eq!(encode_base64(b"fo"), "Zm8=");
         assert_eq!(encode_base64(b"foo"), "Zm9v");
         assert_eq!(encode_base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn order_candidates_prefers_pinned_then_unseen_then_seen() {
+        let ids: Vec<Uuid> = (1..=6).map(Uuid::from_u128).collect();
+        let pinned = [ids[0]];
+        let excluded = [ids[1], ids[2]];
+        let ordered = order_candidates(&ids, &pinned, &excluded, 42);
+        assert_eq!(ordered.len(), 6);
+        assert_eq!(ordered[0], ids[0]);
+        // Unseen items (3, 4, 5) must appear before excluded items (1, 2).
+        let unseen_slice = &ordered[1..4];
+        assert!(unseen_slice.contains(&ids[3]));
+        assert!(unseen_slice.contains(&ids[4]));
+        assert!(unseen_slice.contains(&ids[5]));
+        let seen_slice = &ordered[4..6];
+        assert!(seen_slice.contains(&ids[1]));
+        assert!(seen_slice.contains(&ids[2]));
     }
 }
