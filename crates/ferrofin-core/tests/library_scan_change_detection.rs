@@ -1034,9 +1034,18 @@ async fn a_backfill_pass_keeps_the_nfo_and_writes_nothing_when_nothing_changed()
             ..ScanOutcome::default()
         }
     );
+    assert_eq!(
+        *requests.lock().expect("lock"),
+        asked,
+        "local NFO skips remote TMDB backfill on default rescan"
+    );
+    let _ = scanner
+        .scan_with(None, &item_refresh(MetadataRefreshMode::FullRefresh, false))
+        .await
+        .expect("explicit full refresh");
     assert!(
         *requests.lock().expect("lock") > asked,
-        "no trailers: the backfill asked TMDB again"
+        "explicit FullRefresh still asks TMDB"
     );
     assert_eq!(
         overview_and_cast().await,
@@ -1079,7 +1088,14 @@ async fn tmdb_credits_fill_the_nfo_cast_without_adding_to_it() {
     )
     .await;
 
-    assert_eq!(scanner.scan_all().await.expect("scan").created, 1);
+    assert_eq!(
+        scanner
+            .scan_with(None, &item_refresh(MetadataRefreshMode::FullRefresh, false))
+            .await
+            .expect("scan")
+            .created,
+        1
+    );
     let cast: Vec<(String, String)> = sqlx::query_as(
         r#"SELECT p."Name", m."Role" FROM "PeopleBaseItemMap" m
            JOIN "Peoples" p ON p."Id" = m."PeopleId"
@@ -1499,11 +1515,18 @@ async fn an_nfo_lockdata_locks_the_item_and_its_lockedfields_join_the_set() {
     )
     .expect("nfo");
     assert_eq!(fx.scan().await.created, 2);
+    // Default scan prefers local NFOs and avoids remote metadata lookups.
+    assert_eq!(
+        fx.tmdb.take(),
+        Vec::<String>::new(),
+        "default scan with local NFOs should not query TMDB"
+    );
+    // An explicit FullRefresh queries TMDB for unlocked items while still
+    // skipping the `<lockdata>true</lockdata>` item.
+    let _ = fx
+        .scan_with(&item_refresh(MetadataRefreshMode::FullRefresh, false))
+        .await;
     let requests = fx.tmdb.take();
-    // The remote metadata provider (the `/movie/{id}` details fetch) does
-    // not run for the NFO-locked item. Its remote image lookup still may:
-    // upstream picks the image providers before the pass, on the item's
-    // stored `IsLocked`.
     assert!(
         requests.iter().all(|r| !r.contains("/movie/603")),
         "no remote metadata for the NFO-locked item: {requests:?}"

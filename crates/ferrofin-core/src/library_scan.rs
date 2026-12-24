@@ -1726,9 +1726,6 @@ fn spawn_probe(
 /// concurrently across two blocking threads so both faststart and tail-moov
 /// containers populate the mount's local cache in parallel before `ffprobe`.
 async fn prewarm_local_media_file(target: &str, threads: usize) {
-    if threads < 2 {
-        return;
-    }
     const HEAD_BYTES: usize = 512 * 1024;
     const TAIL_BYTES: usize = 1024 * 1024;
 
@@ -1741,7 +1738,7 @@ async fn prewarm_local_media_file(target: &str, threads: usize) {
             return;
         }
         let mut remaining = len;
-        let mut buf = [0_u8; 64 * 1024];
+        let mut buf = [0_u8; 16 * 1024];
         while remaining > 0 {
             let want = remaining.min(buf.len());
             match file.read(&mut buf[..want]) {
@@ -1749,6 +1746,10 @@ async fn prewarm_local_media_file(target: &str, threads: usize) {
                 Ok(n) => remaining -= n,
             }
         }
+    }
+
+    if threads < 2 {
+        return;
     }
 
     let path = std::path::PathBuf::from(target);
@@ -9466,7 +9467,7 @@ impl LibraryScanner {
         let remote = if plan.remote_metadata
             && !locked
             && !nfo_locked
-            && !(local.found && !explicit_remote_refresh)
+            && (!local.found || explicit_remote_refresh)
         {
             // Identifying runs the provider the chosen result came from
             // first ("When identifying, run the provider the user picked
@@ -15280,10 +15281,7 @@ impl LibraryScanner {
         // are not saved. Un-defer path: save them in the music pass, before
         // `music_images`, keeping an NFO Primary ahead of the copy of a
         // track's cover the closing dynamic image pass gives an album.
-        if effective_fetch != ImageFetch::None
-            && !nfo_images.is_empty()
-            && !music::owns_providers(short)
-        {
+        if !nfo_images.is_empty() && !music::owns_providers(short) {
             let saved = self.save_nfo_images(entity, nfo_images, &mut images);
             cut_short |= cancel.unless_cancelled(Box::pin(saved)).await.is_none();
         }

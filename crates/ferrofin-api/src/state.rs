@@ -1086,6 +1086,19 @@ impl AppState {
         self
     }
 
+    /// Replaces the session manager before the state is shared.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the inner state is already shared (cloned).
+    #[must_use]
+    pub fn with_sessions(mut self, sessions: Arc<dyn SessionManager>) -> Self {
+        let inner = Arc::get_mut(&mut self.inner)
+            .expect("with_sessions must be called before the state is shared");
+        inner.sessions = sessions;
+        self
+    }
+
     /// Wires the Merge Versions extension's bulk merge/split service.
     ///
     /// [`new`](Self::new) leaves it unset (the `/MergeVersions/*` routes report

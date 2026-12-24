@@ -7,7 +7,7 @@
 
 /// What each Ferrofin table holds and where Jellyfin keeps the same, if
 /// anywhere, by name.
-const TABLE_NOTES: [(&str, &str); 21] = [
+const TABLE_NOTES: [(&str, &str); 22] = [
     (
         "FerrofinAdoption",
         "which Jellyfin release Ferrofin adopted the database from; nothing Jellyfin needs",
@@ -63,6 +63,10 @@ const TABLE_NOTES: [(&str, &str); 21] = [
     (
         "FerrofinPendingChildMetadata",
         "the music albums whose tags from their tracks a stopped library scan still owed; Jellyfin keeps none, as it derives them in the refresh that saves the album",
+    ),
+    (
+        "FerrofinPlayEvents",
+        "Ferrofin's per-session playback analytics (user, item, timestamps, watched progress, play method); Jellyfin keeps none",
     ),
     (
         "FerrofinPlaybackSessions",

@@ -169,143 +169,161 @@ async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sqlx::Error> 
     let mut tx = db.writer().begin().await?;
     for event in batch {
         match event {
-            Event::Start(ev) => {
-                if ev.user_id.is_nil() {
-                    warn!(play_key = %ev.play_key, "skipping play start with nil user id");
-                    continue;
-                }
-                let at = datetime_to_db(ev.at);
-                let pos = ev.position_ticks.max(0);
-                sqlx::query(
-                    r#"INSERT INTO "FerrofinPlayEvents"
-                       ("PlayKey","UserId","ItemId","StartedAt","LastReportAt",
-                        "StartPositionTicks","MaxPositionTicks","PlayMethod",
-                        "Client","DeviceId","Status")
-                       VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,'playing')
-                       ON CONFLICT("PlayKey") DO UPDATE SET
-                         "StartedAt"          = excluded."StartedAt",
-                         "StartPositionTicks" = excluded."StartPositionTicks",
-                         "MaxPositionTicks"   = MAX("FerrofinPlayEvents"."MaxPositionTicks", excluded."MaxPositionTicks"),
-                         "PlayMethod"         = excluded."PlayMethod",
-                         "Client"             = excluded."Client",
-                         "DeviceId"           = excluded."DeviceId",
-                         "LastReportAt"       = excluded."LastReportAt",
-                         "StoppedAt"          = NULL,
-                         "Status"             = 'playing'"#,
-                )
-                .bind(&ev.play_key)
-                .bind(guid_to_db(ev.user_id))
-                .bind(guid_to_db(ev.item_id))
-                .bind(&at)
-                .bind(pos)
-                .bind(&ev.play_method)
-                .bind(&ev.client)
-                .bind(&ev.device_id)
-                .execute(&mut *tx)
-                .await?;
-            }
-            Event::Progress(ev) => {
-                let at = datetime_to_db(ev.at);
-                let pos = ev.position_ticks.max(0);
-                let res = sqlx::query(
-                    r#"UPDATE "FerrofinPlayEvents"
-                       SET "MaxPositionTicks" = MAX("MaxPositionTicks", ?2),
-                           "LastReportAt"     = ?3
-                       WHERE "PlayKey" = ?1"#,
-                )
-                .bind(&ev.play_key)
-                .bind(pos)
-                .bind(&at)
-                .execute(&mut *tx)
-                .await?;
-                if res.rows_affected() == 0 {
-                    if let (Some(user_id), Some(item_id)) = (ev.user_id, ev.item_id)
-                        && !user_id.is_nil()
-                    {
-                        sqlx::query(
-                            r#"INSERT INTO "FerrofinPlayEvents"
-                               ("PlayKey","UserId","ItemId","StartedAt","LastReportAt",
-                                "StartPositionTicks","MaxPositionTicks","PlayMethod",
-                                "Client","DeviceId","Status")
-                               VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,'playing')
-                               ON CONFLICT("PlayKey") DO UPDATE SET
-                                 "MaxPositionTicks" = MAX("FerrofinPlayEvents"."MaxPositionTicks", excluded."MaxPositionTicks"),
-                                 "LastReportAt"     = excluded."LastReportAt""#,
-                        )
-                        .bind(&ev.play_key)
-                        .bind(guid_to_db(user_id))
-                        .bind(guid_to_db(item_id))
-                        .bind(&at)
-                        .bind(pos)
-                        .bind(&ev.play_method)
-                        .bind(&ev.client)
-                        .bind(&ev.device_id)
-                        .execute(&mut *tx)
-                        .await?;
-                    } else {
-                        warn!(
-                            play_key = %ev.play_key,
-                            "skipping orphan playback progress without user/item identity"
-                        );
-                    }
-                }
-            }
-            Event::Stop(ev) => {
-                let at = datetime_to_db(ev.at);
-                let pos = ev.position_ticks.map(|p| p.max(0));
-                let res = sqlx::query(
-                    r#"UPDATE "FerrofinPlayEvents"
-                       SET "StoppedAt"        = ?2,
-                           "EndPositionTicks" = ?3,
-                           "MaxPositionTicks" = MAX("MaxPositionTicks", COALESCE(?3, 0)),
-                           "LastReportAt"     = ?2,
-                           "Status"           = 'stopped'
-                       WHERE "PlayKey" = ?1"#,
-                )
-                .bind(&ev.play_key)
-                .bind(&at)
-                .bind(pos)
-                .execute(&mut *tx)
-                .await?;
-                if res.rows_affected() == 0 {
-                    if let (Some(user_id), Some(item_id)) = (ev.user_id, ev.item_id)
-                        && !user_id.is_nil()
-                    {
-                        let fallback_pos = pos.unwrap_or(0);
-                        sqlx::query(
-                            r#"INSERT INTO "FerrofinPlayEvents"
-                               ("PlayKey","UserId","ItemId","StartedAt","LastReportAt","StoppedAt",
-                                "StartPositionTicks","MaxPositionTicks","EndPositionTicks",
-                                "Client","DeviceId","Status")
-                               VALUES (?1,?2,?3,?4,?4,?4,?5,?5,?6,?7,?8,'stopped')
-                               ON CONFLICT("PlayKey") DO UPDATE SET
-                                 "StoppedAt"        = excluded."StoppedAt",
-                                 "EndPositionTicks" = excluded."EndPositionTicks",
-                                 "MaxPositionTicks" = MAX("FerrofinPlayEvents"."MaxPositionTicks", excluded."MaxPositionTicks"),
-                                 "LastReportAt"     = excluded."LastReportAt",
-                                 "Status"           = 'stopped'"#,
-                        )
-                        .bind(&ev.play_key)
-                        .bind(guid_to_db(user_id))
-                        .bind(guid_to_db(item_id))
-                        .bind(&at)
-                        .bind(fallback_pos)
-                        .bind(pos)
-                        .bind(&ev.client)
-                        .bind(&ev.device_id)
-                        .execute(&mut *tx)
-                        .await?;
-                    } else {
-                        warn!(
-                            play_key = %ev.play_key,
-                            "skipping orphan playback stop without user/item identity"
-                        );
-                    }
-                }
-            }
+            Event::Start(ev) => apply_start(&mut tx, ev).await?,
+            Event::Progress(ev) => apply_progress(&mut tx, ev).await?,
+            Event::Stop(ev) => apply_stop(&mut tx, ev).await?,
         }
     }
     tx.commit().await
+}
+
+async fn apply_start(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    ev: &PlayStart,
+) -> Result<(), sqlx::Error> {
+    if ev.user_id.is_nil() {
+        warn!(play_key = %ev.play_key, "skipping play start with nil user id");
+        return Ok(());
+    }
+    let at = datetime_to_db(ev.at);
+    let pos = ev.position_ticks.max(0);
+    sqlx::query(
+        r#"INSERT INTO "FerrofinPlayEvents"
+           ("PlayKey","UserId","ItemId","StartedAt","LastReportAt",
+            "StartPositionTicks","MaxPositionTicks","PlayMethod",
+            "Client","DeviceId","Status")
+           VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,'playing')
+           ON CONFLICT("PlayKey") DO UPDATE SET
+             "StartedAt"          = excluded."StartedAt",
+             "StartPositionTicks" = excluded."StartPositionTicks",
+             "MaxPositionTicks"   = MAX("FerrofinPlayEvents"."MaxPositionTicks", excluded."MaxPositionTicks"),
+             "PlayMethod"         = excluded."PlayMethod",
+             "Client"             = excluded."Client",
+             "DeviceId"           = excluded."DeviceId",
+             "LastReportAt"       = excluded."LastReportAt",
+             "StoppedAt"          = NULL,
+             "Status"             = 'playing'"#,
+    )
+    .bind(&ev.play_key)
+    .bind(guid_to_db(ev.user_id))
+    .bind(guid_to_db(ev.item_id))
+    .bind(&at)
+    .bind(pos)
+    .bind(&ev.play_method)
+    .bind(&ev.client)
+    .bind(&ev.device_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn apply_progress(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    ev: &PlayProgress,
+) -> Result<(), sqlx::Error> {
+    let at = datetime_to_db(ev.at);
+    let pos = ev.position_ticks.max(0);
+    let res = sqlx::query(
+        r#"UPDATE "FerrofinPlayEvents"
+           SET "MaxPositionTicks" = MAX("MaxPositionTicks", ?2),
+               "LastReportAt"     = ?3
+           WHERE "PlayKey" = ?1"#,
+    )
+    .bind(&ev.play_key)
+    .bind(pos)
+    .bind(&at)
+    .execute(&mut **tx)
+    .await?;
+    if res.rows_affected() == 0 {
+        if let (Some(user_id), Some(item_id)) = (ev.user_id, ev.item_id)
+            && !user_id.is_nil()
+        {
+            sqlx::query(
+                r#"INSERT INTO "FerrofinPlayEvents"
+                   ("PlayKey","UserId","ItemId","StartedAt","LastReportAt",
+                    "StartPositionTicks","MaxPositionTicks","PlayMethod",
+                    "Client","DeviceId","Status")
+                   VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,'playing')
+                   ON CONFLICT("PlayKey") DO UPDATE SET
+                     "MaxPositionTicks" = MAX("FerrofinPlayEvents"."MaxPositionTicks", excluded."MaxPositionTicks"),
+                     "LastReportAt"     = excluded."LastReportAt""#,
+            )
+            .bind(&ev.play_key)
+            .bind(guid_to_db(user_id))
+            .bind(guid_to_db(item_id))
+            .bind(&at)
+            .bind(pos)
+            .bind(&ev.play_method)
+            .bind(&ev.client)
+            .bind(&ev.device_id)
+            .execute(&mut **tx)
+            .await?;
+        } else {
+            warn!(
+                play_key = %ev.play_key,
+                "skipping orphan playback progress without user/item identity"
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn apply_stop(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    ev: &PlayStop,
+) -> Result<(), sqlx::Error> {
+    let at = datetime_to_db(ev.at);
+    let pos = ev.position_ticks.map(|p| p.max(0));
+    let res = sqlx::query(
+        r#"UPDATE "FerrofinPlayEvents"
+           SET "StoppedAt"        = ?2,
+               "EndPositionTicks" = ?3,
+               "MaxPositionTicks" = MAX("MaxPositionTicks", COALESCE(?3, 0)),
+               "LastReportAt"     = ?2,
+               "Status"           = 'stopped'
+           WHERE "PlayKey" = ?1"#,
+    )
+    .bind(&ev.play_key)
+    .bind(&at)
+    .bind(pos)
+    .execute(&mut **tx)
+    .await?;
+    if res.rows_affected() == 0 {
+        if let (Some(user_id), Some(item_id)) = (ev.user_id, ev.item_id)
+            && !user_id.is_nil()
+        {
+            let fallback_pos = pos.unwrap_or(0);
+            sqlx::query(
+                r#"INSERT INTO "FerrofinPlayEvents"
+                   ("PlayKey","UserId","ItemId","StartedAt","LastReportAt","StoppedAt",
+                    "StartPositionTicks","MaxPositionTicks","EndPositionTicks",
+                    "Client","DeviceId","Status")
+                   VALUES (?1,?2,?3,?4,?4,?4,?5,?5,?6,?7,?8,'stopped')
+                   ON CONFLICT("PlayKey") DO UPDATE SET
+                     "StoppedAt"        = excluded."StoppedAt",
+                     "EndPositionTicks" = excluded."EndPositionTicks",
+                     "MaxPositionTicks" = MAX("FerrofinPlayEvents"."MaxPositionTicks", excluded."MaxPositionTicks"),
+                     "LastReportAt"     = excluded."LastReportAt",
+                     "Status"           = 'stopped'"#,
+            )
+            .bind(&ev.play_key)
+            .bind(guid_to_db(user_id))
+            .bind(guid_to_db(item_id))
+            .bind(&at)
+            .bind(fallback_pos)
+            .bind(pos)
+            .bind(&ev.client)
+            .bind(&ev.device_id)
+            .execute(&mut **tx)
+            .await?;
+        } else {
+            warn!(
+                play_key = %ev.play_key,
+                "skipping orphan playback stop without user/item identity"
+            );
+        }
+    }
+    Ok(())
 }
 
 fn shanghai_offset() -> FixedOffset {
@@ -412,6 +430,7 @@ fn runtime_ticks_to_ms(ticks: Option<i64>) -> Option<i64> {
     ticks.filter(|t| *t > 0).map(|t| t / TICKS_PER_MS)
 }
 
+#[allow(clippy::too_many_lines)]
 #[async_trait]
 impl PlaybackStats for FerrofinPlaybackStats {
     async fn on_start(&self, ev: PlayStart) -> Result<(), ServiceError> {
@@ -1076,13 +1095,15 @@ mod tests {
         .expect("seed item");
     }
 
+    type PlayEventCheckRow = (i64, i64, Option<i64>, Option<String>, String);
+
     async fn await_status(
         db: &Database,
         play_key: &str,
         expected_status: &str,
-    ) -> (i64, i64, Option<i64>, Option<String>, String) {
+    ) -> PlayEventCheckRow {
         for _ in 0..200 {
-            let row: Option<(i64, i64, Option<i64>, Option<String>, String)> = sqlx::query_as(
+            let row: Option<PlayEventCheckRow> = sqlx::query_as(
                 r#"SELECT "StartPositionTicks","MaxPositionTicks","EndPositionTicks","StoppedAt","Status"
                    FROM "FerrofinPlayEvents" WHERE "PlayKey" = ?1"#,
             )
@@ -1297,8 +1318,8 @@ mod tests {
         assert_eq!(ov.watched_ms, 0);
         assert_eq!(ov.avg_watched_ms, 0);
         assert_eq!(ov.active_users, 0);
-        assert!(ov.top_items.is_empty());
-        assert!(ov.top_users.is_empty());
+        assert_eq!(ov.top_items.len(), 0);
+        assert_eq!(ov.top_users.len(), 0);
 
         let up = stats
             .users(PlayStatsQuery {
@@ -1308,7 +1329,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(up.total, 0);
-        assert!(up.items.is_empty());
+        assert_eq!(up.items.len(), 0);
 
         let ip = stats
             .items(PlayStatsQuery {
@@ -1318,7 +1339,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ip.total, 0);
-        assert!(ip.items.is_empty());
+        assert_eq!(ip.items.len(), 0);
 
         let ud = stats.user_detail(Uuid::from_u128(1), 7).await.unwrap();
         assert_eq!(ud.daily.len(), 7);
@@ -1329,6 +1350,7 @@ mod tests {
         assert!((id.summary.completion_rate - 0.0).abs() < f64::EPSILON);
     }
 
+    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn aggregations_clamping_completion_boundary_sorting_and_daily_fill() {
         let db = test_db().await;

@@ -479,8 +479,11 @@ async fn replacing_images_keeps_the_nfos_poster_over_the_providers() {
         [(ImageType::Primary, PNG.to_vec())],
         "the first scan"
     );
-    let offered = f.asked_prefix("/heat/movie/949/images");
-    assert!(offered > 0, "TheMovieDb offered its poster");
+    assert_eq!(
+        f.asked_prefix("/heat/movie/949/images"),
+        0,
+        "default scan with local NFO does not hit remote image providers"
+    );
 
     let replace = MetadataRefreshOptions::for_item_refresh(
         MetadataRefreshMode::FullRefresh,
@@ -498,10 +501,9 @@ async fn replacing_images_keeps_the_nfos_poster_over_the_providers() {
         [(ImageType::Primary, PNG.to_vec())]
     );
     assert_eq!(f.asked("/png/poster.png"), 2, "saved again");
-    assert_eq!(
-        f.asked_prefix("/heat/movie/949/images"),
-        2 * offered,
-        "TheMovieDb offered its poster again"
+    assert!(
+        f.asked_prefix("/heat/movie/949/images") > 0,
+        "explicit FullRefresh offered TheMovieDb's poster"
     );
     assert_eq!(f.asked_prefix("/img/"), 0, "and was never asked for it");
 }

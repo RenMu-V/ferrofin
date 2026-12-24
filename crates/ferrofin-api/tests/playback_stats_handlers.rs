@@ -1,26 +1,36 @@
 //! Handler tests for `/Ferrofin/Playback/*` (`handlers::playback_stats`).
 //!
 //! Verifies RequireAdmin enforcement (admin 200, plain user 403, anonymous 401),
-//! RangeDays validation (400 on invalid values), and zero/empty responses.
+//! RangeDays validation (400 on invalid values), zero/empty responses, and live
+//! session overlay from `SessionManager`.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::body::Body;
+use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use ferrofin_api::create_router;
 use ferrofin_api::test_support::{
     authed_state_with_plugins, fake_state, user_authed_state_with_plugins,
 };
+use ferrofin_db::entities::security::DeviceEntity;
+use ferrofin_db::entities::users::UserEntity;
+use ferrofin_model::dto::{BaseItemDto, SessionInfoDto};
 use ferrofin_model::playback_stats::{
     PlayItemDetailDto, PlayItemPageDto, PlayItemRowDto, PlayUserDetailDto, PlayUserPageDto,
     PlayUserRowDto, PlaybackOverviewDto,
+};
+use ferrofin_model::session::{
+    ClientCapabilities, GeneralCommand, MessageCommand, PlayMethod, PlayRequest,
+    PlaybackProgressInfo, PlaybackStartInfo, PlaybackStopInfo, PlayerStateInfo, PlaystateRequest,
+    SessionMessageType, TranscodingInfo,
 };
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::playback_stats::{
     PlayProgress, PlayStart, PlayStatsQuery, PlayStop, PlaybackStats,
 };
 use ferrofin_traits::plugins::DisabledPluginManager;
+use ferrofin_traits::session::{AuthenticationRequest, AuthenticationResultData, SessionManager};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -83,6 +93,160 @@ impl PlaybackStats for EmptyStats {
     }
 }
 
+struct StubSessions(Vec<SessionInfoDto>);
+
+#[async_trait]
+impl SessionManager for StubSessions {
+    async fn log_session_activity(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: Option<&UserEntity>,
+    ) -> Result<SessionInfoDto, ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn on_playback_start(&self, _: &PlaybackStartInfo) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn on_playback_progress(
+        &self,
+        _: &PlaybackProgressInfo,
+        _: bool,
+    ) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn on_playback_stopped(&self, _: &PlaybackStopInfo) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn report_session_ended(&self, _: &str) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn close_if_needed(&self, _: &str) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    async fn send_general_command(
+        &self,
+        _: &str,
+        _: &str,
+        _: &GeneralCommand,
+    ) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn send_message_command(
+        &self,
+        _: &str,
+        _: &str,
+        _: &MessageCommand,
+    ) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn send_play_command(
+        &self,
+        _: &str,
+        _: &str,
+        _: &PlayRequest,
+    ) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn send_playstate_command(
+        &self,
+        _: &str,
+        _: &str,
+        _: &PlaystateRequest,
+    ) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn send_message_to_admin_sessions(
+        &self,
+        _: SessionMessageType,
+        _: &str,
+    ) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn send_message_to_user_sessions(
+        &self,
+        _: &[Uuid],
+        _: SessionMessageType,
+        _: &str,
+    ) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    async fn send_restart_required_notification(&self) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn add_additional_user(&self, _: &str, _: Uuid) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn remove_additional_user(&self, _: &str, _: Uuid) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn report_now_viewing_item(&self, _: &str, _: &str) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn authenticate_new_session(
+        &self,
+        _: &AuthenticationRequest,
+    ) -> Result<AuthenticationResultData, ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn authenticate_direct(
+        &self,
+        _: &AuthenticationRequest,
+    ) -> Result<AuthenticationResultData, ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn report_capabilities(
+        &self,
+        _: &str,
+        _: &ClientCapabilities,
+    ) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn report_transcoding_info(
+        &self,
+        _: &str,
+        _: &TranscodingInfo,
+    ) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn clear_transcoding_info(&self, _: &str) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn get_sessions(
+        &self,
+        _: Uuid,
+        _: Option<&str>,
+        _: Option<i32>,
+        _: Option<Uuid>,
+        _: bool,
+    ) -> Result<Vec<SessionInfoDto>, ServiceError> {
+        Ok(self.0.clone())
+    }
+    async fn get_session_by_authentication_token(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<SessionInfoDto, ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn logout(&self, _: &str) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn logout_device(&self, _: &DeviceEntity) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn revoke_user_tokens(&self, _: Uuid, _: &str) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+    async fn close_live_stream_if_needed(&self, _: &str, _: &str) -> Result<(), ServiceError> {
+        unimplemented!("stub")
+    }
+}
+
 fn routes() -> [String; 6] {
     let uid = Uuid::from_u128(0x11);
     let iid = Uuid::from_u128(0x22);
@@ -96,6 +260,7 @@ fn routes() -> [String; 6] {
     ]
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn playback_stats_routes_require_admin_and_validate_range_days() {
     let stats: Arc<dyn PlaybackStats> = Arc::new(EmptyStats);
@@ -130,9 +295,30 @@ async fn playback_stats_routes_require_admin_and_validate_range_days() {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN, "{path}");
     }
 
-    // Admin -> 200 on all 6 endpoints
+    // Admin with 1 live session -> 200 on all 6 endpoints + live counts overlaid
+    let live_session = SessionInfoDto {
+        user_id: Uuid::from_u128(0x11),
+        user_name: Some("alice".to_owned()),
+        client: Some("Yamby".to_owned()),
+        device_id: Some("dev-1".to_owned()),
+        now_playing_item: Some(BaseItemDto {
+            id: Uuid::from_u128(0x22),
+            name: Some("Test Movie".to_owned()),
+            run_time_ticks: Some(600_000_000),
+            ..BaseItemDto::default()
+        }),
+        play_state: Some(PlayerStateInfo {
+            position_ticks: Some(120_000_000),
+            is_paused: false,
+            play_method: Some(PlayMethod::DirectPlay),
+            ..PlayerStateInfo::default()
+        }),
+        ..SessionInfoDto::default()
+    };
     let admin_app = create_router(
-        authed_state_with_plugins(Arc::new(DisabledPluginManager)).with_playback_stats(stats),
+        authed_state_with_plugins(Arc::new(DisabledPluginManager))
+            .with_sessions(Arc::new(StubSessions(vec![live_session])))
+            .with_playback_stats(stats),
     );
     for path in routes() {
         let resp = admin_app
@@ -147,6 +333,21 @@ async fn playback_stats_routes_require_admin_and_validate_range_days() {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK, "{path}");
     }
+
+    let ov_resp = admin_app
+        .clone()
+        .oneshot(
+            Request::get("/Ferrofin/Playback/Overview")
+                .header("X-Emby-Token", "admin-tok")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let ov_body = to_bytes(ov_resp.into_body(), 64 * 1024).await.unwrap();
+    let ov_json: serde_json::Value = serde_json::from_slice(&ov_body).unwrap();
+    assert_eq!(ov_json["LiveSessions"], 1);
+    assert_eq!(ov_json["LiveUsers"], 1);
 
     // Invalid RangeDays -> 400
     let bad = admin_app

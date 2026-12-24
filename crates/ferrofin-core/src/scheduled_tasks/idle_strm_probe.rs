@@ -34,7 +34,7 @@ const DEFAULT_CONCURRENCY: usize = 4;
 const DEFAULT_THREADS_PER_ITEM: usize = 2;
 const DEFAULT_MAX_BUSY_WAIT_SECS: u64 = 300;
 const DEFAULT_BUSY_POLL_SECS: u64 = 10;
-const FAILED_RETRY_COOLDOWN: Duration = Duration::from_secs(24 * 3600);
+const FAILED_RETRY_COOLDOWN: Duration = Duration::from_hours(24);
 
 fn env_u64(key: &str, default: u64) -> u64 {
     std::env::var(key)
@@ -264,7 +264,7 @@ enum IdleWait {
     Cancelled,
 }
 
-#[allow(clippy::unnecessary_literal_bound)]
+#[allow(clippy::unnecessary_literal_bound, clippy::too_many_lines)]
 #[async_trait]
 impl ScheduledTask for IdleStrmProbeTask {
     fn key(&self) -> &str {
