@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use ferrofin_model::dto::SessionInfoDto;
@@ -27,6 +27,12 @@ use crate::extract::DotnetGuid;
 use crate::state::AppState;
 
 type RawParams = Vec<(String, String)>;
+
+fn parse_raw_params(raw: Option<&str>) -> RawParams {
+    form_urlencoded::parse(raw.unwrap_or_default().as_bytes())
+        .into_owned()
+        .collect()
+}
 
 fn find_param<'a>(params: &'a [(String, String)], name_lower: &str) -> Option<&'a str> {
     params
@@ -174,8 +180,9 @@ fn session_to_live_dto(session: SessionInfoDto) -> Option<LiveSessionDto> {
 async fn get_overview(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
-    Query(params): Query<RawParams>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Json<PlaybackOverviewDto>, ApiError> {
+    let params = parse_raw_params(raw.as_deref());
     let range_days = parse_range_days(&params, 7)?;
     let mut overview = stats_service(&state)?.overview(range_days).await?;
     let live = active_sessions(&state, &auth).await?;
@@ -220,8 +227,9 @@ async fn get_live(
 async fn get_users(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
-    Query(params): Query<RawParams>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Json<PlayUserPageDto>, ApiError> {
+    let params = parse_raw_params(raw.as_deref());
     let q = parse_list_query(&params, 30, "PlaysDesc")?;
     let mut page = stats_service(&state)?.users(q).await?;
     let live = active_sessions(&state, &auth).await?;
@@ -252,8 +260,9 @@ async fn get_user_detail(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
     Path(DotnetGuid(user_id)): Path<DotnetGuid>,
-    Query(params): Query<RawParams>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Json<PlayUserDetailDto>, ApiError> {
+    let params = parse_raw_params(raw.as_deref());
     let range_days = parse_range_days(&params, 30)?;
     let mut detail = stats_service(&state)?
         .user_detail(user_id, range_days)
@@ -281,8 +290,9 @@ async fn get_user_detail(
 async fn get_items(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
-    Query(params): Query<RawParams>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Json<PlayItemPageDto>, ApiError> {
+    let params = parse_raw_params(raw.as_deref());
     let q = parse_list_query(&params, 30, "WatchedDesc")?;
     let mut page = stats_service(&state)?.items(q).await?;
     let live = active_sessions(&state, &auth).await?;
@@ -313,8 +323,9 @@ async fn get_item_detail(
     State(state): State<AppState>,
     RequireAdmin(auth): RequireAdmin,
     Path(DotnetGuid(item_id)): Path<DotnetGuid>,
-    Query(params): Query<RawParams>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Json<PlayItemDetailDto>, ApiError> {
+    let params = parse_raw_params(raw.as_deref());
     let range_days = parse_range_days(&params, 30)?;
     let mut detail = stats_service(&state)?
         .item_detail(item_id, range_days)

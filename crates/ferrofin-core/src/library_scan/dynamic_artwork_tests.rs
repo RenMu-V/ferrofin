@@ -157,6 +157,7 @@ fn pass<'a>(
         stored,
         locked: false,
         judge_local_images: false,
+        prefer_local_images: false,
         cancel,
     }
 }

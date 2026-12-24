@@ -470,6 +470,7 @@ pub fn full_refresh(plan: &ItemRefreshPlan, request: &RefreshRequest<'_>) -> boo
 ///   image full refresh or for an item never refreshed, and never for a
 ///   locked item outside an image full refresh (`CanRefreshImages`).
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn plan_item_refresh(
     stored: Option<&StoredState>,
     fs: &FileFacts,
@@ -573,7 +574,7 @@ pub fn plan_item_refresh(
         // Identify requests to invoke remote providers on demand.
         let remote = !stored.is_locked
             && (run_all || (backfill && at_least_default))
-            && !(has_local_nfo && !explicit_remote);
+            && (!has_local_nfo || explicit_remote);
         // "If any provider reports a change, always run local ones as
         // well" (`MetadataService.cs:689-693`): the backfill counts as a
         // remote provider reporting a change, so the local readers run

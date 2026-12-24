@@ -476,10 +476,11 @@ mod tests {
     use ferrofin_db::entities::base_items::{BaseItemEntity, MediaStreamInfoEntity};
     use ferrofin_db::entities::security::DeviceEntity;
     use ferrofin_db::entities::users::UserEntity;
-    use ferrofin_model::dto::{
+    use ferrofin_db::store::guid_to_db;
+    use ferrofin_model::dto::SessionInfoDto;
+    use ferrofin_model::session::{
         ClientCapabilities, GeneralCommand, MessageCommand, PlayRequest, PlaybackProgressInfo,
-        PlaybackStartInfo, PlaybackStopInfo, PlaystateRequest, SessionInfoDto, SessionMessageType,
-        TranscodingInfo,
+        PlaybackStartInfo, PlaybackStopInfo, PlaystateRequest, SessionMessageType, TranscodingInfo,
     };
     use ferrofin_traits::persistence::{ItemPersistenceService, MediaStreamRepository};
     use ferrofin_traits::session::{AuthenticationRequest, AuthenticationResultData};
@@ -665,10 +666,14 @@ mod tests {
     }
 
     async fn seed_movie(db: &Database, id: Uuid, path: &str, with_stream: bool) {
-        let mut item = BaseItemEntity::new(id, "MediaBrowser.Controller.Entities.Movies.Movie");
-        item.path = Some(path.to_owned());
-        item.media_type = Some("Video".to_owned());
-        item.is_folder = false;
+        let item = BaseItemEntity {
+            id: guid_to_db(id),
+            type_: "MediaBrowser.Controller.Entities.Movies.Movie".to_owned(),
+            path: Some(path.to_owned()),
+            media_type: Some("Video".to_owned()),
+            is_folder: false,
+            ..Default::default()
+        };
         FerrofinItemPersistenceService::new(db.clone())
             .save_items(&[item])
             .await

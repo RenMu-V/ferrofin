@@ -227,7 +227,7 @@ async fn record_stats_start(
     auth: &ferrofin_traits::options::AuthorizationInfo,
     info: &PlaybackStartInfo,
 ) {
-    let Some(stats) = state.playback_stats.as_ref() else {
+    let Some(recorder) = state.playback_stats.as_ref() else {
         return;
     };
     let ev = ferrofin_traits::playback_stats::PlayStart {
@@ -244,7 +244,7 @@ async fn record_stats_start(
         device_id: auth.device_id.clone(),
         at: chrono::Utc::now(),
     };
-    let _ = stats.on_start(ev).await;
+    let _ = recorder.on_start(ev).await;
 }
 
 /// Best-effort playback statistics progress ingestion. Never blocks or fails playback.
@@ -253,7 +253,7 @@ async fn record_stats_progress(
     auth: &ferrofin_traits::options::AuthorizationInfo,
     info: &PlaybackProgressInfo,
 ) {
-    let Some(stats) = state.playback_stats.as_ref() else {
+    let Some(recorder) = state.playback_stats.as_ref() else {
         return;
     };
     let uid = auth.user_id();
@@ -272,7 +272,7 @@ async fn record_stats_progress(
         device_id: auth.device_id.clone(),
         at: chrono::Utc::now(),
     };
-    let _ = stats.on_progress(ev).await;
+    let _ = recorder.on_progress(ev).await;
 }
 
 /// Best-effort playback statistics stop ingestion. Never blocks or fails playback.
@@ -281,7 +281,7 @@ async fn record_stats_stop(
     auth: &ferrofin_traits::options::AuthorizationInfo,
     info: &PlaybackStopInfo,
 ) {
-    let Some(stats) = state.playback_stats.as_ref() else {
+    let Some(recorder) = state.playback_stats.as_ref() else {
         return;
     };
     let uid = auth.user_id();
@@ -298,7 +298,7 @@ async fn record_stats_stop(
         device_id: auth.device_id.clone(),
         at: chrono::Utc::now(),
     };
-    let _ = stats.on_stop(ev).await;
+    let _ = recorder.on_stop(ev).await;
 }
 
 /// Best-effort playback-decision metrics update: marks the `PlaybackSessions`
