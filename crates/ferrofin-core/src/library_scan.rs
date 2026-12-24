@@ -40577,7 +40577,11 @@ mod tests {
             .path()
             .join("movies/Heat (1995)/Heat (1995).nfo");
         std::fs::write(&nfo, "<movie><plot>NFO one.</plot></movie>").unwrap();
-        library.scanner(&base).scan_all().await.unwrap();
+        library
+            .scanner(&base)
+            .scan_with(None, &dashboard("missing"))
+            .await
+            .unwrap();
         library.mark_probed().await;
         let first = library.stored().await;
         assert_eq!(first.overview.as_deref(), Some("NFO one."));
@@ -40600,7 +40604,11 @@ mod tests {
         vote.store(75, std::sync::atomic::Ordering::SeqCst);
         requests.lock().unwrap().clear();
 
-        library.scanner(&base).scan_all().await.unwrap();
+        library
+            .scanner(&base)
+            .scan_with(None, &dashboard("missing"))
+            .await
+            .unwrap();
 
         let asked = requests.lock().unwrap().clone();
         assert!(

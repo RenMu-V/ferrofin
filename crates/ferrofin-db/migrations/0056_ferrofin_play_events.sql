@@ -20,7 +20,11 @@ CREATE TABLE "FerrofinPlayEvents" (
     "Status"             TEXT NOT NULL DEFAULT 'playing'
 ) WITHOUT ROWID;
 
-CREATE INDEX "FerrofinIX_PlayEvents_UserId_StartedAt" ON "FerrofinPlayEvents" ("UserId", "StartedAt");
-CREATE INDEX "FerrofinIX_PlayEvents_ItemId_StartedAt" ON "FerrofinPlayEvents" ("ItemId", "StartedAt");
-CREATE INDEX "FerrofinIX_PlayEvents_StartedAt"        ON "FerrofinPlayEvents" ("StartedAt");
-CREATE INDEX "FerrofinIX_PlayEvents_Playing"          ON "FerrofinPlayEvents" ("LastReportAt") WHERE "Status" = 'playing';
+CREATE INDEX "FerrofinIX_PlayEvents_UserId_StartedAt"
+    ON "FerrofinPlayEvents" ("UserId", "StartedAt", "ItemId", "StartPositionTicks", "MaxPositionTicks");
+CREATE INDEX "FerrofinIX_PlayEvents_ItemId_StartedAt"
+    ON "FerrofinPlayEvents" ("ItemId", "StartedAt", "UserId", "StartPositionTicks", "MaxPositionTicks");
+CREATE INDEX "FerrofinIX_PlayEvents_StartedAt"
+    ON "FerrofinPlayEvents" ("StartedAt", "ItemId", "UserId", "StartPositionTicks", "MaxPositionTicks");
+CREATE INDEX "FerrofinIX_PlayEvents_Playing"
+    ON "FerrofinPlayEvents" ("LastReportAt") WHERE "Status" = 'playing';

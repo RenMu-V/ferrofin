@@ -23,18 +23,17 @@ use crate::db_error::db_err;
 /// SQL expression computing progress-based watched duration in milliseconds,
 /// clamped to `[0, RunTimeTicks / 10_000]` when `RunTimeTicks > 0`.
 const WATCHED_MS_EXPR: &str = r#"MIN(
-    CAST(MAX(0, e."MaxPositionTicks" - e."StartPositionTicks") / 10000 AS INTEGER),
+    MAX(0, e."MaxPositionTicks" - e."StartPositionTicks") / 10000,
     CASE
-        WHEN b."RunTimeTicks" IS NOT NULL AND b."RunTimeTicks" > 0
-            THEN CAST(b."RunTimeTicks" / 10000 AS INTEGER)
+        WHEN b."RunTimeTicks" > 0
+            THEN b."RunTimeTicks" / 10000
         ELSE 9223372036854775807
     END
 )"#;
 
 /// SQL predicate evaluating whether a play event reached the 90% completion bar.
 const COMPLETED_EXPR: &str = r#"CASE
-    WHEN b."RunTimeTicks" IS NOT NULL
-         AND b."RunTimeTicks" > 0
+    WHEN b."RunTimeTicks" > 0
          AND e."MaxPositionTicks" * 10 >= b."RunTimeTicks" * 9
         THEN 1
     ELSE 0
@@ -448,44 +447,10 @@ pub(crate) async fn users(
         .map(like_contains_pattern);
 
     let order_clause = match q.sort.as_str() {
-        "WatchedDesc" => r#""WatchedMs" DESC, e."UserId" ASC"#,
-        "LastPlayedDesc" => r#""LastPlayedAt" DESC, e."UserId" ASC"#,
-        _ => r#""Plays" DESC, e."UserId" ASC"#,
+        "WatchedDesc" => r#""WatchedMs" DESC, "UserId" ASC"#,
+        "LastPlayedDesc" => r#""LastPlayedAt" DESC, "UserId" ASC"#,
+        _ => r#""Plays" DESC, "UserId" ASC"#,
     };
-
-    let total: i64 = if let Some(pat) = &search_pat {
-        sqlx::query_scalar(
-            r#"SELECT COUNT(DISTINCT e."UserId")
-               FROM "FerrofinPlayEvents" e
-               LEFT JOIN "Users" u ON u."Id" = e."UserId"
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
-                 AND LOWER(COALESCE(u."Username", '')) LIKE LOWER(?3) ESCAPE '\'"#,
-        )
-        .bind(&start)
-        .bind(&end)
-        .bind(pat)
-        .fetch_one(db.pool())
-        .await
-        .map_err(db_err)?
-    } else {
-        sqlx::query_scalar(
-            r#"SELECT COUNT(DISTINCT e."UserId")
-               FROM "FerrofinPlayEvents" e
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2"#,
-        )
-        .bind(&start)
-        .bind(&end)
-        .fetch_one(db.pool())
-        .await
-        .map_err(db_err)?
-    };
-
-    if total == 0 {
-        return Ok(PlayUserPageDto {
-            total: 0,
-            items: Vec::new(),
-        });
-    }
 
     let rows_sql = if search_pat.is_some() {
         format!(
@@ -496,7 +461,8 @@ pub(crate) async fn users(
                  COUNT(DISTINCT e."ItemId") AS "DistinctItems",
                  COALESCE(SUM({WATCHED_MS_EXPR}), 0) AS "WatchedMs",
                  COALESCE(SUM({COMPLETED_EXPR}), 0) AS "CompletedPlays",
-                 MAX(e."StartedAt") AS "LastPlayedAt"
+                 MAX(e."StartedAt") AS "LastPlayedAt",
+                 COUNT(*) OVER () AS "Total"
                FROM "FerrofinPlayEvents" e
                LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
                LEFT JOIN "Users" u ON u."Id" = e."UserId"
@@ -515,7 +481,8 @@ pub(crate) async fn users(
                  COUNT(DISTINCT e."ItemId") AS "DistinctItems",
                  COALESCE(SUM({WATCHED_MS_EXPR}), 0) AS "WatchedMs",
                  COALESCE(SUM({COMPLETED_EXPR}), 0) AS "CompletedPlays",
-                 MAX(e."StartedAt") AS "LastPlayedAt"
+                 MAX(e."StartedAt") AS "LastPlayedAt",
+                 COUNT(*) OVER () AS "Total"
                FROM "FerrofinPlayEvents" e
                LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
                LEFT JOIN "Users" u ON u."Id" = e."UserId"
@@ -545,6 +512,37 @@ pub(crate) async fn users(
             .fetch_all(db.pool())
             .await
             .map_err(db_err)?
+    };
+
+    let total: i64 = if let Some(first) = raw_rows.first() {
+        first.try_get("Total").map_err(db_err)?
+    } else if offset == 0 {
+        0
+    } else if let Some(pat) = &search_pat {
+        sqlx::query_scalar(
+            r#"SELECT COUNT(DISTINCT e."UserId")
+               FROM "FerrofinPlayEvents" e
+               LEFT JOIN "Users" u ON u."Id" = e."UserId"
+               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
+                 AND LOWER(COALESCE(u."Username", '')) LIKE LOWER(?3) ESCAPE '\'"#,
+        )
+        .bind(&start)
+        .bind(&end)
+        .bind(pat)
+        .fetch_one(db.pool())
+        .await
+        .map_err(db_err)?
+    } else {
+        sqlx::query_scalar(
+            r#"SELECT COUNT(DISTINCT e."UserId")
+               FROM "FerrofinPlayEvents" e
+               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2"#,
+        )
+        .bind(&start)
+        .bind(&end)
+        .fetch_one(db.pool())
+        .await
+        .map_err(db_err)?
     };
 
     let mut items = Vec::with_capacity(raw_rows.len());
@@ -695,40 +693,6 @@ pub(crate) async fn items(
         .filter(|s| !s.is_empty())
         .map(like_contains_pattern);
 
-    let total: i64 = if let Some(pat) = &search_pat {
-        sqlx::query_scalar(
-            r#"SELECT COUNT(DISTINCT e."ItemId")
-               FROM "FerrofinPlayEvents" e
-               LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
-                 AND LOWER(COALESCE(b."Name", '')) LIKE LOWER(?3) ESCAPE '\'"#,
-        )
-        .bind(&start)
-        .bind(&end)
-        .bind(pat)
-        .fetch_one(db.pool())
-        .await
-        .map_err(db_err)?
-    } else {
-        sqlx::query_scalar(
-            r#"SELECT COUNT(DISTINCT e."ItemId")
-               FROM "FerrofinPlayEvents" e
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2"#,
-        )
-        .bind(&start)
-        .bind(&end)
-        .fetch_one(db.pool())
-        .await
-        .map_err(db_err)?
-    };
-
-    if total == 0 {
-        return Ok(PlayItemPageDto {
-            total: 0,
-            items: Vec::new(),
-        });
-    }
-
     let order_by = match q.sort.as_str() {
         "PlaysDesc" => r#""Plays" DESC, "ItemId" ASC"#,
         "AvgWatchedDesc" => r#""AvgWatchedMs" DESC, "ItemId" ASC"#,
@@ -737,40 +701,56 @@ pub(crate) async fn items(
 
     let rows_sql = if search_pat.is_some() {
         format!(
-            r#"SELECT
-                 e."ItemId" AS "ItemId",
-                 COALESCE(b."Name", '') AS "Name",
-                 b."SeriesName" AS "SeriesName",
-                 b."RunTimeTicks" AS "RunTimeTicks",
-                 COUNT(*) AS "Plays",
-                 COUNT(DISTINCT e."UserId") AS "UniqueUsers",
-                 COALESCE(SUM({WATCHED_MS_EXPR}), 0) AS "WatchedMs",
-                 CAST(COALESCE(SUM({WATCHED_MS_EXPR}), 0) / COUNT(*) AS INTEGER) AS "AvgWatchedMs",
-                 COALESCE(SUM({COMPLETED_EXPR}), 0) AS "CompletedPlays"
-               FROM "FerrofinPlayEvents" e
-               LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
-                 AND LOWER(COALESCE(b."Name", '')) LIKE LOWER(?3) ESCAPE '\'
-               GROUP BY e."ItemId"
+            r#"WITH agg AS (
+                 SELECT
+                   e."ItemId" AS "ItemId",
+                   COALESCE(b."Name", '') AS "Name",
+                   b."SeriesName" AS "SeriesName",
+                   b."RunTimeTicks" AS "RunTimeTicks",
+                   COUNT(*) AS "Plays",
+                   COUNT(DISTINCT e."UserId") AS "UniqueUsers",
+                   COALESCE(SUM({WATCHED_MS_EXPR}), 0) AS "WatchedMs",
+                   COALESCE(SUM({COMPLETED_EXPR}), 0) AS "CompletedPlays"
+                 FROM "FerrofinPlayEvents" e
+                 LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
+                 WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
+                   AND LOWER(COALESCE(b."Name", '')) LIKE LOWER(?3) ESCAPE '\'
+                 GROUP BY e."ItemId"
+               )
+               SELECT
+                 "ItemId", "Name", "SeriesName", "RunTimeTicks",
+                 "Plays", "UniqueUsers", "WatchedMs",
+                 ("WatchedMs" / "Plays") AS "AvgWatchedMs",
+                 "CompletedPlays",
+                 COUNT(*) OVER () AS "Total"
+               FROM agg
                ORDER BY {order_by}
                LIMIT ?4 OFFSET ?5"#
         )
     } else {
         format!(
-            r#"SELECT
-                 e."ItemId" AS "ItemId",
-                 COALESCE(b."Name", '') AS "Name",
-                 b."SeriesName" AS "SeriesName",
-                 b."RunTimeTicks" AS "RunTimeTicks",
-                 COUNT(*) AS "Plays",
-                 COUNT(DISTINCT e."UserId") AS "UniqueUsers",
-                 COALESCE(SUM({WATCHED_MS_EXPR}), 0) AS "WatchedMs",
-                 CAST(COALESCE(SUM({WATCHED_MS_EXPR}), 0) / COUNT(*) AS INTEGER) AS "AvgWatchedMs",
-                 COALESCE(SUM({COMPLETED_EXPR}), 0) AS "CompletedPlays"
-               FROM "FerrofinPlayEvents" e
-               LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
-               GROUP BY e."ItemId"
+            r#"WITH agg AS (
+                 SELECT
+                   e."ItemId" AS "ItemId",
+                   COALESCE(b."Name", '') AS "Name",
+                   b."SeriesName" AS "SeriesName",
+                   b."RunTimeTicks" AS "RunTimeTicks",
+                   COUNT(*) AS "Plays",
+                   COUNT(DISTINCT e."UserId") AS "UniqueUsers",
+                   COALESCE(SUM({WATCHED_MS_EXPR}), 0) AS "WatchedMs",
+                   COALESCE(SUM({COMPLETED_EXPR}), 0) AS "CompletedPlays"
+                 FROM "FerrofinPlayEvents" e
+                 LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
+                 WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
+                 GROUP BY e."ItemId"
+               )
+               SELECT
+                 "ItemId", "Name", "SeriesName", "RunTimeTicks",
+                 "Plays", "UniqueUsers", "WatchedMs",
+                 ("WatchedMs" / "Plays") AS "AvgWatchedMs",
+                 "CompletedPlays",
+                 COUNT(*) OVER () AS "Total"
+               FROM agg
                ORDER BY {order_by}
                LIMIT ?3 OFFSET ?4"#
         )
@@ -795,6 +775,37 @@ pub(crate) async fn items(
             .fetch_all(db.pool())
             .await
             .map_err(db_err)?
+    };
+
+    let total: i64 = if let Some(first) = raw_rows.first() {
+        first.try_get("Total").map_err(db_err)?
+    } else if offset == 0 {
+        0
+    } else if let Some(pat) = &search_pat {
+        sqlx::query_scalar(
+            r#"SELECT COUNT(DISTINCT e."ItemId")
+               FROM "FerrofinPlayEvents" e
+               LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
+               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
+                 AND LOWER(COALESCE(b."Name", '')) LIKE LOWER(?3) ESCAPE '\'"#,
+        )
+        .bind(&start)
+        .bind(&end)
+        .bind(pat)
+        .fetch_one(db.pool())
+        .await
+        .map_err(db_err)?
+    } else {
+        sqlx::query_scalar(
+            r#"SELECT COUNT(DISTINCT e."ItemId")
+               FROM "FerrofinPlayEvents" e
+               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2"#,
+        )
+        .bind(&start)
+        .bind(&end)
+        .fetch_one(db.pool())
+        .await
+        .map_err(db_err)?
     };
 
     let mut items = Vec::with_capacity(raw_rows.len());
@@ -1176,9 +1187,7 @@ mod tests {
         assert_eq!(s_row.0, 500_000_000);
         assert_eq!(s_row.1, 500_000_000);
 
-        let swept = sweep_stale_at(&db, Utc::now())
-            .await
-            .unwrap();
+        let swept = sweep_stale_at(&db, Utc::now()).await.unwrap();
         assert_eq!(swept, 1);
 
         let old_after = await_status(&db, "pk-prog-old", "abandoned").await;

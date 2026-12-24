@@ -543,7 +543,14 @@ async fn a_probed_multi_episode_file_looks_up_the_items_range_not_its_nfos() {
     .await;
     let id = derive_item_id(BaseItemKind::Episode, &file.to_string_lossy()).expect("id");
 
-    scanner.scan_all().await.expect("first");
+    let full = ferrofin_traits::providers::MetadataRefreshOptions::for_item_refresh(
+        ferrofin_traits::providers::MetadataRefreshMode::FullRefresh,
+        ferrofin_traits::providers::MetadataRefreshMode::Default,
+        false,
+        false,
+        false,
+    );
+    scanner.scan_with(None, &full).await.expect("first");
     let row = items.retrieve_item(id).await.expect("read").expect("row");
     assert_eq!(probes.load(Ordering::SeqCst), 1, "the new file was probed");
     assert_eq!(
