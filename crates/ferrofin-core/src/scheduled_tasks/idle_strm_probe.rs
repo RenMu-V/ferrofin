@@ -23,9 +23,9 @@ use ferrofin_traits::session::SessionManager;
 use futures_util::future::join_all;
 use uuid::Uuid;
 
-use crate::db_error::db_err;
 use crate::library_scan::LibraryScanner;
 
+use super::idle_strm_probe_repository;
 use super::{ScheduledTask, TaskProgress, interval_hours};
 
 const DEFAULT_GRACE_SECS: u64 = 5;
@@ -132,22 +132,7 @@ impl IdleStrmProbeTask {
     }
 
     async fn unprobed_strm_items(&self) -> Result<Vec<(String, String)>, ServiceError> {
-        let rows: Vec<(String, String)> = sqlx::query_as(
-            r#"SELECT "Id", "Path"
-               FROM "BaseItems"
-               WHERE "IsFolder" = 0
-                 AND COALESCE("IsVirtualItem", 0) = 0
-                 AND "MediaType" IN ('Video', 'Audio')
-                 AND "Path" IS NOT NULL
-                 AND LOWER("Path") LIKE '%.strm'
-                 AND NOT EXISTS (
-                     SELECT 1 FROM "MediaStreamInfos" m WHERE m."ItemId" = "BaseItems"."Id"
-                 )
-               ORDER BY "DateCreated" DESC"#,
-        )
-        .fetch_all(self.db.pool())
-        .await
-        .map_err(db_err)?;
+        let rows = idle_strm_probe_repository::unprobed_strm_items(&self.db).await?;
 
         let now = Instant::now();
         let mut failed = self
@@ -164,14 +149,7 @@ impl IdleStrmProbeTask {
     }
 
     async fn has_cached_streams(&self, item_id: &str) -> Result<bool, ServiceError> {
-        let exists: i64 = sqlx::query_scalar(
-            r#"SELECT EXISTS(SELECT 1 FROM "MediaStreamInfos" WHERE "ItemId" = ?1)"#,
-        )
-        .bind(item_id)
-        .fetch_one(self.db.pool())
-        .await
-        .map_err(db_err)?;
-        Ok(exists != 0)
+        idle_strm_probe_repository::has_cached_streams(&self.db, item_id).await
     }
 
     async fn is_idle(&self) -> Result<bool, ServiceError> {

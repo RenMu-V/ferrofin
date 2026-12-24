@@ -26,6 +26,7 @@ use ferrofin_model::entities::CollectionTypeOptions;
 use ferrofin_providers::TmdbClient;
 use ferrofin_traits::library::VirtualFolderManager;
 use ferrofin_traits::persistence::ItemRepository;
+use ferrofin_traits::providers::{MetadataRefreshMode, MetadataRefreshOptions};
 
 /// The stand-in's answer to request path `path`; `None` is a 404.
 fn answer(path: &str) -> Option<&'static str> {
@@ -150,13 +151,20 @@ async fn first_scan(tmp: &Path, display_order: &str) -> ([Option<String>; 2], Ve
         Arc::new(ItemTypeLookup::new()),
     ));
     let (base, log) = spawn_tmdb();
+    let refresh = MetadataRefreshOptions::for_item_refresh(
+        MetadataRefreshMode::FullRefresh,
+        MetadataRefreshMode::Default,
+        false,
+        false,
+        false,
+    );
     LibraryScanner::new(vf, Arc::new(FerrofinFileSystem::new()), persistence)
         .with_items(Arc::clone(&items))
         .with_metadata(
             Arc::new(TmdbClient::new().with_base_url(&base)),
             tmp.join("metadata"),
         )
-        .scan_all()
+        .scan_with(None, &refresh)
         .await
         .expect("scan");
     let mut names = [None, None];

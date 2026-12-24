@@ -238,6 +238,7 @@ pub mod playback_activity;
 pub mod playback_metrics;
 mod playback_sessions_repository;
 pub mod playback_stats;
+mod playback_stats_repository;
 pub mod plugin_config_adoption;
 pub mod plugin_manager;
 pub mod plugin_offered_item_repository;

@@ -41,6 +41,7 @@ use tracing::Instrument as _;
 pub mod application;
 pub mod channels;
 pub mod idle_strm_probe;
+mod idle_strm_probe_repository;
 pub mod library;
 pub mod live_tv;
 pub mod maintenance;

@@ -519,7 +519,14 @@ async fn the_providers_still_fill_a_type_the_nfo_names_none_for() {
     })
     .await;
 
-    Box::pin(f.scanner_knowing_heat().scan_all())
+    let full_refresh = MetadataRefreshOptions::for_item_refresh(
+        MetadataRefreshMode::FullRefresh,
+        MetadataRefreshMode::FullRefresh,
+        false,
+        false,
+        false,
+    );
+    Box::pin(f.scanner_knowing_heat().scan_with(None, &full_refresh))
         .await
         .expect("scan");
 

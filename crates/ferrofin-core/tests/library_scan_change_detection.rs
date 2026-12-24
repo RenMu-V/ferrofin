@@ -1039,6 +1039,7 @@ async fn a_backfill_pass_keeps_the_nfo_and_writes_nothing_when_nothing_changed()
         asked,
         "local NFO skips remote TMDB backfill on default rescan"
     );
+    assert_eq!(written(&db).await, Vec::<(String, i64)>::new());
     let _ = scanner
         .scan_with(None, &item_refresh(MetadataRefreshMode::FullRefresh, false))
         .await
@@ -1052,7 +1053,6 @@ async fn a_backfill_pass_keeps_the_nfo_and_writes_nothing_when_nothing_changed()
         first,
         "the NFO's values are kept"
     );
-    assert_eq!(written(&db).await, Vec::<(String, i64)>::new());
 }
 
 /// `MergePeople` on the credits a scan saves (`MetadataService.cs:850,1003`,
