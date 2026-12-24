@@ -3631,7 +3631,10 @@ pub async fn build_app_state(
         .with_ldap(ldap)
         .with_sso(sso)
         .with_backup(backup)
-        .with_playback_metrics(playback_metrics);
+        .with_playback_metrics(playback_metrics)
+        .with_playback_stats(Arc::new(ferrofin_core::FerrofinPlaybackStats::new(
+            db.clone(),
+        )));
 
     // Establishing the watches is a FILESYSTEM WALK, not a registration: an
     // inotify recursive watch adds one kernel watch per directory under every

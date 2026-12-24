@@ -43,6 +43,7 @@ pub mod metrics;
 pub mod net;
 pub mod options;
 pub mod persistence;
+pub mod playback_stats;
 pub mod plugins;
 pub mod providers;
 pub mod remote_images;

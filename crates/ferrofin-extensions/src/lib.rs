@@ -39,6 +39,7 @@ pub mod intro_skipper;
 pub mod ldap_auth;
 mod library_pages;
 pub mod merge_versions;
+pub mod playback_stats;
 mod profile_images;
 pub mod sso;
 
@@ -157,6 +158,7 @@ pub fn builtin_extensions() -> Vec<Arc<dyn Extension>> {
         Arc::new(file_transformation::FileTransformationExtension),
         Arc::new(merge_versions::MergeVersionsExtension),
         Arc::new(ferrofin_settings::FerrofinSettingsExtension),
+        Arc::new(playback_stats::PlaybackStatsExtension),
         Arc::new(ldap_auth::LdapAuthExtension),
         Arc::new(sso::SsoExtension),
     ]
@@ -629,7 +631,7 @@ mod tests {
     #[test]
     fn registered_plugins_carry_each_extensions_seed_config_and_pages() {
         let extensions = builtin_extensions();
-        assert_eq!(extensions.len(), 6);
+        assert_eq!(extensions.len(), 7);
         let plugins = registered_plugins(&extensions);
         assert_eq!(plugins.len(), extensions.len());
         for (plugin, ext) in plugins.iter().zip(&extensions) {
@@ -649,7 +651,7 @@ mod tests {
     fn extension_ids_are_unique() {
         let ids: std::collections::HashSet<Uuid> =
             builtin_extensions().iter().map(|e| e.id()).collect();
-        assert_eq!(ids.len(), 6, "plugin ids double as /Plugins keys");
+        assert_eq!(ids.len(), 7, "plugin ids double as /Plugins keys");
     }
 
     #[tokio::test]

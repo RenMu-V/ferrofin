@@ -128,6 +128,7 @@ pub mod devices;
 pub mod display_preferences;
 pub mod environment;
 pub mod ferrofin_settings;
+pub mod playback_stats;
 pub mod filter;
 pub mod genres;
 pub mod hls;
@@ -811,6 +812,12 @@ pub const PLUGIN_ROUTES: &[(&str, &str, &str)] = &[
 /// [`canonicalize_path`](crate::routes::canonicalize_path) reads this list
 /// too; a test in `routes.rs` keeps it in step with the handlers' route calls.
 pub const UNLISTED_ROUTES: &[&str] = &[
+    "/Ferrofin/Playback/Items",
+    "/Ferrofin/Playback/Items/{itemId}",
+    "/Ferrofin/Playback/Live",
+    "/Ferrofin/Playback/Overview",
+    "/Ferrofin/Playback/Users",
+    "/Ferrofin/Playback/Users/{userId}",
     "/Ferrofin/Settings",
     "/Intros/DisabledEpisodes/Update",
     "/Intros/DisabledEpisodes/{SeasonId}",
@@ -10415,6 +10422,9 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
     // The Ferrofin plugin's settings page — not a contract operation, so in
     // neither REAL_ROUTES nor EXTENSION_ROUTES.
     let router = ferrofin_settings::register(router);
+    // Admin playback statistics (`/Ferrofin/Playback/*`) — Ferrofin-owned, not
+    // a contract operation.
+    let router = playback_stats::register(router);
     // The LDAP-Auth plugin's own controller — not a contract operation, so
     // listed in PLUGIN_ROUTES.
     let router = ldap::register(router);

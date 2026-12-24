@@ -202,7 +202,103 @@ async fn report_playback_start(
     info.session_id = Some(current_session_id(&state, &auth).await?);
     state.sessions.on_playback_start(&info).await?;
     record_metrics_started(&state, info.play_session_id.as_deref()).await;
+    record_stats_start(&state, &auth, &info).await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Computes the deduplication key for a playback statistics row.
+fn stats_play_key(
+    play_session_id: Option<&str>,
+    session_id: Option<&str>,
+    item_id: Uuid,
+) -> String {
+    if let Some(psid) = play_session_id.filter(|s| !s.is_empty()) {
+        return psid.to_owned();
+    }
+    if let Some(sid) = session_id.filter(|s| !s.is_empty()) {
+        return format!("{sid}:{item_id}");
+    }
+    Uuid::new_v4().to_string()
+}
+
+/// Best-effort playback statistics start ingestion. Never blocks or fails playback.
+async fn record_stats_start(
+    state: &AppState,
+    auth: &ferrofin_traits::options::AuthorizationInfo,
+    info: &PlaybackStartInfo,
+) {
+    let Some(stats) = state.playback_stats.as_ref() else {
+        return;
+    };
+    let ev = ferrofin_traits::playback_stats::PlayStart {
+        play_key: stats_play_key(
+            info.play_session_id.as_deref(),
+            info.session_id.as_deref(),
+            info.item_id,
+        ),
+        user_id: auth.user_id(),
+        item_id: info.item_id,
+        position_ticks: info.position_ticks.unwrap_or(0),
+        play_method: Some(format!("{:?}", info.play_method)),
+        client: auth.client.clone(),
+        device_id: auth.device_id.clone(),
+        at: chrono::Utc::now(),
+    };
+    let _ = stats.on_start(ev).await;
+}
+
+/// Best-effort playback statistics progress ingestion. Never blocks or fails playback.
+async fn record_stats_progress(
+    state: &AppState,
+    auth: &ferrofin_traits::options::AuthorizationInfo,
+    info: &PlaybackProgressInfo,
+) {
+    let Some(stats) = state.playback_stats.as_ref() else {
+        return;
+    };
+    let uid = auth.user_id();
+    let ev = ferrofin_traits::playback_stats::PlayProgress {
+        play_key: stats_play_key(
+            info.play_session_id.as_deref(),
+            info.session_id.as_deref(),
+            info.item_id,
+        ),
+        position_ticks: info.position_ticks.unwrap_or(0),
+        is_paused: info.is_paused,
+        user_id: (!uid.is_nil()).then_some(uid),
+        item_id: Some(info.item_id),
+        play_method: Some(format!("{:?}", info.play_method)),
+        client: auth.client.clone(),
+        device_id: auth.device_id.clone(),
+        at: chrono::Utc::now(),
+    };
+    let _ = stats.on_progress(ev).await;
+}
+
+/// Best-effort playback statistics stop ingestion. Never blocks or fails playback.
+async fn record_stats_stop(
+    state: &AppState,
+    auth: &ferrofin_traits::options::AuthorizationInfo,
+    info: &PlaybackStopInfo,
+) {
+    let Some(stats) = state.playback_stats.as_ref() else {
+        return;
+    };
+    let uid = auth.user_id();
+    let ev = ferrofin_traits::playback_stats::PlayStop {
+        play_key: stats_play_key(
+            info.play_session_id.as_deref(),
+            info.session_id.as_deref(),
+            info.item_id,
+        ),
+        position_ticks: info.position_ticks,
+        user_id: (!uid.is_nil()).then_some(uid),
+        item_id: Some(info.item_id),
+        client: auth.client.clone(),
+        device_id: auth.device_id.clone(),
+        at: chrono::Utc::now(),
+    };
+    let _ = stats.on_stop(ev).await;
 }
 
 /// Best-effort playback-decision metrics update: marks the `PlaybackSessions`
@@ -255,6 +351,7 @@ async fn report_playback_progress(
     }
     // The controller reports client-driven progress, so `is_automated` is false.
     state.sessions.on_playback_progress(&info, false).await?;
+    record_stats_progress(&state, &auth, &info).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -332,6 +429,7 @@ async fn finish_playback_stop(
         kill_session_transcodes(&state, &auth, info.play_session_id.as_deref()).await;
         state.sessions.on_playback_stopped(&info).await?;
         record_metrics_stopped(&state, info.play_session_id.as_deref(), info.position_ticks).await;
+        record_stats_stop(&state, &auth, &info).await;
         Ok(())
     }))
     .await
@@ -398,6 +496,7 @@ async fn on_playback_start(
     info.session_id = Some(current_session_id(&state, &auth).await?);
     state.sessions.on_playback_start(&info).await?;
     record_metrics_started(&state, info.play_session_id.as_deref()).await;
+    record_stats_start(&state, &auth, &info).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -477,6 +576,7 @@ async fn on_playback_progress(
             .await;
     }
     state.sessions.on_playback_progress(&info, false).await?;
+    record_stats_progress(&state, &auth, &info).await;
     Ok(StatusCode::NO_CONTENT)
 }
 

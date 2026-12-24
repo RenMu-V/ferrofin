@@ -1,0 +1,248 @@
+//! Admin playback statistics DTOs (`/Ferrofin/Playback/*`).
+//!
+//! Ferrofin-owned observability models for per-user play counts, per-item
+//! watch duration, completion rate, and live playback snapshots. Not part of
+//! Jellyfin's OpenAPI contract.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+/// Overview response for `GET /Ferrofin/Playback/Overview`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlaybackOverviewDto {
+    /// Number of currently active playback sessions.
+    pub live_sessions: i64,
+    /// Number of distinct users currently playing media.
+    pub live_users: i64,
+    /// Total play events whose start falls in the requested window.
+    pub plays: i64,
+    /// Sum of watched milliseconds across all plays in the window.
+    pub watched_ms: i64,
+    /// Average watched milliseconds per play (`0` when `plays == 0`).
+    pub avg_watched_ms: i64,
+    /// Distinct users with at least one play in the window.
+    pub active_users: i64,
+    /// Top items by watched duration (at most 5).
+    pub top_items: Vec<TopItemDto>,
+    /// Top users by play count (at most 5).
+    pub top_users: Vec<TopUserDto>,
+}
+
+/// One top-watched item entry inside [`PlaybackOverviewDto`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct TopItemDto {
+    /// Library item identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub item_id: Uuid,
+    /// Item display name (falls back to empty string if deleted).
+    pub name: String,
+    /// Number of plays in the window.
+    pub plays: i64,
+    /// Total watched milliseconds in the window.
+    pub watched_ms: i64,
+}
+
+/// One top-active user entry inside [`PlaybackOverviewDto`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct TopUserDto {
+    /// User identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: Uuid,
+    /// Username.
+    pub name: String,
+    /// Number of plays in the window.
+    pub plays: i64,
+    /// Total watched milliseconds in the window.
+    pub watched_ms: i64,
+}
+
+/// One active playback session returned by `GET /Ferrofin/Playback/Live`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct LiveSessionDto {
+    /// Playing user identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: Uuid,
+    /// Playing username, if present on the session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_name: Option<String>,
+    /// Currently playing item identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub item_id: Uuid,
+    /// Currently playing item title, if present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_name: Option<String>,
+    /// Current playback position in milliseconds.
+    pub position_ms: i64,
+    /// Total item runtime in milliseconds, if known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_ms: Option<i64>,
+    /// Whether playback is currently paused.
+    pub is_paused: bool,
+    /// Active play method (`DirectPlay`, `DirectStream`, `Transcode`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub play_method: Option<String>,
+    /// Client application name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    /// Client device identifier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    /// Session playback timestamp, if available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "date-time")]
+    pub started_at: Option<DateTime<Utc>>,
+}
+
+/// One aggregated user row in `GET /Ferrofin/Playback/Users`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlayUserRowDto {
+    /// User identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: Uuid,
+    /// Username.
+    pub name: String,
+    /// Total play sessions in the window.
+    pub plays: i64,
+    /// Distinct items played in the window.
+    pub distinct_items: i64,
+    /// Total watched milliseconds in the window.
+    pub watched_ms: i64,
+    /// Average watched milliseconds per play (`0` when `plays == 0`).
+    pub avg_watched_ms: i64,
+    /// Number of plays reaching the completion threshold (`>= 90%`).
+    pub completed_plays: i64,
+    /// Number of currently live playback sessions for this user.
+    pub live_now: i64,
+    /// Most recent play start timestamp in the window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "date-time")]
+    pub last_played_at: Option<DateTime<Utc>>,
+}
+
+/// Paginated user playback statistics response.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlayUserPageDto {
+    /// Total matched rows before pagination.
+    pub total: i64,
+    /// Page items.
+    pub items: Vec<PlayUserRowDto>,
+}
+
+/// One calendar-day bucket (`+08:00`) for trend charts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlayDailyDto {
+    /// Date formatted as `YYYY-MM-DD` in `+08:00`.
+    pub date: String,
+    /// Play count starting on that day.
+    pub plays: i64,
+    /// Total watched milliseconds for plays starting on that day.
+    pub watched_ms: i64,
+}
+
+/// One recent play entry inside [`PlayUserDetailDto`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlayRecentDto {
+    /// Library item identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub item_id: Uuid,
+    /// Item display name.
+    pub item_name: String,
+    /// UTC start timestamp of the play session.
+    #[schema(value_type = String, format = "date-time")]
+    pub started_at: DateTime<Utc>,
+    /// Watched duration in milliseconds.
+    pub watched_ms: i64,
+    /// Whether this play reached the completion threshold (`>= 90%`).
+    pub completed: bool,
+    /// Play method used for this session, if recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub play_method: Option<String>,
+}
+
+/// Detailed playback statistics for a single user (`GET /Ferrofin/Playback/Users/{userId}`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlayUserDetailDto {
+    /// Aggregated user summary in the requested window.
+    pub summary: PlayUserRowDto,
+    /// Daily buckets across the full window (zero-filled for empty days).
+    pub daily: Vec<PlayDailyDto>,
+    /// Most recent 50 plays ordered by `StartedAt` descending.
+    pub recent: Vec<PlayRecentDto>,
+}
+
+/// One aggregated media-item row in `GET /Ferrofin/Playback/Items`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlayItemRowDto {
+    /// Library item identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub item_id: Uuid,
+    /// Item display name.
+    pub name: String,
+    /// Owning series name for episodes, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_name: Option<String>,
+    /// Item runtime in milliseconds, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime_ms: Option<i64>,
+    /// Total play sessions in the window.
+    pub plays: i64,
+    /// Distinct users who played this item in the window.
+    pub unique_users: i64,
+    /// Total watched milliseconds in the window.
+    pub watched_ms: i64,
+    /// Average watched milliseconds per play (`0` when `plays == 0`).
+    pub avg_watched_ms: i64,
+    /// Ratio of completed plays to total plays (`0.0`..=`1.0`, rounded to 2 decimals).
+    pub completion_rate: f64,
+    /// Number of currently live playback sessions for this item.
+    pub live_now: i64,
+}
+
+/// Paginated item playback statistics response.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlayItemPageDto {
+    /// Total matched rows before pagination.
+    pub total: i64,
+    /// Page items.
+    pub items: Vec<PlayItemRowDto>,
+}
+
+/// Per-user breakdown row inside [`PlayItemDetailDto`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlayItemUserDto {
+    /// User identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: Uuid,
+    /// Username.
+    pub name: String,
+    /// Number of plays of this item by the user in the window.
+    pub plays: i64,
+    /// Total watched milliseconds of this item by the user in the window.
+    pub watched_ms: i64,
+}
+
+/// Detailed playback statistics for a single item (`GET /Ferrofin/Playback/Items/{itemId}`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlayItemDetailDto {
+    /// Aggregated item summary in the requested window.
+    pub summary: PlayItemRowDto,
+    /// Daily buckets across the full window (zero-filled for empty days).
+    pub daily: Vec<PlayDailyDto>,
+    /// Top 50 viewers ordered by watched duration descending.
+    pub per_user: Vec<PlayItemUserDto>,
+}

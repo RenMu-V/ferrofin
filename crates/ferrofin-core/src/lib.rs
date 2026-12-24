@@ -237,6 +237,7 @@ pub mod people_repository;
 pub mod playback_activity;
 pub mod playback_metrics;
 mod playback_sessions_repository;
+pub mod playback_stats;
 pub mod plugin_config_adoption;
 pub mod plugin_manager;
 pub mod plugin_offered_item_repository;
@@ -332,6 +333,7 @@ pub use notify_watcher::NotifyFileSystemWatcher;
 pub use path_manager::FerrofinPathManager;
 pub use people_repository::FerrofinPeopleRepository;
 pub use playback_metrics::FerrofinPlaybackMetrics;
+pub use playback_stats::FerrofinPlaybackStats;
 pub use plugin_manager::{
     FerrofinPluginManager, PluginConfigPage, RegisteredPlugin, merge_plugin_registrations,
 };

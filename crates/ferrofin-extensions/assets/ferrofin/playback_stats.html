@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <title>播放统计</title>
+</head>
+
+<body>
+    <div data-role="page" class="page type-interior pluginConfigurationPage ferrofinPlaybackStatsPage"
+        data-require="emby-input,emby-button,emby-select">
+        <div data-role="content">
+            <div class="content-primary">
+                <div class="fpsHeader">
+                    <div>
+                        <h2 class="sectionTitle" style="margin:0;">播放统计</h2>
+                        <p class="fieldDescription" style="margin:0.35em 0 0;">
+                            实时在播监控、今日概览、用户播放榜与单部影片观看时长统计（+08:00 切日，进度 ≥ 90% 记完播）。
+                        </p>
+                    </div>
+                    <button is="emby-button" type="button" class="raised fpsRefreshBtn">
+                        <span>立即刷新</span>
+                    </button>
+                </div>
+
+                <div class="fpsNotice fpsError hide" role="alert">
+                    <span class="fpsErrorText"></span>
+                </div>
+
+                <!-- 1. 今日概览 4 个核心指标 -->
+                <div class="fpsSection">
+                    <div class="fpsSectionHead">
+                        <h3 class="fpsSectionTitle">今日概览</h3>
+                        <span class="fpsMuted fpsOverviewUpdated">每 30 秒自动刷新</span>
+                    </div>
+                    <div class="fpsKpiGrid">
+                        <div class="fpsKpiCard">
+                            <div class="fpsKpiLabel">在播会话数</div>
+                            <div class="fpsKpiValue fpsNum" data-kpi="liveSessions">0</div>
+                            <div class="fpsKpiSub" data-kpi-sub="liveUsers">活跃在播用户 0</div>
+                        </div>
+                        <div class="fpsKpiCard">
+                            <div class="fpsKpiLabel">今日播放次数</div>
+                            <div class="fpsKpiValue fpsNum" data-kpi="plays">0</div>
+                            <div class="fpsKpiSub" data-kpi-sub="avgWatched">平均单次 0</div>
+                        </div>
+                        <div class="fpsKpiCard">
+                            <div class="fpsKpiLabel">今日观看时长</div>
+                            <div class="fpsKpiValue fpsNum" data-kpi="watched">0</div>
+                            <div class="fpsKpiSub">按进度法口径统计</div>
+                        </div>
+                        <div class="fpsKpiCard">
+                            <div class="fpsKpiLabel">今日活跃用户数</div>
+                            <div class="fpsKpiValue fpsNum" data-kpi="activeUsers">0</div>
+                            <div class="fpsKpiSub">今日至少播过 1 次</div>
+                        </div>
+                    </div>
+                    <div class="fpsTopGrid">
+                        <div class="fpsPanel">
+                            <div class="fpsPanelTitle">今日热门影片 Top 5</div>
+                            <div class="fpsTopItems"></div>
+                        </div>
+                        <div class="fpsPanel">
+                            <div class="fpsPanelTitle">今日活跃用户 Top 5</div>
+                            <div class="fpsTopUsers"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. 实时在播面板 -->
+                <div class="fpsSection">
+                    <div class="fpsSectionHead">
+                        <h3 class="fpsSectionTitle">实时在播</h3>
+                        <span class="fpsMuted fpsLiveUpdated">每 5 秒自动刷新</span>
+                    </div>
+                    <div class="fpsTableWrap">
+                        <table class="fpsTable fpsLiveTable">
+                            <thead>
+                                <tr>
+                                    <th>用户</th>
+                                    <th>影片</th>
+                                    <th>进度</th>
+                                    <th>状态</th>
+                                    <th>播放方式</th>
+                                    <th>客户端</th>
+                                    <th class="fpsNum">已播时长</th>
+                                </tr>
+                            </thead>
+                            <tbody class="fpsLiveBody"></tbody>
+                        </table>
+                        <div class="fpsEmpty fpsLiveEmpty hide">当前没有人在播放</div>
+                    </div>
+                </div>
+
+                <!-- 3 & 4. 用户榜 / 单部榜 -->
+                <div class="fpsSection">
+                    <div class="fpsTabs" role="tablist">
+                        <button type="button" class="fpsTab fpsTabActive" data-tab="users" role="tab" aria-selected="true">用户榜</button>
+                        <button type="button" class="fpsTab" data-tab="items" role="tab" aria-selected="false">单部榜</button>
+                    </div>
+
+                    <!-- 用户榜面板 -->
+                    <div class="fpsTabPanel" data-panel="users">
+                        <div class="fpsToolbar">
+                            <div class="fpsRangeGroup" data-range-for="users">
+                                <button type="button" class="fpsPill" data-days="1">1 天</button>
+                                <button type="button" class="fpsPill" data-days="7">7 天</button>
+                                <button type="button" class="fpsPill fpsPillActive" data-days="30">30 天</button>
+                                <button type="button" class="fpsPill" data-days="90">90 天</button>
+                            </div>
+                            <select class="fpsSelect fpsUsersSort" aria-label="用户排序">
+                                <option value="PlaysDesc">按播放次数</option>
+                                <option value="WatchedDesc">按总观看时长</option>
+                                <option value="LastPlayedDesc">按最近播放</option>
+                            </select>
+                            <input type="search" class="fpsInput fpsUsersSearch" placeholder="搜索用户名…" autocomplete="off" />
+                        </div>
+                        <div class="fpsTableWrap">
+                            <table class="fpsTable">
+                                <thead>
+                                    <tr>
+                                        <th>用户</th>
+                                        <th class="fpsNum">播放次数</th>
+                                        <th class="fpsNum">播放部数</th>
+                                        <th class="fpsNum">总时长</th>
+                                        <th class="fpsNum">平均单次</th>
+                                        <th class="fpsNum">完播数</th>
+                                        <th class="fpsNum">当前在播</th>
+                                        <th class="fpsNum">最近播放</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="fpsUsersBody"></tbody>
+                            </table>
+                            <div class="fpsEmpty fpsUsersEmpty hide">所选时间窗口内暂无播放记录</div>
+                        </div>
+                        <div class="fpsPager fpsUsersPager">
+                            <button type="button" class="fpsPageBtn fpsUsersPrev">上一页</button>
+                            <span class="fpsMuted fpsUsersPageInfo">第 1 页</span>
+                            <button type="button" class="fpsPageBtn fpsUsersNext">下一页</button>
+                        </div>
+                        <div class="fpsDetailBox fpsUserDetail hide"></div>
+                    </div>
+
+                    <!-- 单部榜面板 -->
+                    <div class="fpsTabPanel hide" data-panel="items">
+                        <div class="fpsToolbar">
+                            <div class="fpsRangeGroup" data-range-for="items">
+                                <button type="button" class="fpsPill" data-days="1">1 天</button>
+                                <button type="button" class="fpsPill" data-days="7">7 天</button>
+                                <button type="button" class="fpsPill fpsPillActive" data-days="30">30 天</button>
+                                <button type="button" class="fpsPill" data-days="90">90 天</button>
+                            </div>
+                            <select class="fpsSelect fpsItemsSort" aria-label="影片排序">
+                                <option value="WatchedDesc">按总观看时长</option>
+                                <option value="PlaysDesc">按播放次数</option>
+                                <option value="AvgWatchedDesc">按平均单次时长</option>
+                            </select>
+                            <input type="search" class="fpsInput fpsItemsSearch" placeholder="搜索影片名…" autocomplete="off" />
+                        </div>
+                        <div class="fpsTableWrap">
+                            <table class="fpsTable">
+                                <thead>
+                                    <tr>
+                                        <th>影片</th>
+                                        <th class="fpsNum">片长</th>
+                                        <th class="fpsNum">播放次数</th>
+                                        <th class="fpsNum">观看人数</th>
+                                        <th class="fpsNum">总时长</th>
+                                        <th class="fpsNum">平均单次时长</th>
+                                        <th class="fpsNum">完播率</th>
+                                        <th class="fpsNum">当前在播</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="fpsItemsBody"></tbody>
+                            </table>
+                            <div class="fpsEmpty fpsItemsEmpty hide">所选时间窗口内暂无播放记录</div>
+                        </div>
+                        <div class="fpsPager fpsItemsPager">
+                            <button type="button" class="fpsPageBtn fpsItemsPrev">上一页</button>
+                            <span class="fpsMuted fpsItemsPageInfo">第 1 页</span>
+                            <button type="button" class="fpsPageBtn fpsItemsNext">下一页</button>
+                        </div>
+                        <div class="fpsDetailBox fpsItemDetail hide"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <style>
+            .ferrofinPlaybackStatsPage .content-primary {
+                max-width: 86em;
+            }
+            .ferrofinPlaybackStatsPage .fpsHeader {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                justify-content: space-between;
+                gap: 1em;
+                margin-bottom: 1.25em;
+            }
+            .ferrofinPlaybackStatsPage .fpsSection {
+                margin-top: 1.5em;
+            }
+            .ferrofinPlaybackStatsPage .fpsSectionHead {
+                display: flex;
+                align-items: baseline;
+                justify-content: space-between;
+                gap: 1em;
+                margin-bottom: 0.75em;
+            }
+            .ferrofinPlaybackStatsPage .fpsSectionTitle {
+                margin: 0;
+                font-size: 1.15em;
+                font-weight: 600;
+            }
+            .ferrofinPlaybackStatsPage .fpsMuted {
+                font-size: 0.85em;
+                opacity: 0.72;
+            }
+            .ferrofinPlaybackStatsPage .fpsNotice {
+                padding: 0.75em 1em;
+                border-radius: 0.5em;
+                margin-bottom: 1em;
+                border: 1px solid rgba(214, 69, 107, 0.45);
+                background: rgba(214, 69, 107, 0.12);
+            }
+            .ferrofinPlaybackStatsPage .fpsKpiGrid {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(12em, 1fr));
+                gap: 0.9em;
+            }
+            .ferrofinPlaybackStatsPage .fpsKpiCard,
+            .ferrofinPlaybackStatsPage .fpsPanel,
+            .ferrofinPlaybackStatsPage .fpsTableWrap,
+            .ferrofinPlaybackStatsPage .fpsDetailBox {
+                border: 1px solid rgba(128, 148, 164, 0.28);
+                border-radius: 0.65em;
+                background: rgba(128, 148, 164, 0.06);
+            }
+            .ferrofinPlaybackStatsPage .fpsKpiCard {
+                padding: 0.95em 1.1em;
+            }
+            .ferrofinPlaybackStatsPage .fpsKpiLabel {
+                font-size: 0.85em;
+                opacity: 0.75;
+            }
+            .ferrofinPlaybackStatsPage .fpsKpiValue {
+                font-size: 1.65em;
+                font-weight: 700;
+                margin: 0.2em 0 0.15em;
+                color: #1496a8;
+            }
+            .ferrofinPlaybackStatsPage .fpsKpiSub {
+                font-size: 0.8em;
+                opacity: 0.68;
+            }
+            .ferrofinPlaybackStatsPage .fpsTopGrid {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(18em, 1fr));
+                gap: 0.9em;
+                margin-top: 0.9em;
+            }
+            .ferrofinPlaybackStatsPage .fpsPanel {
+                padding: 0.85em 1em;
+            }
+            .ferrofinPlaybackStatsPage .fpsPanelTitle {
+                font-size: 0.92em;
+                font-weight: 600;
+                margin-bottom: 0.55em;
+            }
+            .ferrofinPlaybackStatsPage .fpsTopRow {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                gap: 0.75em;
+                padding: 0.35em 0;
+                border-top: 1px solid rgba(128, 148, 164, 0.16);
+                font-size: 0.9em;
+            }
+            .ferrofinPlaybackStatsPage .fpsTopRow:first-child {
+                border-top: none;
+            }
+            .ferrofinPlaybackStatsPage .fpsTopName {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+                min-width: 0;
+            }
+            .ferrofinPlaybackStatsPage .fpsTableWrap {
+                overflow-x: auto;
+            }
+            .ferrofinPlaybackStatsPage .fpsTable {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 0.92em;
+            }
+            .ferrofinPlaybackStatsPage .fpsTable th,
+            .ferrofinPlaybackStatsPage .fpsTable td {
+                padding: 0.65em 0.85em;
+                text-align: left;
+                border-bottom: 1px solid rgba(128, 148, 164, 0.18);
+                vertical-align: middle;
+            }
+            .ferrofinPlaybackStatsPage .fpsTable th {
+                font-weight: 600;
+                font-size: 0.88em;
+                opacity: 0.82;
+                white-space: nowrap;
+            }
+            .ferrofinPlaybackStatsPage .fpsTable tbody tr.fpsClickable {
+                cursor: pointer;
+                transition: background-color 0.12s ease;
+            }
+            .ferrofinPlaybackStatsPage .fpsTable tbody tr.fpsClickable:hover,
+            .ferrofinPlaybackStatsPage .fpsTable tbody tr.fpsSelected {
+                background: rgba(20, 150, 168, 0.12);
+            }
+            .ferrofinPlaybackStatsPage .fpsNum {
+                text-align: right !important;
+                font-variant-numeric: tabular-nums;
+                white-space: nowrap;
+            }
+            .ferrofinPlaybackStatsPage .fpsEmpty {
+                padding: 1.4em;
+                text-align: center;
+                opacity: 0.72;
+                font-size: 0.92em;
+            }
+            .ferrofinPlaybackStatsPage .fpsBadge {
+                display: inline-block;
+                padding: 0.15em 0.55em;
+                border-radius: 999px;
+                font-size: 0.8em;
+                font-weight: 600;
+                background: rgba(20, 150, 168, 0.16);
+                color: #1496a8;
+            }
+            .ferrofinPlaybackStatsPage .fpsBadgePaused {
+                background: rgba(224, 107, 146, 0.18);
+                color: #e06b92;
+            }
+            .ferrofinPlaybackStatsPage .fpsProgWrap {
+                min-width: 9em;
+            }
+            .ferrofinPlaybackStatsPage .fpsProgBar {
+                height: 0.4em;
+                border-radius: 999px;
+                background: rgba(128, 148, 164, 0.25);
+                overflow: hidden;
+                margin-bottom: 0.25em;
+            }
+            .ferrofinPlaybackStatsPage .fpsProgFill {
+                height: 100%;
+                border-radius: 999px;
+                background: linear-gradient(90deg, #1496a8 0%, #e06b92 100%);
+            }
+            .ferrofinPlaybackStatsPage .fpsProgText {
+                font-size: 0.78em;
+                opacity: 0.75;
+                font-variant-numeric: tabular-nums;
+            }
+            .ferrofinPlaybackStatsPage .fpsTabs {
+                display: flex;
+                gap: 0.5em;
+                margin-bottom: 0.9em;
+                border-bottom: 1px solid rgba(128, 148, 164, 0.25);
+                padding-bottom: 0.5em;
+            }
+            .ferrofinPlaybackStatsPage .fpsTab {
+                border: 1px solid rgba(128, 148, 164, 0.3);
+                background: transparent;
+                color: inherit;
+                padding: 0.45em 1.1em;
+                border-radius: 0.5em;
+                cursor: pointer;
+                font-size: 0.95em;
+                font-weight: 600;
+            }
+            .ferrofinPlaybackStatsPage .fpsTabActive {
+                background: #1496a8;
+                border-color: #1496a8;
+                color: #ffffff;
+            }
+            .ferrofinPlaybackStatsPage .fpsToolbar {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 0.65em;
+                margin-bottom: 0.8em;
+            }
+            .ferrofinPlaybackStatsPage .fpsRangeGroup {
+                display: flex;
+                gap: 0.35em;
+            }
+            .ferrofinPlaybackStatsPage .fpsPill,
+            .ferrofinPlaybackStatsPage .fpsPageBtn {
+                border: 1px solid rgba(128, 148, 164, 0.35);
+                background: transparent;
+                color: inherit;
+                padding: 0.35em 0.75em;
+                border-radius: 0.45em;
+                cursor: pointer;
+                font-size: 0.86em;
+            }
+            .ferrofinPlaybackStatsPage .fpsPillActive {
+                background: rgba(20, 150, 168, 0.18);
+                border-color: #1496a8;
+                color: #1496a8;
+                font-weight: 600;
+            }
+            .ferrofinPlaybackStatsPage .fpsSelect,
+            .ferrofinPlaybackStatsPage .fpsInput {
+                border: 1px solid rgba(128, 148, 164, 0.38);
+                background: transparent;
+                color: inherit;
+                padding: 0.38em 0.7em;
+                border-radius: 0.45em;
+                font-size: 0.88em;
+            }
+            .ferrofinPlaybackStatsPage .fpsInput {
+                min-width: 14em;
+            }
+            .ferrofinPlaybackStatsPage .fpsPager {
+                display: flex;
+                align-items: center;
+                justify-content: flex-end;
+                gap: 0.75em;
+                margin-top: 0.75em;
+            }
+            .ferrofinPlaybackStatsPage .fpsPageBtn:disabled {
+                opacity: 0.45;
+                cursor: default;
+            }
+            .ferrofinPlaybackStatsPage .fpsDetailBox {
+                margin-top: 1em;
+                padding: 1em 1.1em;
+            }
+            .ferrofinPlaybackStatsPage .fpsDetailHead {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                margin-bottom: 0.8em;
+            }
+            .ferrofinPlaybackStatsPage .fpsChart {
+                display: flex;
+                align-items: flex-end;
+                gap: 3px;
+                height: 7.5em;
+                padding: 0.5em 0.25em 0;
+                border-bottom: 1px solid rgba(128, 148, 164, 0.25);
+                margin-bottom: 0.8em;
+            }
+            .ferrofinPlaybackStatsPage .fpsBarCol {
+                flex: 1;
+                min-width: 4px;
+                height: 100%;
+                display: flex;
+                align-items: flex-end;
+            }
+            .ferrofinPlaybackStatsPage .fpsBar {
+                width: 100%;
+                border-radius: 3px 3px 0 0;
+                background: linear-gradient(180deg, #1496a8 0%, #e06b92 100%);
+                min-height: 2px;
+            }
+            .ferrofinPlaybackStatsPage .fpsSubText {
+                display: block;
+                font-size: 0.8em;
+                opacity: 0.7;
+            }
+        </style>
+
+        <script type="text/javascript">
+            (function () {
+                'use strict';
+
+                var page = document.querySelector('.ferrofinPlaybackStatsPage');
+                if (!page) return;
+
+                var state = {
+                    tab: 'users',
+                    users: { rangeDays: 30, sort: 'PlaysDesc', search: '', page: 1, pageSize: 50, total: 0, selectedId: null },
+                    items: { rangeDays: 30, sort: 'WatchedDesc', search: '', page: 1, pageSize: 50, total: 0, selectedId: null },
+                    liveTimer: null,
+                    overviewTimer: null,
+                    searchTimer: null
+                };
+
+                function el(tag, className, text) {
+                    var node = document.createElement(tag);
+                    if (className) node.className = className;
+                    if (text !== undefined && text !== null) node.textContent = String(text);
+                    return node;
+                }
+
+                function clear(node) {
+                    while (node && node.firstChild) {
+                        node.removeChild(node.firstChild);
+                    }
+                }
+
+                function fmtDuration(ms) {
+                    if (ms === null || ms === undefined) return '—';
+                    var n = Number(ms);
+                    if (!Number.isFinite(n)) return '—';
+                    if (n <= 0) return '0';
+                    var totalSec = Math.floor(n / 1000);
+                    if (totalSec < 60) return totalSec + ' 秒';
+                    var totalMin = Math.floor(totalSec / 60);
+                    var sec = totalSec % 60;
+                    if (totalMin < 60) {
+                        return sec > 0 ? (totalMin + ' 分 ' + sec + ' 秒') : (totalMin + ' 分');
+                    }
+                    var hr = Math.floor(totalMin / 60);
+                    var min = totalMin % 60;
+                    return hr + ' 小时 ' + min + ' 分';
+                }
+
+                function fmtInt(v) {
+                    if (v === null || v === undefined) return '—';
+                    var n = Number(v);
+                    return Number.isFinite(n) ? String(n) : '—';
+                }
+
+                function fmtPct(rate) {
+                    if (rate === null || rate === undefined) return '—';
+                    var n = Number(rate);
+                    if (!Number.isFinite(n)) return '—';
+                    return Math.round(n * 100) + '%';
+                }
+
+                function fmtTime(iso) {
+                    if (!iso) return '—';
+                    var d = new Date(iso);
+                    if (Number.isNaN(d.getTime())) return '—';
+                    return d.toLocaleString('zh-CN', { hour12: false });
+                }
+
+                function showError(msg) {
+                    var box = page.querySelector('.fpsError');
+                    var txt = page.querySelector('.fpsErrorText');
+                    if (!msg) {
+                        box.classList.add('hide');
+                        txt.textContent = '';
+                    } else {
+                        txt.textContent = msg;
+                        box.classList.remove('hide');
+                    }
+                }
+
+                function fetchJson(path, params) {
+                    var url = ApiClient.getUrl(path, params || {});
+                    return ApiClient.fetch({
+                        url: url,
+                        type: 'GET',
+                        dataType: 'json'
+                    });
+                }
+
+                function renderTopList(container, rows, isUsers) {
+                    clear(container);
+                    if (!rows || rows.length === 0) {
+                        container.appendChild(el('div', 'fpsEmpty', '今日暂无数据'));
+                        return;
+                    }
+                    rows.forEach(function (r, idx) {
+                        var row = el('div', 'fpsTopRow');
+                        row.appendChild(el('span', 'fpsTopName', (idx + 1) + '. ' + (r.Name || '—')));
+                        var metric = isUsers
+                            ? (fmtInt(r.Plays) + ' 次 · ' + fmtDuration(r.WatchedMs))
+                            : (fmtDuration(r.WatchedMs) + ' · ' + fmtInt(r.Plays) + ' 次');
+                        row.appendChild(el('span', 'fpsNum fpsMuted', metric));
+                        container.appendChild(row);
+                    });
+                }
+
+                function loadOverview() {
+                    return fetchJson('Ferrofin/Playback/Overview', { RangeDays: 1 }).then(function (data) {
+                        showError(null);
+                        page.querySelector('[data-kpi="liveSessions"]').textContent = fmtInt(data.LiveSessions);
+                        page.querySelector('[data-kpi-sub="liveUsers"]').textContent = '活跃在播用户 ' + fmtInt(data.LiveUsers);
+                        page.querySelector('[data-kpi="plays"]').textContent = fmtInt(data.Plays);
+                        page.querySelector('[data-kpi-sub="avgWatched"]').textContent = '平均单次 ' + fmtDuration(data.AvgWatchedMs);
+                        page.querySelector('[data-kpi="watched"]').textContent = fmtDuration(data.WatchedMs);
+                        page.querySelector('[data-kpi="activeUsers"]').textContent = fmtInt(data.ActiveUsers);
+                        renderTopList(page.querySelector('.fpsTopItems'), data.TopItems, false);
+                        renderTopList(page.querySelector('.fpsTopUsers'), data.TopUsers, true);
+                        page.querySelector('.fpsOverviewUpdated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+                    }).catch(function (err) {
+                        showError('加载概览失败：' + (err && err.status ? ('HTTP ' + err.status) : '请确认管理员权限'));
+                    });
+                }
+
+                function loadLive() {
+                    return fetchJson('Ferrofin/Playback/Live').then(function (rows) {
+                        var tbody = page.querySelector('.fpsLiveBody');
+                        var empty = page.querySelector('.fpsLiveEmpty');
+                        clear(tbody);
+                        if (!rows || rows.length === 0) {
+                            empty.classList.remove('hide');
+                        } else {
+                            empty.classList.add('hide');
+                            rows.forEach(function (s) {
+                                var tr = el('tr');
+                                tr.appendChild(el('td', '', s.UserName || s.UserId || '—'));
+                                tr.appendChild(el('td', '', s.ItemName || s.ItemId || '—'));
+
+                                var progTd = el('td', 'fpsProgWrap');
+                                var pct = (s.RuntimeMs && s.RuntimeMs > 0)
+                                    ? Math.min(100, Math.max(0, Math.round((s.PositionMs / s.RuntimeMs) * 100)))
+                                    : 0;
+                                var bar = el('div', 'fpsProgBar');
+                                var fill = el('div', 'fpsProgFill');
+                                fill.style.width = pct + '%';
+                                bar.appendChild(fill);
+                                progTd.appendChild(bar);
+                                progTd.appendChild(el('div', 'fpsProgText', fmtDuration(s.PositionMs) + ' / ' + fmtDuration(s.RuntimeMs)));
+                                tr.appendChild(progTd);
+
+                                var stTd = el('td');
+                                stTd.appendChild(el('span', s.IsPaused ? 'fpsBadge fpsBadgePaused' : 'fpsBadge', s.IsPaused ? '已暂停' : '播放中'));
+                                tr.appendChild(stTd);
+
+                                tr.appendChild(el('td', '', s.PlayMethod || '—'));
+                                tr.appendChild(el('td', '', s.Client || '—'));
+                                tr.appendChild(el('td', 'fpsNum', fmtDuration(s.PositionMs)));
+                                tbody.appendChild(tr);
+                            });
+                        }
+                        page.querySelector('.fpsLiveUpdated').textContent = '每 5 秒刷新 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+                    }).catch(function () {
+                        /* keep previous live snapshot on transient poll blip */
+                    });
+                }
+
+                function renderDailyChart(container, daily) {
+                    var chart = el('div', 'fpsChart');
+                    var maxMs = 1;
+                    (daily || []).forEach(function (d) {
+                        if (d.WatchedMs > maxMs) maxMs = d.WatchedMs;
+                    });
+                    (daily || []).forEach(function (d) {
+                        var col = el('div', 'fpsBarCol');
+                        var bar = el('div', 'fpsBar');
+                        var pct = d.WatchedMs > 0 ? Math.max(4, Math.round((d.WatchedMs / maxMs) * 100)) : 2;
+                        bar.style.height = pct + '%';
+                        if (d.WatchedMs <= 0) bar.style.opacity = '0.2';
+                        bar.title = d.Date + '：' + fmtInt(d.Plays) + ' 次 · ' + fmtDuration(d.WatchedMs);
+                        col.appendChild(bar);
+                        chart.appendChild(col);
+                    });
+                    container.appendChild(chart);
+                }
+
+                function loadUserDetail(userId) {
+                    var box = page.querySelector('.fpsUserDetail');
+                    box.classList.remove('hide');
+                    clear(box);
+                    box.appendChild(el('div', 'fpsMuted', '正在加载用户详情…'));
+                    fetchJson('Ferrofin/Playback/Users/' + encodeURIComponent(userId), { RangeDays: state.users.rangeDays }).then(function (data) {
+                        clear(box);
+                        var head = el('div', 'fpsDetailHead');
+                        head.appendChild(el('strong', '', '用户详情：' + (data.Summary.Name || userId) + '（近 ' + state.users.rangeDays + ' 天）'));
+                        var closeBtn = el('button', 'fpsPageBtn', '收起');
+                        closeBtn.type = 'button';
+                        closeBtn.addEventListener('click', function () {
+                            state.users.selectedId = null;
+                            box.classList.add('hide');
+                        });
+                        head.appendChild(closeBtn);
+                        box.appendChild(head);
+
+                        box.appendChild(el('div', 'fpsMuted', '每日观看趋势（鼠标悬停查看具体日期与时长）'));
+                        renderDailyChart(box, data.Daily);
+
+                        box.appendChild(el('div', 'fpsPanelTitle', '最近播放记录（最多 50 条）'));
+                        if (!data.Recent || data.Recent.length === 0) {
+                            box.appendChild(el('div', 'fpsEmpty', '暂无最近播放'));
+                            return;
+                        }
+                        var tbl = el('table', 'fpsTable');
+                        var thead = el('thead');
+                        var htr = el('tr');
+                        ['影片', '开始时间', '观看时长', '完播', '播放方式'].forEach(function (h, i) {
+                            htr.appendChild(el('th', i === 2 ? 'fpsNum' : '', h));
+                        });
+                        thead.appendChild(htr);
+                        tbl.appendChild(thead);
+                        var tbody = el('tbody');
+                        data.Recent.forEach(function (r) {
+                            var tr = el('tr');
+                            tr.appendChild(el('td', '', r.ItemName || r.ItemId));
+                            tr.appendChild(el('td', '', fmtTime(r.StartedAt)));
+                            tr.appendChild(el('td', 'fpsNum', fmtDuration(r.WatchedMs)));
+                            tr.appendChild(el('td', '', r.Completed ? '是' : '否'));
+                            tr.appendChild(el('td', '', r.PlayMethod || '—'));
+                            tbody.appendChild(tr);
+                        });
+                        tbl.appendChild(tbody);
+                        box.appendChild(tbl);
+                    }).catch(function () {
+                        clear(box);
+                        box.appendChild(el('div', 'fpsEmpty', '加载用户详情失败'));
+                    });
+                }
+
+                function loadUsers() {
+                    var u = state.users;
+                    var params = { RangeDays: u.rangeDays, Sort: u.sort, Page: u.page, PageSize: u.pageSize };
+                    if (u.search) params.Search = u.search;
+                    return fetchJson('Ferrofin/Playback/Users', params).then(function (data) {
+                        u.total = data.Total || 0;
+                        var tbody = page.querySelector('.fpsUsersBody');
+                        var empty = page.querySelector('.fpsUsersEmpty');
+                        clear(tbody);
+                        if (!data.Items || data.Items.length === 0) {
+                            empty.classList.remove('hide');
+                        } else {
+                            empty.classList.add('hide');
+                            data.Items.forEach(function (row) {
+                                var tr = el('tr', 'fpsClickable' + (u.selectedId === row.UserId ? ' fpsSelected' : ''));
+                                tr.appendChild(el('td', '', row.Name || row.UserId));
+                                tr.appendChild(el('td', 'fpsNum', fmtInt(row.Plays)));
+                                tr.appendChild(el('td', 'fpsNum', fmtInt(row.DistinctItems)));
+                                tr.appendChild(el('td', 'fpsNum', fmtDuration(row.WatchedMs)));
+                                tr.appendChild(el('td', 'fpsNum', fmtDuration(row.AvgWatchedMs)));
+                                tr.appendChild(el('td', 'fpsNum', fmtInt(row.CompletedPlays)));
+                                tr.appendChild(el('td', 'fpsNum', fmtInt(row.LiveNow)));
+                                tr.appendChild(el('td', 'fpsNum', fmtTime(row.LastPlayedAt)));
+                                tr.addEventListener('click', function () {
+                                    u.selectedId = row.UserId;
+                                    loadUserDetail(row.UserId);
+                                    page.querySelectorAll('.fpsUsersBody tr').forEach(function (n) { n.classList.remove('fpsSelected'); });
+                                    tr.classList.add('fpsSelected');
+                                });
+                                tbody.appendChild(tr);
+                            });
+                        }
+                        var totalPages = Math.max(1, Math.ceil(u.total / u.pageSize));
+                        page.querySelector('.fpsUsersPageInfo').textContent = '第 ' + u.page + ' / ' + totalPages + ' 页（共 ' + u.total + ' 人）';
+                        page.querySelector('.fpsUsersPrev').disabled = u.page <= 1;
+                        page.querySelector('.fpsUsersNext').disabled = u.page >= totalPages;
+                    });
+                }
+
+                function loadItemDetail(itemId) {
+                    var box = page.querySelector('.fpsItemDetail');
+                    box.classList.remove('hide');
+                    clear(box);
+                    box.appendChild(el('div', 'fpsMuted', '正在加载影片详情…'));
+                    fetchJson('Ferrofin/Playback/Items/' + encodeURIComponent(itemId), { RangeDays: state.items.rangeDays }).then(function (data) {
+                        clear(box);
+                        var head = el('div', 'fpsDetailHead');
+                        head.appendChild(el('strong', '', '影片详情：' + (data.Summary.Name || itemId) + '（近 ' + state.items.rangeDays + ' 天）'));
+                        var closeBtn = el('button', 'fpsPageBtn', '收起');
+                        closeBtn.type = 'button';
+                        closeBtn.addEventListener('click', function () {
+                            state.items.selectedId = null;
+                            box.classList.add('hide');
+                        });
+                        head.appendChild(closeBtn);
+                        box.appendChild(head);
+
+                        box.appendChild(el('div', 'fpsMuted', '每日观看趋势'));
+                        renderDailyChart(box, data.Daily);
+
+                        box.appendChild(el('div', 'fpsPanelTitle', '按用户观看分布（最多 50 人）'));
+                        if (!data.PerUser || data.PerUser.length === 0) {
+                            box.appendChild(el('div', 'fpsEmpty', '暂无用户观看记录'));
+                            return;
+                        }
+                        var tbl = el('table', 'fpsTable');
+                        var thead = el('thead');
+                        var htr = el('tr');
+                        ['用户', '播放次数', '观看时长'].forEach(function (h, i) {
+                            htr.appendChild(el('th', i > 0 ? 'fpsNum' : '', h));
+                        });
+                        thead.appendChild(htr);
+                        tbl.appendChild(thead);
+                        var tbody = el('tbody');
+                        data.PerUser.forEach(function (u) {
+                            var tr = el('tr');
+                            tr.appendChild(el('td', '', u.Name || u.UserId));
+                            tr.appendChild(el('td', 'fpsNum', fmtInt(u.Plays)));
+                            tr.appendChild(el('td', 'fpsNum', fmtDuration(u.WatchedMs)));
+                            tbody.appendChild(tr);
+                        });
+                        tbl.appendChild(tbody);
+                        box.appendChild(tbl);
+                    }).catch(function () {
+                        clear(box);
+                        box.appendChild(el('div', 'fpsEmpty', '加载影片详情失败'));
+                    });
+                }
+
+                function loadItems() {
+                    var it = state.items;
+                    var params = { RangeDays: it.rangeDays, Sort: it.sort, Page: it.page, PageSize: it.pageSize };
+                    if (it.search) params.Search = it.search;
+                    return fetchJson('Ferrofin/Playback/Items', params).then(function (data) {
+                        it.total = data.Total || 0;
+                        var tbody = page.querySelector('.fpsItemsBody');
+                        var empty = page.querySelector('.fpsItemsEmpty');
+                        clear(tbody);
+                        if (!data.Items || data.Items.length === 0) {
+                            empty.classList.remove('hide');
+                        } else {
+                            empty.classList.add('hide');
+                            data.Items.forEach(function (row) {
+                                var tr = el('tr', 'fpsClickable' + (it.selectedId === row.ItemId ? ' fpsSelected' : ''));
+                                var nameTd = el('td');
+                                nameTd.appendChild(el('span', '', row.Name || row.ItemId));
+                                if (row.SeriesName) {
+                                    nameTd.appendChild(el('span', 'fpsSubText', row.SeriesName));
+                                }
+                                tr.appendChild(nameTd);
+                                tr.appendChild(el('td', 'fpsNum', fmtDuration(row.RuntimeMs)));
+                                tr.appendChild(el('td', 'fpsNum', fmtInt(row.Plays)));
+                                tr.appendChild(el('td', 'fpsNum', fmtInt(row.UniqueUsers)));
+                                tr.appendChild(el('td', 'fpsNum', fmtDuration(row.WatchedMs)));
+                                tr.appendChild(el('td', 'fpsNum', fmtDuration(row.AvgWatchedMs)));
+                                tr.appendChild(el('td', 'fpsNum', fmtPct(row.CompletionRate)));
+                                tr.appendChild(el('td', 'fpsNum', fmtInt(row.LiveNow)));
+                                tr.addEventListener('click', function () {
+                                    it.selectedId = row.ItemId;
+                                    loadItemDetail(row.ItemId);
+                                    page.querySelectorAll('.fpsItemsBody tr').forEach(function (n) { n.classList.remove('fpsSelected'); });
+                                    tr.classList.add('fpsSelected');
+                                });
+                                tbody.appendChild(tr);
+                            });
+                        }
+                        var totalPages = Math.max(1, Math.ceil(it.total / it.pageSize));
+                        page.querySelector('.fpsItemsPageInfo').textContent = '第 ' + it.page + ' / ' + totalPages + ' 页（共 ' + it.total + ' 部）';
+                        page.querySelector('.fpsItemsPrev').disabled = it.page <= 1;
+                        page.querySelector('.fpsItemsNext').disabled = it.page >= totalPages;
+                    });
+                }
+
+                function refreshAll() {
+                    loadOverview();
+                    loadLive();
+                    if (state.tab === 'users') loadUsers();
+                    else loadItems();
+                }
+
+                function stopTimers() {
+                    if (state.liveTimer) { clearInterval(state.liveTimer); state.liveTimer = null; }
+                    if (state.overviewTimer) { clearInterval(state.overviewTimer); state.overviewTimer = null; }
+                }
+
+                function startTimers() {
+                    stopTimers();
+                    state.liveTimer = setInterval(loadLive, 5000);
+                    state.overviewTimer = setInterval(loadOverview, 30000);
+                }
+
+                // Wire tab switch
+                page.querySelectorAll('.fpsTab').forEach(function (btn) {
+                    btn.addEventListener('click', function () {
+                        var next = btn.getAttribute('data-tab');
+                        state.tab = next;
+                        page.querySelectorAll('.fpsTab').forEach(function (b) {
+                            var active = b.getAttribute('data-tab') === next;
+                            b.classList.toggle('fpsTabActive', active);
+                            b.setAttribute('aria-selected', active ? 'true' : 'false');
+                        });
+                        page.querySelectorAll('.fpsTabPanel').forEach(function (p) {
+                            p.classList.toggle('hide', p.getAttribute('data-panel') !== next);
+                        });
+                        if (next === 'users') loadUsers();
+                        else loadItems();
+                    });
+                });
+
+                // Wire RangeDays pills
+                page.querySelectorAll('.fpsRangeGroup').forEach(function (group) {
+                    var target = group.getAttribute('data-range-for');
+                    group.querySelectorAll('.fpsPill').forEach(function (pill) {
+                        pill.addEventListener('click', function () {
+                            var days = Number(pill.getAttribute('data-days'));
+                            group.querySelectorAll('.fpsPill').forEach(function (p) {
+                                p.classList.toggle('fpsPillActive', p === pill);
+                            });
+                            state[target].rangeDays = days;
+                            state[target].page = 1;
+                            if (target === 'users') {
+                                loadUsers();
+                                if (state.users.selectedId) loadUserDetail(state.users.selectedId);
+                            } else {
+                                loadItems();
+                                if (state.items.selectedId) loadItemDetail(state.items.selectedId);
+                            }
+                        });
+                    });
+                });
+
+                // Wire sorts & searches & pagers
+                page.querySelector('.fpsUsersSort').addEventListener('change', function (e) {
+                    state.users.sort = e.target.value;
+                    state.users.page = 1;
+                    loadUsers();
+                });
+                page.querySelector('.fpsItemsSort').addEventListener('change', function (e) {
+                    state.items.sort = e.target.value;
+                    state.items.page = 1;
+                    loadItems();
+                });
+                page.querySelector('.fpsUsersSearch').addEventListener('input', function (e) {
+                    clearTimeout(state.searchTimer);
+                    state.searchTimer = setTimeout(function () {
+                        state.users.search = (e.target.value || '').trim();
+                        state.users.page = 1;
+                        loadUsers();
+                    }, 250);
+                });
+                page.querySelector('.fpsItemsSearch').addEventListener('input', function (e) {
+                    clearTimeout(state.searchTimer);
+                    state.searchTimer = setTimeout(function () {
+                        state.items.search = (e.target.value || '').trim();
+                        state.items.page = 1;
+                        loadItems();
+                    }, 250);
+                });
+                page.querySelector('.fpsUsersPrev').addEventListener('click', function () {
+                    if (state.users.page > 1) { state.users.page -= 1; loadUsers(); }
+                });
+                page.querySelector('.fpsUsersNext').addEventListener('click', function () {
+                    state.users.page += 1; loadUsers();
+                });
+                page.querySelector('.fpsItemsPrev').addEventListener('click', function () {
+                    if (state.items.page > 1) { state.items.page -= 1; loadItems(); }
+                });
+                page.querySelector('.fpsItemsNext').addEventListener('click', function () {
+                    state.items.page += 1; loadItems();
+                });
+                page.querySelector('.fpsRefreshBtn').addEventListener('click', refreshAll);
+
+                page.addEventListener('pageshow', function () {
+                    refreshAll();
+                    startTimers();
+                });
+                page.addEventListener('viewhide', stopTimers);
+                page.addEventListener('pagehide', stopTimers);
+
+                refreshAll();
+                startTimers();
+            })();
+        </script>
+    </div>
+</body>
+
+</html>

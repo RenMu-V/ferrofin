@@ -295,6 +295,11 @@ pub struct Inner {
     /// not recorded (recording is observability, never load-bearing).
     pub playback_metrics: Option<Arc<dyn ferrofin_traits::metrics::PlaybackMetrics>>,
 
+    /// Admin playback statistics recorder and query service backing
+    /// `/Ferrofin/Playback/*`. `None` until the composition root wires it via
+    /// [`AppState::with_playback_stats`].
+    pub playback_stats: Option<Arc<dyn ferrofin_traits::playback_stats::PlaybackStats>>,
+
     /// The Merge Versions extension's bulk merge/split service backing the
     /// `/MergeVersions/*` routes. `None` until the composition root wires it
     /// via [`AppState::with_merge_versions`]; while unset those routes report
@@ -483,6 +488,7 @@ impl AppState {
             file_transformations: None,
             plugin_routes: None,
             playback_metrics: None,
+            playback_stats: None,
             merge_versions: None,
             ldap: None,
             sso: None,
@@ -1061,6 +1067,22 @@ impl AppState {
         let inner = Arc::get_mut(&mut self.inner)
             .expect("with_playback_metrics must be called before the state is shared");
         inner.playback_metrics = Some(playback_metrics);
+        self
+    }
+
+    /// Injects the admin playback statistics recorder and query service.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the inner state is already shared (cloned).
+    #[must_use]
+    pub fn with_playback_stats(
+        mut self,
+        playback_stats: Arc<dyn ferrofin_traits::playback_stats::PlaybackStats>,
+    ) -> Self {
+        let inner = Arc::get_mut(&mut self.inner)
+            .expect("with_playback_stats must be called before the state is shared");
+        inner.playback_stats = Some(playback_stats);
         self
     }
 

@@ -1,0 +1,153 @@
+//! Playback statistics event types and manager trait (Ferrofin-owned).
+//!
+//! Not a Jellyfin port: records per-play-session progress (`FerrofinPlayEvents`)
+//! via an asynchronous bounded queue so recording never blocks or breaks
+//! playback, and serves admin aggregation queries for user play counts and
+//! per-item watch duration.
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use ferrofin_model::playback_stats::{
+    PlayItemDetailDto, PlayItemPageDto, PlayUserDetailDto, PlayUserPageDto, PlaybackOverviewDto,
+};
+use uuid::Uuid;
+
+use crate::error::ServiceError;
+
+/// Watch progress percentage of runtime required to count a play as completed.
+pub const COMPLETE_PERCENT: i64 = 90;
+
+/// Minutes without progress reports before a `playing` row is marked `abandoned`.
+pub const STALE_MINUTES: i64 = 3;
+
+/// Default bounded capacity of the async event ingestion queue.
+pub const DEFAULT_QUEUE_DEPTH: usize = 1024;
+
+/// Fixed `+08:00` (`Asia/Shanghai`) timezone offset in seconds for daily buckets.
+pub const TZ_OFFSET_SECS: i32 = 8 * 3600;
+
+/// Number of Jellyfin ticks (`100 ns`) per millisecond.
+pub const TICKS_PER_MS: i64 = 10_000;
+
+/// Allowed `RangeDays` query window values.
+pub const RANGE_DAYS: [i64; 4] = [1, 7, 30, 90];
+
+/// Playback start event submitted from the playstate endpoints.
+#[derive(Debug, Clone)]
+pub struct PlayStart {
+    /// Session deduplication key (`PlaySessionId`, or `{SessionId}:{ItemId}`).
+    pub play_key: String,
+    /// Authenticated user id.
+    pub user_id: Uuid,
+    /// Playing item id.
+    pub item_id: Uuid,
+    /// Initial playback position in ticks (`0` for fresh starts, resume offset otherwise).
+    pub position_ticks: i64,
+    /// Play method short name (`DirectPlay` / `DirectStream` / `Transcode`).
+    pub play_method: Option<String>,
+    /// Client application name.
+    pub client: Option<String>,
+    /// Client device identifier.
+    pub device_id: Option<String>,
+    /// UTC timestamp when the report arrived.
+    pub at: DateTime<Utc>,
+}
+
+/// Playback progress event submitted from the playstate endpoints.
+#[derive(Debug, Clone)]
+pub struct PlayProgress {
+    /// Session deduplication key.
+    pub play_key: String,
+    /// Current playback position in ticks.
+    pub position_ticks: i64,
+    /// Whether playback is currently paused.
+    pub is_paused: bool,
+    /// Optional fallback user id when no prior start row exists.
+    pub user_id: Option<Uuid>,
+    /// Optional fallback item id when no prior start row exists.
+    pub item_id: Option<Uuid>,
+    /// Optional fallback play method when inserting a progress-only row.
+    pub play_method: Option<String>,
+    /// Optional fallback client name when inserting a progress-only row.
+    pub client: Option<String>,
+    /// Optional fallback device id when inserting a progress-only row.
+    pub device_id: Option<String>,
+    /// UTC timestamp when the report arrived.
+    pub at: DateTime<Utc>,
+}
+
+/// Playback stop event submitted from the playstate endpoints.
+#[derive(Debug, Clone)]
+pub struct PlayStop {
+    /// Session deduplication key.
+    pub play_key: String,
+    /// Final playback position in ticks, if supplied by the client.
+    pub position_ticks: Option<i64>,
+    /// Optional fallback user id when no prior start row exists.
+    pub user_id: Option<Uuid>,
+    /// Optional fallback item id when no prior start row exists.
+    pub item_id: Option<Uuid>,
+    /// Optional fallback client name when inserting a stop-only row.
+    pub client: Option<String>,
+    /// Optional fallback device id when inserting a stop-only row.
+    pub device_id: Option<String>,
+    /// UTC timestamp when the report arrived.
+    pub at: DateTime<Utc>,
+}
+
+/// Shared list-query parameters for `/Ferrofin/Playback/Users` and `/Items`.
+#[derive(Debug, Clone, Default)]
+pub struct PlayStatsQuery {
+    /// Time window in days (must be one of [`RANGE_DAYS`]).
+    pub range_days: i64,
+    /// Case-insensitive substring filter on username or item title.
+    pub search: Option<String>,
+    /// Sort key; unrecognized values fall back to the endpoint's default sort.
+    pub sort: String,
+    /// 1-based page number.
+    pub page: i64,
+    /// Page size (`1..=200`, default `50`).
+    pub page_size: i64,
+}
+
+/// Records playback lifecycle events and serves admin playback statistics.
+///
+/// Write methods (`on_start`, `on_progress`, `on_stop`) are best-effort:
+/// implementations must swallow storage/queue errors and never block or fail
+/// playback requests.
+#[async_trait]
+pub trait PlaybackStats: Send + Sync {
+    /// Enqueues a playback start event.
+    async fn on_start(&self, ev: PlayStart) -> Result<(), ServiceError>;
+
+    /// Enqueues a playback progress event.
+    async fn on_progress(&self, ev: PlayProgress) -> Result<(), ServiceError>;
+
+    /// Enqueues a playback stop event.
+    async fn on_stop(&self, ev: PlayStop) -> Result<(), ServiceError>;
+
+    /// Returns aggregated playback overview metrics for `range_days`.
+    async fn overview(&self, range_days: i64) -> Result<PlaybackOverviewDto, ServiceError>;
+
+    /// Returns paginated per-user playback statistics.
+    async fn users(&self, q: PlayStatsQuery) -> Result<PlayUserPageDto, ServiceError>;
+
+    /// Returns detailed playback statistics for a single user.
+    async fn user_detail(
+        &self,
+        user_id: Uuid,
+        range_days: i64,
+    ) -> Result<PlayUserDetailDto, ServiceError>;
+
+    /// Returns paginated per-item playback statistics.
+    async fn items(&self, q: PlayStatsQuery) -> Result<PlayItemPageDto, ServiceError>;
+
+    /// Returns detailed playback statistics for a single item.
+    async fn item_detail(
+        &self,
+        item_id: Uuid,
+        range_days: i64,
+    ) -> Result<PlayItemDetailDto, ServiceError>;
+}
+
+fn _assert_object_safe_playback_stats(_: &dyn PlaybackStats) {}
