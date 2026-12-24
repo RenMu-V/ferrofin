@@ -633,7 +633,7 @@ fn normalize_anim_format(raw: &str) -> &'static str {
 fn default_seed() -> u64 {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, Duration::as_nanos);
+        .map_or(0, |d| d.as_nanos());
     u64::try_from(nanos & u128::from(u64::MAX)).unwrap_or(0)
 }
 
