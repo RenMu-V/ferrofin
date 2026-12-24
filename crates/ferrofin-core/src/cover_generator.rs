@@ -685,13 +685,13 @@ fn order_candidates(
     }
 
     let mut unseen = Vec::new();
-    let mut seen = Vec::new();
+    let mut deferred = Vec::new();
     for &id in pool_ids {
         if !emitted.insert(id) {
             continue;
         }
         if excluded.contains(&id) {
-            seen.push(id);
+            deferred.push(id);
         } else {
             unseen.push(id);
         }
@@ -699,9 +699,9 @@ fn order_candidates(
 
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
     unseen.shuffle(&mut rng);
-    seen.shuffle(&mut rng);
+    deferred.shuffle(&mut rng);
     ordered.extend(unseen);
-    ordered.extend(seen);
+    ordered.extend(deferred);
     ordered
 }
 
