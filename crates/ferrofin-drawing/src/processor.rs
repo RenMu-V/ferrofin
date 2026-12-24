@@ -95,6 +95,17 @@ fn is_animated_webp_file(path: &str) -> bool {
         || buf.windows(4).any(|chunk| chunk == b"ANIM")
 }
 
+/// Async wrapper that skips `spawn_blocking` for non-WebP MIME types.
+async fn is_animated_webp(path: &str, mime_type: &str) -> bool {
+    if !mime_type.eq_ignore_ascii_case(WEBP_MIME_TYPE) {
+        return false;
+    }
+    let probe = path.to_owned();
+    tokio::task::spawn_blocking(move || is_animated_webp_file(&probe))
+        .await
+        .unwrap_or(false)
+}
+
 /// The offset, in seconds, from the `.NET` `DateTime` epoch (`0001-01-01`) to
 /// the Unix epoch (`1970-01-01`): 62 135 596 800.
 const DOTNET_EPOCH_UNIX_OFFSET_SECS: i64 = UNIX_EPOCH_TICKS / TICKS_PER_SECOND;
@@ -633,9 +644,11 @@ impl<F: FileMeta + 'static> ImageProcessorTrait for ImageProcessor<F> {
                 output_format,
             )
         });
-        // Original file is gif, or original file doesn't exist. Either way the
-        // original is served, so the GIF test goes first and a GIF costs no stat.
-        let (original_exists, cached) = if mime_type.eq_ignore_ascii_case(GIF_MIME_TYPE) {
+        // Original file is gif, animated WebP, or doesn't exist. Either way the
+        // original is served untouched so multi-frame covers keep moving.
+        let (original_exists, cached) = if mime_type.eq_ignore_ascii_case(GIF_MIME_TYPE)
+            || (!default_options && is_animated_webp(&original_image_path, &mime_type).await)
+        {
             (false, None)
         } else {
             self.stat_original_and_cache(
@@ -662,22 +675,6 @@ impl<F: FileMeta + 'static> ImageProcessorTrait for ImageProcessor<F> {
             });
         };
         let cache_file_path = cache_file_path?;
-
-        // Animated WebP files must pass through untouched so multi-frame
-        // dynamic library covers keep playing even when clients pass maxWidth.
-        if mime_type.eq_ignore_ascii_case(WEBP_MIME_TYPE) {
-            let probe_path = original_image_path.clone();
-            let animated = tokio::task::spawn_blocking(move || is_animated_webp_file(&probe_path))
-                .await
-                .unwrap_or(false);
-            if animated {
-                return Ok(ProcessedImage {
-                    path: original_image_path,
-                    mime_type: Some(mime_type),
-                    date_modified,
-                });
-            }
-        }
 
         // The whole tail is the C# try/catch: any error returns the original.
         match self
