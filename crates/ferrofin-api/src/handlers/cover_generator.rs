@@ -123,6 +123,12 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
     router
         .route("/Ferrofin/LibraryCover/Styles", get(get_styles))
         .route("/Ferrofin/LibraryCover/{libraryId}/Config", get(get_config))
-        .route("/Ferrofin/LibraryCover/{libraryId}/Preview", post(preview_cover))
-        .route("/Ferrofin/LibraryCover/{libraryId}/Generate", post(generate_cover))
+        .route(
+            "/Ferrofin/LibraryCover/{libraryId}/Preview",
+            post(preview_cover),
+        )
+        .route(
+            "/Ferrofin/LibraryCover/{libraryId}/Generate",
+            post(generate_cover),
+        )
 }

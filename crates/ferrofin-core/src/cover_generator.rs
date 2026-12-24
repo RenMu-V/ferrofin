@@ -552,7 +552,11 @@ impl FerrofinCoverGenerator {
 
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        let last_line = stdout.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+        let last_line = stdout
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("");
         let parsed: RenderOutput = serde_json::from_str(last_line).map_err(|err| {
             ServiceError::backend(format!(
                 "invalid covergen output (status={:?}): {err}; stderr={}",
@@ -562,10 +566,10 @@ impl FerrofinCoverGenerator {
         })?;
 
         if !out.status.success() || !parsed.ok {
-            let reason = parsed
-                .error
-                .unwrap_or_else(|| stderr.trim().to_owned());
-            return Err(ServiceError::backend(format!("cover generation failed: {reason}")));
+            let reason = parsed.error.unwrap_or_else(|| stderr.trim().to_owned());
+            return Err(ServiceError::backend(format!(
+                "cover generation failed: {reason}"
+            )));
         }
 
         let bytes = tokio::fs::read(output_path)

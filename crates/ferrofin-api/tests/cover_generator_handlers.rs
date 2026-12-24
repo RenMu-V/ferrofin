@@ -83,10 +83,10 @@ impl CoverGenerator for StubCoverGen {
 
 #[tokio::test]
 async fn library_cover_routes_require_admin_and_serve_catalog_and_generate() {
-    let gen: Arc<dyn CoverGenerator> = Arc::new(StubCoverGen);
+    let generator: Arc<dyn CoverGenerator> = Arc::new(StubCoverGen);
     let lib = Uuid::from_u128(0xABCD);
 
-    let anon = create_router(fake_state().with_cover_generator(Arc::clone(&gen)));
+    let anon = create_router(fake_state().with_cover_generator(Arc::clone(&generator)));
     for (method, path) in [
         ("GET", "/Ferrofin/LibraryCover/Styles".to_owned()),
         ("GET", format!("/Ferrofin/LibraryCover/{lib}/Config")),
@@ -105,7 +105,7 @@ async fn library_cover_routes_require_admin_and_serve_catalog_and_generate() {
 
     let user = create_router(
         user_authed_state_with_plugins(Arc::new(DisabledPluginManager))
-            .with_cover_generator(Arc::clone(&gen)),
+            .with_cover_generator(Arc::clone(&generator)),
     );
     let resp = user
         .oneshot(
@@ -119,7 +119,7 @@ async fn library_cover_routes_require_admin_and_serve_catalog_and_generate() {
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 
     let admin = create_router(
-        authed_state_with_plugins(Arc::new(DisabledPluginManager)).with_cover_generator(gen),
+        authed_state_with_plugins(Arc::new(DisabledPluginManager)).with_cover_generator(generator),
     );
     let styles = admin
         .clone()
