@@ -123,6 +123,7 @@ pub mod channels;
 pub mod client_log;
 pub mod collection;
 pub mod config;
+pub mod cover_generator;
 pub mod dashboard;
 pub mod devices;
 pub mod display_preferences;
@@ -813,6 +814,10 @@ pub const PLUGIN_ROUTES: &[(&str, &str, &str)] = &[
 /// [`canonicalize_path`](crate::routes::canonicalize_path) reads this list
 /// too; a test in `routes.rs` keeps it in step with the handlers' route calls.
 pub const UNLISTED_ROUTES: &[&str] = &[
+    "/Ferrofin/LibraryCover/Styles",
+    "/Ferrofin/LibraryCover/{libraryId}/Config",
+    "/Ferrofin/LibraryCover/{libraryId}/Generate",
+    "/Ferrofin/LibraryCover/{libraryId}/Preview",
     "/Ferrofin/Playback/Items",
     "/Ferrofin/Playback/Items/{itemId}",
     "/Ferrofin/Playback/Live",
@@ -10429,6 +10434,8 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
     let router = playback_stats::register(router);
     // Admin web-client login toggle (`/Ferrofin/WebAccess`) — Ferrofin-owned.
     let router = web_access::register(router);
+    // Core dynamic library cover generator (`/Ferrofin/LibraryCover/*`).
+    let router = cover_generator::register(router);
     // The LDAP-Auth plugin's own controller — not a contract operation, so
     // listed in PLUGIN_ROUTES.
     let router = ldap::register(router);

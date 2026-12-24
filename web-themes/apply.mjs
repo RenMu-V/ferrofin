@@ -260,3 +260,92 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
     write(rel, content);
     console.log(`[web-themes] patched ${rel}`);
 }
+
+// 11. Add built-in dynamic library cover generator into Dashboard -> Libraries
+{
+    const srcDialog = path.join(__dirname, 'components', 'LibraryCoverDialog.tsx');
+    const dstDialog = path.join(webDir, 'src', 'apps', 'dashboard', 'features', 'libraries', 'components', 'LibraryCoverDialog.tsx');
+    fs.mkdirSync(path.dirname(dstDialog), { recursive: true });
+    fs.copyFileSync(srcDialog, dstDialog);
+    console.log(`[web-themes] copied LibraryCoverDialog.tsx -> ${dstDialog}`);
+
+    const cardRel = 'src/apps/dashboard/features/libraries/components/LibraryCard.tsx';
+    let card = read(cardRel);
+    if (!card.includes('LibraryCoverDialog')) {
+        card = replaceOrFail(
+            card,
+            "import { invalidateVirtualFolders } from '../api/invalidateVirtualFolders';",
+            "import { invalidateVirtualFolders } from '../api/invalidateVirtualFolders';\nimport AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';\nimport LibraryCoverDialog from './LibraryCoverDialog';",
+            cardRel
+        );
+        card = replaceOrFail(
+            card,
+            '    const [ isConfirmDeleteDialogOpen, setIsConfirmDeleteDialogOpen ] = useState(false);',
+            '    const [ isConfirmDeleteDialogOpen, setIsConfirmDeleteDialogOpen ] = useState(false);\n    const [ isCoverDialogOpen, setIsCoverDialogOpen ] = useState(false);\n    const [ coverCacheBust, setCoverCacheBust ] = useState(0);',
+            cardRel
+        );
+        card = replaceOrFail(
+            card,
+            `                .getItemImageUrlById(virtualFolder.ItemId, ImageType.Primary, {\n                    maxWidth: Math.round(dom.getScreenWidth() * dpr * 0.40)\n                });\n        }\n    }, [ api, virtualFolder ]);`,
+            `                .getItemImageUrlById(virtualFolder.ItemId, ImageType.Primary, {\n                    maxWidth: Math.round(dom.getScreenWidth() * dpr * 0.40),\n                    ...(coverCacheBust ? { tag: String(coverCacheBust) } : {})\n                });\n        }\n    }, [ api, virtualFolder, coverCacheBust ]);`,
+            cardRel
+        );
+        card = replaceOrFail(
+            card,
+            '    const showImageEditor = useCallback(() => {',
+            `    const showCoverGenerator = useCallback(() => {\n        setAnchorEl(null);\n        setIsMenuOpen(false);\n        setIsCoverDialogOpen(true);\n    }, []);\n\n    const onCoverApplied = useCallback(() => {\n        setCoverCacheBust(Date.now());\n        invalidateVirtualFolders(user);\n    }, [ user ]);\n\n    const showImageEditor = useCallback(() => {`,
+            cardRel
+        );
+        card = replaceOrFail(
+            card,
+            '            <Menu\n                anchorEl={anchorEl}',
+            `            {virtualFolder.ItemId && (\n                <LibraryCoverDialog\n                    open={isCoverDialogOpen}\n                    libraries={[ { id: virtualFolder.ItemId, name: virtualFolder.Name || '' } ]}\n                    initialLibraryId={virtualFolder.ItemId}\n                    onClose={() => setIsCoverDialogOpen(false)}\n                    onApplied={onCoverApplied}\n                />\n            )}\n            <Menu\n                anchorEl={anchorEl}`,
+            cardRel
+        );
+        card = replaceOrFail(
+            card,
+            '                <MenuItem onClick={showImageEditor}>',
+            `                <MenuItem onClick={showCoverGenerator}>\n                    <ListItemIcon>\n                        <AutoAwesomeIcon />\n                    </ListItemIcon>\n                    <ListItemText>动态生成封面</ListItemText>\n                </MenuItem>\n                <MenuItem onClick={showImageEditor}>`,
+            cardRel
+        );
+        write(cardRel, card);
+    }
+    console.log(`[web-themes] patched ${cardRel}`);
+
+    const libsRel = 'src/apps/dashboard/routes/libraries/index.tsx';
+    let libs = read(libsRel);
+    if (!libs.includes('LibraryCoverDialog')) {
+        libs = replaceOrFail(
+            libs,
+            "import React, { useCallback, useMemo } from 'react';",
+            "import React, { useCallback, useMemo, useState } from 'react';",
+            libsRel
+        );
+        libs = replaceOrFail(
+            libs,
+            "import Add from '@mui/icons-material/Add';",
+            "import Add from '@mui/icons-material/Add';\nimport AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';\nimport LibraryCoverDialog from 'apps/dashboard/features/libraries/components/LibraryCoverDialog';",
+            libsRel
+        );
+        libs = replaceOrFail(
+            libs,
+            '    const { data: tasks, isPending: isLiveTasksPending } = useLiveTasks({ isHidden: false });',
+            `    const { data: tasks, isPending: isLiveTasksPending } = useLiveTasks({ isHidden: false });\n    const [ isCoverDialogOpen, setIsCoverDialogOpen ] = useState(false);\n    const coverTargets = useMemo(\n        () => (virtualFolders || [])\n            .filter((vf): vf is typeof vf & { ItemId: string } => Boolean(vf?.ItemId))\n            .map((vf) => ({ id: vf.ItemId, name: vf.Name || '' })),\n        [ virtualFolders ]\n    );`,
+            libsRel
+        );
+        libs = replaceOrFail(
+            libs,
+            `                            {(librariesTask && librariesTask.State == TaskState.Running) && (\n                                <TaskProgress task={librariesTask} />\n                            )}`,
+            `                            <Button\n                                variant='outlined'\n                                startIcon={<AutoAwesomeIcon />}\n                                disabled={coverTargets.length === 0}\n                                onClick={() => setIsCoverDialogOpen(true)}\n                            >\n                                动态生成封面\n                            </Button>\n                            {(librariesTask && librariesTask.State == TaskState.Running) && (\n                                <TaskProgress task={librariesTask} />\n                            )}`,
+            libsRel
+        );
+        libs = replaceOrFail(
+            libs,
+            '                    </Stack>\n                )}\n            </Box>',
+            `                        <LibraryCoverDialog\n                            open={isCoverDialogOpen}\n                            libraries={coverTargets}\n                            onClose={() => setIsCoverDialogOpen(false)}\n                            onApplied={() => invalidateVirtualFolders(user)}\n                        />\n                    </Stack>\n                )}\n            </Box>`,
+            libsRel
+        );
+        write(libsRel, libs);
+    }
+    console.log(`[web-themes] patched ${libsRel}`);
+}

@@ -40,7 +40,7 @@ RUN git clone --depth 1 --branch "v${JELLYFIN_WEB_VERSION}" \
     done
 COPY web-themes /tmp/web-themes
 RUN node /tmp/web-themes/apply.mjs /web \
- && JELLYFIN_VERSION="${JELLYFIN_WEB_VERSION}-cyanrose5" npm run build:production
+ && JELLYFIN_VERSION="${JELLYFIN_WEB_VERSION}-cyanrose6" npm run build:production
 FROM scratch AS web-build
 COPY --from=web-source /web/dist /dist
 
@@ -64,8 +64,16 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
       > /etc/apt/sources.list.d/jellyfin.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends jellyfin-ffmpeg8 7zip 7zip-rar \
+      python3 python3-pil python3-numpy \
  && ln -s /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/local/bin/ffmpeg \
  && ln -s /usr/lib/jellyfin-ffmpeg/ffprobe /usr/local/bin/ffprobe \
+ && mkdir -p /usr/share/ferrofin/covergen/fonts \
+ && for f in glowbold.otf glowheavy.otf serifblack.otf smiley.ttf notoblack.otf \
+             interbold.ttf interblack.ttf intersemi.ttf dmserif.ttf; do \
+      curl -fsSL --retry 3 --retry-delay 2 \
+        "https://raw.githubusercontent.com/wio-ki/MoviePilot-Plugins/main/fonts/${f}" \
+        -o "/usr/share/ferrofin/covergen/fonts/${f}"; \
+    done \
  && apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false curl gnupg \
  && rm -rf /var/lib/apt/lists/*
 
@@ -113,6 +121,7 @@ RUN scripts/third-party-notices.sh
 FROM ${RUNTIME_IMAGE}
 COPY --from=build /src/target/release/ferrofin-server /usr/local/bin/ferrofin-server
 COPY --from=web /dist /usr/share/ferrofin/web
+COPY covergen /usr/share/ferrofin/covergen
 # The licenses of the binary: Ferrofin's own and the third-party code it is built from.
 COPY --from=build /src/contrib/debian/copyright /src/target/THIRD-PARTY-NOTICES.txt /usr/share/doc/ferrofin/
 # The release version, passed from CI (--build-arg SERVICE_VERSION=<tag>). The

@@ -72,6 +72,29 @@ const TRANSPARENT_IMAGE_TYPES: [&str; 4] = [".png", ".webp", ".gif", ".svg"];
 /// passes through untouched. Port of the C# `MediaTypeNames.Image.Gif` check.
 const GIF_MIME_TYPE: &str = "image/gif";
 
+/// The MIME type of a WebP image; animated WebP files (`VP8X` animation bit or
+/// `ANIM` chunk) are passed through untouched so multi-frame covers keep moving.
+const WEBP_MIME_TYPE: &str = "image/webp";
+
+/// Returns `true` when `path` is a RIFF/WebP file with the `VP8X` animation
+/// flag or an `ANIM` chunk in its header.
+fn is_animated_webp_file(path: &str) -> bool {
+    use std::io::Read as _;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0_u8; 64];
+    let Ok(n) = file.read(&mut header) else {
+        return false;
+    };
+    let buf = &header[..n];
+    if buf.len() < 21 || &buf[0..4] != b"RIFF" || &buf[8..12] != b"WEBP" {
+        return false;
+    }
+    (&buf[12..16] == b"VP8X" && (buf[20] & 0x02) != 0)
+        || buf.windows(4).any(|chunk| chunk == b"ANIM")
+}
+
 /// The offset, in seconds, from the `.NET` `DateTime` epoch (`0001-01-01`) to
 /// the Unix epoch (`1970-01-01`): 62 135 596 800.
 const DOTNET_EPOCH_UNIX_OFFSET_SECS: i64 = UNIX_EPOCH_TICKS / TICKS_PER_SECOND;
@@ -639,6 +662,22 @@ impl<F: FileMeta + 'static> ImageProcessorTrait for ImageProcessor<F> {
             });
         };
         let cache_file_path = cache_file_path?;
+
+        // Animated WebP files must pass through untouched so multi-frame
+        // dynamic library covers keep playing even when clients pass maxWidth.
+        if mime_type.eq_ignore_ascii_case(WEBP_MIME_TYPE) {
+            let probe_path = original_image_path.clone();
+            let animated = tokio::task::spawn_blocking(move || is_animated_webp_file(&probe_path))
+                .await
+                .unwrap_or(false);
+            if animated {
+                return Ok(ProcessedImage {
+                    path: original_image_path,
+                    mime_type: Some(mime_type),
+                    date_modified,
+                });
+            }
+        }
 
         // The whole tail is the C# try/catch: any error returns the original.
         match self

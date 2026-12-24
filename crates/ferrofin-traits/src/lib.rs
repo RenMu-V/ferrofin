@@ -24,6 +24,7 @@ pub mod backup;
 pub mod chapters;
 pub mod collections;
 pub mod configuration;
+pub mod cover_generator;
 pub mod devices;
 pub mod drawing;
 pub mod dto;

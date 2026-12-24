@@ -304,6 +304,9 @@ pub struct Inner {
     /// and enforcing the non-admin browser guard.
     pub web_access: Option<Arc<dyn ferrofin_traits::web_access::WebAccessPolicy>>,
 
+    /// Built-in dynamic library cover generator backing `/Ferrofin/LibraryCover/*`.
+    pub cover_generator: Option<Arc<dyn ferrofin_traits::cover_generator::CoverGenerator>>,
+
     /// The Merge Versions extension's bulk merge/split service backing the
     /// `/MergeVersions/*` routes. `None` until the composition root wires it
     /// via [`AppState::with_merge_versions`]; while unset those routes report
@@ -494,6 +497,7 @@ impl AppState {
             playback_metrics: None,
             playback_stats: None,
             web_access: None,
+            cover_generator: None,
             merge_versions: None,
             ldap: None,
             sso: None,
@@ -1127,6 +1131,22 @@ impl AppState {
             .web_access
             .as_ref()
             .is_none_or(|policy| policy.allow_web_login())
+    }
+
+    /// Injects the built-in dynamic library cover generator.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the inner state is already shared (cloned).
+    #[must_use]
+    pub fn with_cover_generator(
+        mut self,
+        cover_generator: Arc<dyn ferrofin_traits::cover_generator::CoverGenerator>,
+    ) -> Self {
+        let inner = Arc::get_mut(&mut self.inner)
+            .expect("with_cover_generator must be called before the state is shared");
+        inner.cover_generator = Some(cover_generator);
+        self
     }
 
     /// Wires the Merge Versions extension's bulk merge/split service.

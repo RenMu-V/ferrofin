@@ -21,7 +21,15 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
       > /etc/apt/sources.list.d/jellyfin.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends jellyfin-ffmpeg8 7zip 7zip-rar \
+      python3 python3-pil python3-numpy \
  && ln -s /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/local/bin/ffmpeg \
  && ln -s /usr/lib/jellyfin-ffmpeg/ffprobe /usr/local/bin/ffprobe \
+ && mkdir -p /usr/share/ferrofin/covergen/fonts \
+ && for f in glowbold.otf glowheavy.otf serifblack.otf smiley.ttf notoblack.otf \
+             interbold.ttf interblack.ttf intersemi.ttf dmserif.ttf; do \
+      curl -fsSL --retry 3 --retry-delay 2 \
+        "https://raw.githubusercontent.com/wio-ki/MoviePilot-Plugins/main/fonts/${f}" \
+        -o "/usr/share/ferrofin/covergen/fonts/${f}"; \
+    done \
  && apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false curl gnupg \
  && rm -rf /var/lib/apt/lists/*

@@ -3627,6 +3627,12 @@ pub async fn build_app_state(
             Arc::clone(&lifecycle),
             ferrofin_health::RELEASE_VERSION,
         ));
+    let cover_generator = Arc::new(ferrofin_core::FerrofinCoverGenerator::new(
+        db.clone(),
+        Arc::clone(&item_repository),
+        Arc::clone(&state.providers),
+        std::path::Path::new(&paths.cache_path()),
+    ));
     let state = state
         .with_plugin_request_handler(plugin_routes)
         .with_session_bus(Arc::clone(&session_bus))
@@ -3641,7 +3647,8 @@ pub async fn build_app_state(
         .with_playback_stats(Arc::new(ferrofin_core::FerrofinPlaybackStats::new(
             db.clone(),
         )))
-        .with_web_access(web_access);
+        .with_web_access(web_access)
+        .with_cover_generator(cover_generator);
 
     // Establishing the watches is a FILESYSTEM WALK, not a registration: an
     // inotify recursive watch adds one kernel watch per directory under every
