@@ -2910,6 +2910,11 @@ pub async fn build_app_state(
     // the session manager needs it too: a bus-registered `/socket` sink is what
     // makes a session remote-controllable (cast-to-device), and it is the
     // delivery path for Play/Playstate/GeneralCommand pushes.
+    let web_access: Arc<dyn ferrofin_traits::web_access::WebAccessPolicy> = Arc::new(
+        ferrofin_core::FerrofinWebAccessPolicy::load(db.clone())
+            .await
+            .map_err(|err| anyhow::anyhow!("loading web access policy: {err}"))?,
+    );
     let session_bus: Arc<dyn ferrofin_traits::session_bus::SessionMessageBus> =
         Arc::new(ferrofin_core::FerrofinSessionMessageBus::new());
     let sessions_impl = Arc::new(
@@ -2929,7 +2934,8 @@ pub async fn build_app_state(
         .with_media_sources(Arc::clone(&media_sources))
         // So casting an instant mix expands the seed into the mix (C#
         // `SendPlayCommand` -> `TranslateItemForInstantMix`).
-        .with_music_manager(Arc::clone(&music)),
+        .with_music_manager(Arc::clone(&music))
+        .with_web_access(Arc::clone(&web_access)),
     );
     // The idle-playback and inactive-session checks (C# `StartCheckTimers`)
     // and the idle-session sweep, for this host's lifetime.
@@ -3634,7 +3640,8 @@ pub async fn build_app_state(
         .with_playback_metrics(playback_metrics)
         .with_playback_stats(Arc::new(ferrofin_core::FerrofinPlaybackStats::new(
             db.clone(),
-        )));
+        )))
+        .with_web_access(web_access);
 
     // Establishing the watches is a FILESYSTEM WALK, not a registration: an
     // inotify recursive watch adds one kernel watch per directory under every

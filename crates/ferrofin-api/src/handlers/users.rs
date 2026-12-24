@@ -417,6 +417,23 @@ async fn authenticate_with_quick_connect(
     if let Some(user) = quick_connect_user(&state, result.session.user_id).await {
         result.user = user;
     }
+    let is_admin = result
+        .user
+        .policy
+        .as_ref()
+        .is_some_and(|policy| policy.is_administrator);
+    if !is_admin
+        && !state.allow_web_login()
+        && result
+            .session
+            .client
+            .as_deref()
+            .is_some_and(ferrofin_traits::web_access::is_web_client)
+    {
+        return login_failure(ServiceError::Forbidden(
+            "web client login is disabled for non-administrator users".to_owned(),
+        ));
+    }
     Ok(Json(authentication_result(result)).into_response())
 }
 

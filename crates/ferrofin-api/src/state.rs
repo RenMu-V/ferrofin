@@ -300,6 +300,10 @@ pub struct Inner {
     /// [`AppState::with_playback_stats`].
     pub playback_stats: Option<Arc<dyn ferrofin_traits::playback_stats::PlaybackStats>>,
 
+    /// Server-wide web-client login/access policy backing `/Ferrofin/WebAccess`
+    /// and enforcing the non-admin browser guard.
+    pub web_access: Option<Arc<dyn ferrofin_traits::web_access::WebAccessPolicy>>,
+
     /// The Merge Versions extension's bulk merge/split service backing the
     /// `/MergeVersions/*` routes. `None` until the composition root wires it
     /// via [`AppState::with_merge_versions`]; while unset those routes report
@@ -489,6 +493,7 @@ impl AppState {
             plugin_routes: None,
             playback_metrics: None,
             playback_stats: None,
+            web_access: None,
             merge_versions: None,
             ldap: None,
             sso: None,
@@ -1097,6 +1102,31 @@ impl AppState {
             .expect("with_sessions must be called before the state is shared");
         inner.sessions = sessions;
         self
+    }
+
+    /// Injects the server-wide web-client login/access policy.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the inner state is already shared (cloned).
+    #[must_use]
+    pub fn with_web_access(
+        mut self,
+        web_access: Arc<dyn ferrofin_traits::web_access::WebAccessPolicy>,
+    ) -> Self {
+        let inner = Arc::get_mut(&mut self.inner)
+            .expect("with_web_access must be called before the state is shared");
+        inner.web_access = Some(web_access);
+        self
+    }
+
+    /// Whether non-administrator users may log in and browse via web clients.
+    #[must_use]
+    pub fn allow_web_login(&self) -> bool {
+        self.inner
+            .web_access
+            .as_ref()
+            .is_none_or(|policy| policy.allow_web_login())
     }
 
     /// Wires the Merge Versions extension's bulk merge/split service.

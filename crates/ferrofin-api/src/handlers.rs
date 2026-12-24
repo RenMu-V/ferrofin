@@ -180,6 +180,7 @@ pub mod user_library;
 pub mod user_views;
 pub mod users;
 pub mod videos;
+pub mod web_access;
 pub mod websocket;
 pub mod years;
 
@@ -819,6 +820,7 @@ pub const UNLISTED_ROUTES: &[&str] = &[
     "/Ferrofin/Playback/Users",
     "/Ferrofin/Playback/Users/{userId}",
     "/Ferrofin/Settings",
+    "/Ferrofin/WebAccess",
     "/Intros/DisabledEpisodes/Update",
     "/Intros/DisabledEpisodes/{SeasonId}",
     "/Intros/ExcludedTimestamps/Clear",
@@ -10425,6 +10427,8 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
     // Admin playback statistics (`/Ferrofin/Playback/*`) — Ferrofin-owned, not
     // a contract operation.
     let router = playback_stats::register(router);
+    // Admin web-client login toggle (`/Ferrofin/WebAccess`) — Ferrofin-owned.
+    let router = web_access::register(router);
     // The LDAP-Auth plugin's own controller — not a contract operation, so
     // listed in PLUGIN_ROUTES.
     let router = ldap::register(router);

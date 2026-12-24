@@ -241,6 +241,17 @@ pub(crate) async fn user_authorization(
     if policy.is_disabled {
         return Err(ApiError::Unauthorized("account disabled".to_owned()));
     }
+    if !policy.is_administrator
+        && !state.allow_web_login()
+        && info
+            .client
+            .as_deref()
+            .is_some_and(ferrofin_traits::web_access::is_web_client)
+    {
+        return Err(ApiError::Forbidden(
+            "web client access is disabled for non-administrator users".to_owned(),
+        ));
+    }
     if !state.is_in_local_network(client) && !policy.enable_remote_access {
         return Err(ApiError::Forbidden(
             "remote access is not permitted for this user".to_owned(),

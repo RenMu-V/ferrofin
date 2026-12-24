@@ -229,3 +229,34 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
     }
     console.log(`[web-themes] patched ${pluginDrawerRel}`);
 }
+
+// 10. Add "网页端登录控制" switch card into Dashboard -> General (Settings)
+{
+    const srcCard = path.join(__dirname, 'components', 'WebAccessCard.tsx');
+    const dstCard = path.join(webDir, 'src', 'apps', 'dashboard', 'features', 'settings', 'WebAccessCard.tsx');
+    fs.mkdirSync(path.dirname(dstCard), { recursive: true });
+    fs.copyFileSync(srcCard, dstCard);
+    console.log(`[web-themes] copied WebAccessCard.tsx -> ${dstCard}`);
+
+    const rel = 'src/apps/dashboard/routes/settings/index.tsx';
+    let content = read(rel);
+    const importLine = "import WebAccessCard from 'apps/dashboard/features/settings/WebAccessCard';";
+    if (!content.includes(importLine)) {
+        content = replaceOrFail(
+            content,
+            "import { useLocalizationOptions } from 'apps/dashboard/features/settings/api/useLocalizationOptions';",
+            `import { useLocalizationOptions } from 'apps/dashboard/features/settings/api/useLocalizationOptions';\n${importLine}`,
+            rel
+        );
+    }
+    if (!content.includes('<WebAccessCard />')) {
+        content = replaceOrFail(
+            content,
+            `                            <Typography variant='h1'>{globalize.translate('Settings')}</Typography>`,
+            `                            <Typography variant='h1'>{globalize.translate('Settings')}</Typography>\n\n                            <WebAccessCard />`,
+            rel
+        );
+    }
+    write(rel, content);
+    console.log(`[web-themes] patched ${rel}`);
+}

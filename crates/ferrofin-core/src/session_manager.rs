@@ -626,6 +626,8 @@ pub struct FerrofinSessionManager {
     /// `PlayInstantMix` translation (C# `TranslateItemForInstantMix`). Without
     /// it a cast instant-mix falls back to playing the seed item itself.
     music_manager: Option<Arc<dyn MusicManager>>,
+    /// Optional server-wide web-client login policy (non-admin browser guard).
+    web_access: Option<Arc<dyn ferrofin_traits::web_access::WebAccessPolicy>>,
     /// The C# `event` fields `SessionInfoWebSocketListener` subscribes to, as
     /// one broadcast ([`SessionManager::subscribe_session_events`]). Raised by
     /// [`Self::raise`] after each state change, outside the sessions lock.
@@ -674,6 +676,7 @@ impl FerrofinSessionManager {
             media_sources: None,
             music_manager: None,
             bus: None,
+            web_access: None,
             session_events: tokio::sync::broadcast::channel(SESSION_EVENT_CAPACITY).0,
         }
     }
@@ -712,6 +715,16 @@ impl FerrofinSessionManager {
     #[must_use]
     pub fn with_music_manager(mut self, music_manager: Arc<dyn MusicManager>) -> Self {
         self.music_manager = Some(music_manager);
+        self
+    }
+
+    /// Attaches the server-wide web-client login policy.
+    #[must_use]
+    pub fn with_web_access(
+        mut self,
+        web_access: Arc<dyn ferrofin_traits::web_access::WebAccessPolicy>,
+    ) -> Self {
+        self.web_access = Some(web_access);
         self
     }
 
@@ -3076,6 +3089,23 @@ impl FerrofinSessionManager {
             );
             return Err(ServiceError::Forbidden(
                 "user is not allowed access from this device".to_owned(),
+            ));
+        }
+
+        if let Some(web_access) = &self.web_access
+            && !web_access.allow_web_login()
+            && ferrofin_traits::web_access::is_web_client(app)
+            && !cached_permission(&self.db, &user.id, PermissionKind::IsAdministrator).await?
+        {
+            tracing::warn!(
+                username = %user.username,
+                user_id = %user.id,
+                app,
+                reason = "web_login_disabled",
+                "login refused: web client login disabled for non-admin user"
+            );
+            return Err(ServiceError::Forbidden(
+                "web client login is disabled for non-administrator users".to_owned(),
             ));
         }
 

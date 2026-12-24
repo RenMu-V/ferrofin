@@ -278,6 +278,7 @@ pub mod user_view_manager;
 pub mod user_view_repository;
 pub mod video_versions;
 pub mod virtual_folder_manager;
+pub mod web_access;
 pub mod virtual_paths;
 pub mod years;
 
@@ -356,4 +357,5 @@ pub use user_manager::FerrofinUserManager;
 pub use user_root_folder::UserRootFolderStore;
 pub use user_view_manager::FerrofinUserViewManager;
 pub use virtual_folder_manager::FerrofinVirtualFolderManager;
+pub use web_access::FerrofinWebAccessPolicy;
 pub use years::YearStore;

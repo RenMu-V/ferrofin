@@ -58,5 +58,6 @@ pub mod system;
 pub mod tasks;
 pub mod trickplay;
 pub mod tv;
+pub mod web_access;
 
 pub use error::ServiceError;
