@@ -278,8 +278,8 @@ pub mod user_view_manager;
 pub mod user_view_repository;
 pub mod video_versions;
 pub mod virtual_folder_manager;
-pub mod web_access;
 pub mod virtual_paths;
+pub mod web_access;
 pub mod years;
 
 #[cfg(test)]

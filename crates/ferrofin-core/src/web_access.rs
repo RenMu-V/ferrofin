@@ -9,7 +9,9 @@ use ferrofin_db::Database;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::web_access::{ALLOW_WEB_LOGIN_META_KEY, WebAccessPolicy};
 
-use crate::db_error::db_err;
+fn meta_err(err: ferrofin_db::DbError) -> ServiceError {
+    ServiceError::backend(format!("FerrofinMeta: {err}"))
+}
 
 /// Live toggle persisted in `FerrofinMeta` (`Key = "allow_web_login"`).
 #[derive(Clone, Debug)]
@@ -25,7 +27,10 @@ impl FerrofinWebAccessPolicy {
     /// # Errors
     /// Returns a [`ServiceError`] if reading `FerrofinMeta` fails.
     pub async fn load(db: Database) -> Result<Self, ServiceError> {
-        let raw = db.meta_get(ALLOW_WEB_LOGIN_META_KEY).await.map_err(db_err)?;
+        let raw = db
+            .meta_get(ALLOW_WEB_LOGIN_META_KEY)
+            .await
+            .map_err(meta_err)?;
         let allow = !matches!(raw.as_deref(), Some("false" | "0"));
         Ok(Self {
             db,
@@ -45,7 +50,7 @@ impl WebAccessPolicy for FerrofinWebAccessPolicy {
         self.db
             .meta_set(ALLOW_WEB_LOGIN_META_KEY, val)
             .await
-            .map_err(db_err)?;
+            .map_err(meta_err)?;
         self.allow_web_login.store(allow, Ordering::Relaxed);
         Ok(allow)
     }
