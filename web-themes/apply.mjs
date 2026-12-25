@@ -349,3 +349,37 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
     }
     console.log(`[web-themes] patched ${libsRel}`);
 }
+
+// 12. Mask API keys by default with auto-hide toggle & one-click copy in Dashboard -> API Keys
+{
+    const srcCell = path.join(__dirname, 'components', 'ApiKeyCell.tsx');
+    const dstCell = path.join(webDir, 'src', 'apps', 'dashboard', 'features', 'keys', 'components', 'ApiKeyCell.tsx');
+    fs.mkdirSync(path.dirname(dstCell), { recursive: true });
+    fs.copyFileSync(srcCell, dstCell);
+    console.log(`[web-themes] copied ApiKeyCell.tsx -> ${dstCell}`);
+
+    const keysRel = 'src/apps/dashboard/routes/keys/index.tsx';
+    let keysSrc = read(keysRel);
+    if (!keysSrc.includes('ApiKeyCell')) {
+        keysSrc = replaceOrFail(
+            keysSrc,
+            "import DateTimeCell from 'apps/dashboard/components/table/DateTimeCell';",
+            "import DateTimeCell from 'apps/dashboard/components/table/DateTimeCell';\nimport ApiKeyCell from 'apps/dashboard/features/keys/components/ApiKeyCell';",
+            keysRel
+        );
+        keysSrc = replaceOrFail(
+            keysSrc,
+            `        {\n            id: 'ApiKey',\n            accessorKey: 'AccessToken',\n            header: globalize.translate('HeaderApiKey'),\n            size: 300\n        },`,
+            `        {\n            id: 'ApiKey',\n            accessorKey: 'AccessToken',\n            header: globalize.translate('HeaderApiKey'),\n            Cell: ({ row }) => <ApiKeyCell token={row.original?.AccessToken || ''} />,\n            size: 360\n        },`,
+            keysRel
+        );
+        keysSrc = replaceOrFail(
+            keysSrc,
+            `            <Button\n                startIcon={<AddIcon />}\n                onClick={showNewKeyPopup}\n            >`,
+            `            <Button\n                startIcon={<AddIcon />}\n                onClick={showNewKeyPopup}\n                sx={{ whiteSpace: 'nowrap' }}\n            >`,
+            keysRel
+        );
+        write(keysRel, keysSrc);
+    }
+    console.log(`[web-themes] patched ${keysRel}`);
+}
