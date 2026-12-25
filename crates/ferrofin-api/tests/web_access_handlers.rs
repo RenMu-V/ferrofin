@@ -1,37 +1,51 @@
 //! Handler tests for `/Ferrofin/WebAccess` (`handlers::web_access`).
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use ferrofin_api::create_router;
 use ferrofin_api::test_support::{
-    authed_state_with_plugins, fake_state, user_authed_state_with_plugins,
+    FixedAuth, authed_state_with_plugins, authenticated_user_info, fake_state,
+    plugin_state_with_context, user_authed_state_with_plugins,
 };
+use ferrofin_model::client_access::ClientAccessSettings;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::plugins::DisabledPluginManager;
 use ferrofin_traits::web_access::WebAccessPolicy;
 use tower::ServiceExt;
 
-struct MemoryPolicy(AtomicBool);
+#[derive(Default)]
+struct MemoryPolicy(Mutex<ClientAccessSettings>);
 
 #[async_trait]
 impl WebAccessPolicy for MemoryPolicy {
     fn allow_web_login(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.0.lock().unwrap().allow_web_login
     }
 
     async fn set_allow_web_login(&self, allow: bool) -> Result<bool, ServiceError> {
-        self.0.store(allow, Ordering::Relaxed);
+        self.0.lock().unwrap().allow_web_login = allow;
         Ok(allow)
+    }
+
+    fn client_settings(&self) -> ClientAccessSettings {
+        self.0.lock().unwrap().clone()
+    }
+
+    async fn set_client_settings(
+        &self,
+        settings: ClientAccessSettings,
+    ) -> Result<ClientAccessSettings, ServiceError> {
+        *self.0.lock().unwrap() = settings.clone();
+        Ok(settings)
     }
 }
 
 #[tokio::test]
 async fn web_access_routes_require_admin_and_toggle_live() {
-    let policy: Arc<dyn WebAccessPolicy> = Arc::new(MemoryPolicy(AtomicBool::new(true)));
+    let policy: Arc<dyn WebAccessPolicy> = Arc::new(MemoryPolicy::default());
 
     let anon = create_router(fake_state().with_web_access(Arc::clone(&policy)));
     let resp = anon
@@ -106,4 +120,90 @@ async fn web_access_routes_require_admin_and_toggle_live() {
     let body = to_bytes(get_after.into_body(), 1024).await.unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["AllowWebLogin"], false);
+}
+
+#[tokio::test]
+async fn client_rules_apply_to_existing_tokens_and_exempt_both_admin_credentials() {
+    let policy: Arc<dyn WebAccessPolicy> = Arc::new(MemoryPolicy::default());
+    let api_key = create_router(
+        authed_state_with_plugins(Arc::new(DisabledPluginManager))
+            .with_web_access(Arc::clone(&policy)),
+    );
+    let mut auth = authenticated_user_info();
+    auth.client = Some("Yamby".to_owned());
+    auth.registered_client = Some("Infuse".to_owned());
+    auth.device = Some("iPhone".to_owned());
+    let user = create_router(
+        plugin_state_with_context(
+            Arc::new(DisabledPluginManager),
+            Arc::new(FixedAuth(auth.clone())),
+        )
+        .with_web_access(Arc::clone(&policy)),
+    );
+    let user_request = || Request::get("/Users/Me").body(Body::empty()).unwrap();
+    assert_eq!(
+        user.clone().oneshot(user_request()).await.unwrap().status(),
+        StatusCode::OK
+    );
+    for path in [
+        "/Ferrofin/ClientAccess",
+        "/Ferrofin/Playback/Clients",
+        "/Ferrofin/Playback/Clients/Detail?ClientApp=Infuse",
+    ] {
+        let response = user
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    let settings = r#"{
+        "Mode":"blacklist","AllowWebLogin":true,"AllowUnknown":false,
+        "Blacklist":[{"Kind":"app","Value":"Infuse"}],"Whitelist":[]
+    }"#;
+    let response = api_key
+        .clone()
+        .oneshot(
+            Request::post("/Ferrofin/ClientAccess")
+                .header("Content-Type", "application/json")
+                .body(Body::from(settings))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        user.oneshot(user_request()).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let mut admin_policy = auth.user_policy.as_deref().unwrap().clone();
+    admin_policy.is_administrator = true;
+    auth.user_policy = Some(Arc::new(admin_policy));
+    let admin = create_router(
+        plugin_state_with_context(Arc::new(DisabledPluginManager), Arc::new(FixedAuth(auth)))
+            .with_web_access(Arc::clone(&policy)),
+    );
+    for router in [admin, api_key] {
+        let response = router
+            .oneshot(
+                Request::get("/Ferrofin/ClientAccess")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    let public = create_router(fake_state().with_web_access(policy));
+    let response = public
+        .oneshot(
+            Request::get("/Videos/00112233445566778899aabbccddeeff/stream")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }

@@ -7,11 +7,14 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use ferrofin_model::client_access::ClientAccessSettings;
 use ferrofin_model::playback_stats::{
-    PlayItemDetailDto, PlayItemPageDto, PlayUserDetailDto, PlayUserPageDto, PlaybackOverviewDto,
+    ClientDetailDto, ClientDistributionDto, PlayItemDetailDto, PlayItemPageDto, PlayUserDetailDto,
+    PlayUserPageDto, PlaybackOverviewDto,
 };
 use uuid::Uuid;
 
+use crate::client_access::ClientProfile;
 use crate::error::ServiceError;
 
 /// Watch progress percentage of runtime required to count a play as completed.
@@ -35,6 +38,8 @@ pub const RANGE_DAYS: [i64; 4] = [1, 7, 30, 90];
 /// Playback start event submitted from the playstate endpoints.
 #[derive(Debug, Clone)]
 pub struct PlayStart {
+    /// App and device attribution for the playback event.
+    pub profile: Option<ClientProfile>,
     /// Session deduplication key (`PlaySessionId`, or `{SessionId}:{ItemId}`).
     pub play_key: String,
     /// Authenticated user id.
@@ -56,6 +61,8 @@ pub struct PlayStart {
 /// Playback progress event submitted from the playstate endpoints.
 #[derive(Debug, Clone)]
 pub struct PlayProgress {
+    /// App and device attribution for a progress-only playback event.
+    pub profile: Option<ClientProfile>,
     /// Session deduplication key.
     pub play_key: String,
     /// Current playback position in ticks.
@@ -79,6 +86,8 @@ pub struct PlayProgress {
 /// Playback stop event submitted from the playstate endpoints.
 #[derive(Debug, Clone)]
 pub struct PlayStop {
+    /// App and device attribution for a stop-only playback event.
+    pub profile: Option<ClientProfile>,
     /// Session deduplication key.
     pub play_key: String,
     /// Final playback position in ticks, if supplied by the client.
@@ -98,6 +107,8 @@ pub struct PlayStop {
 /// Outbound HTTP traffic sample emitted by the response byte-counting layer.
 #[derive(Debug, Clone)]
 pub struct TrafficSample {
+    /// App and device attribution for the transmitted bytes.
+    pub profile: ClientProfile,
     /// Authenticated user id receiving the response.
     pub user_id: Uuid,
     /// Actual response body bytes transmitted in this chunk/response.
@@ -132,6 +143,25 @@ pub struct PlayStatsQuery {
 /// playback requests.
 #[async_trait]
 pub trait PlaybackStats: Send + Sync {
+    /// Returns combined playback and traffic statistics by device and app.
+    async fn clients(
+        &self,
+        _range_days: i64,
+        _settings: &ClientAccessSettings,
+    ) -> Result<ClientDistributionDto, ServiceError> {
+        Err(ServiceError::unavailable("client distribution unavailable"))
+    }
+
+    /// Returns the users and reported attributes for one canonical app.
+    async fn client_detail(
+        &self,
+        _app: &str,
+        _range_days: i64,
+        _settings: &ClientAccessSettings,
+    ) -> Result<ClientDetailDto, ServiceError> {
+        Err(ServiceError::unavailable("client detail unavailable"))
+    }
+
     /// Enqueues a playback start event.
     async fn on_start(&self, ev: PlayStart) -> Result<(), ServiceError>;
 

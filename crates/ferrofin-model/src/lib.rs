@@ -11,6 +11,7 @@ pub mod api_client;
 pub mod backup;
 pub mod branding;
 pub mod channels;
+pub mod client_access;
 pub mod collections;
 pub mod configuration;
 pub mod content_type_overrides;

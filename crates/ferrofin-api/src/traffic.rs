@@ -46,6 +46,7 @@ pub fn is_media_traffic_path(path: &str) -> bool {
 }
 
 struct TrafficAccountant {
+    profile: ferrofin_traits::client_access::ClientProfile,
     recorder: Arc<dyn PlaybackStats>,
     user_id: Uuid,
     is_media: bool,
@@ -71,6 +72,7 @@ impl TrafficAccountant {
         self.unflushed_bytes = 0;
         self.request_counted = true;
         self.recorder.record_traffic(TrafficSample {
+            profile: self.profile.clone(),
             user_id: self.user_id,
             bytes_sent: bytes,
             media_bytes_sent: if self.is_media { bytes } else { 0 },
@@ -129,16 +131,16 @@ pub async fn traffic_accounting_layer(
         return Ok(next.run(request).await);
     }
 
-    let user_id = request
+    let auth = request
         .extensions()
         .get::<AuthorizationInfo>()
-        .filter(|info| info.is_authenticated && !info.is_api_key)
-        .map(AuthorizationInfo::user_id)
-        .filter(|id| !id.is_nil());
+        .filter(|info| info.is_authenticated && !info.is_api_key && !info.user_id().is_nil());
 
-    let Some(user_id) = user_id else {
+    let Some(auth) = auth else {
         return Ok(next.run(request).await);
     };
+    let user_id = auth.user_id();
+    let profile = auth.client_profile();
 
     let is_media = is_media_traffic_path(request.uri().path());
     let response = next.run(request).await;
@@ -152,6 +154,7 @@ pub async fn traffic_accounting_layer(
 
     let (parts, body) = response.into_parts();
     let accountant = TrafficAccountant {
+        profile,
         recorder,
         user_id,
         is_media,

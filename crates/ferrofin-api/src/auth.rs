@@ -24,16 +24,16 @@
 //! - [`auth_context_layer`] — a middleware that builds a transport-agnostic
 //!   [`RequestContext`] from the request's credential headers + query, asks
 //!   `AuthorizationContext` to parse it into an [`AuthorizationInfo`], and
-//!   stashes that as a request extension. It never rejects: an anonymous request
+//!   stashes that as a request extension. An anonymous request
 //!   still gets a (default) [`AuthorizationInfo`], matching the C# behaviour
 //!   where `[Authorize]` — not the context builder — enforces auth.
 //! - [`RequireAuth`] — a `FromRequestParts` extractor for handlers behind
 //!   `[Authorize]`. It runs `AuthService::authenticate`, yielding the
 //!   authenticated [`AuthorizationInfo`] or a `401`.
 
-use axum::extract::{FromRequestParts, State};
+use axum::extract::{FromRequestParts, MatchedPath, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderName, Request, header};
+use axum::http::{HeaderMap, HeaderName, Method, Request, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use ferrofin_traits::net::RequestContext;
@@ -126,15 +126,13 @@ pub(crate) fn request_context(
 /// Middleware that resolves each request's [`AuthorizationInfo`] and stores it as
 /// a request extension for downstream handlers and the [`RequireAuth`] extractor.
 ///
-/// Mounted with [`axum::middleware::from_fn_with_state`]. It is non-rejecting:
-/// a request that fails to parse still proceeds with a default
+/// Mounted with [`axum::middleware::from_fn_with_state`]. A request that fails to parse proceeds with a default
 /// [`AuthorizationInfo`] (`is_authenticated == false`), so public routes keep
 /// working and protected routes fail later in [`RequireAuth`].
 ///
 /// # Errors
 ///
-/// Never returns `Err`; the signature carries [`ApiError`] only so it composes
-/// with the router's other fallible layers.
+/// Denies authenticated clients restricted by the server-wide access rules.
 pub async fn auth_context_layer(
     State(state): State<AppState>,
     request: Request<axum::body::Body>,
@@ -148,13 +146,57 @@ pub async fn auth_context_layer(
     // built from it reads a bare "IP address: ".
     let remote = state.client_address(&parts).to_string();
     let ctx = auth_request_context(&parts.headers, parts.uri.query(), Some(remote));
-    let info = state
+    let mut info = state
         .auth_context()
         .get_authorization_info(&ctx)
         .await
         .unwrap_or_default();
+    info.user_agent = user_agent(&parts).map(ToOwned::to_owned);
+    let signing_in = parts.method == Method::POST
+        && parts.extensions.get::<MatchedPath>().is_some_and(|path| {
+            [
+                "/Users/AuthenticateByName",
+                "/Users/{userId}/Authenticate",
+                "/Users/AuthenticateWithQuickConnect",
+                "/sso/oidc/exchange",
+            ]
+            .iter()
+            .any(|route| path.as_str().ends_with(route))
+        });
+    if info.is_authenticated && !signing_in {
+        check_client_access(&info, &state).await?;
+    }
     parts.extensions.insert(info);
     Ok(next.run(Request::from_parts(parts, body)).await)
+}
+
+pub(crate) fn user_agent(parts: &Parts) -> Option<&str> {
+    parts.headers.get(header::USER_AGENT).and_then(header_text)
+}
+
+pub(crate) async fn check_client_access(
+    info: &AuthorizationInfo,
+    state: &AppState,
+) -> Result<(), ApiError> {
+    let Some(access) = state.web_access.as_ref().filter(|_| !info.is_api_key) else {
+        return Ok(());
+    };
+    let client = info.client.as_deref().unwrap_or("");
+    let device = info.device.as_deref().unwrap_or("");
+    let agent = info.user_agent.as_deref().unwrap_or("");
+    let registered_allowed = info.registered_client.as_deref().is_none_or(|app| {
+        app.eq_ignore_ascii_case(client) || access.allows_client(app, device, agent)
+    });
+    if registered_allowed && access.allows_client(client, device, agent) {
+        return Ok(());
+    }
+    if is_administrator_identity(state, info).await? {
+        return Ok(());
+    }
+    tracing::debug!(user_id = %info.user_id(), "request refused by client access policy");
+    Err(ApiError::Forbidden(
+        ferrofin_traits::client_access::CLIENT_ACCESS_DENIED.to_owned(),
+    ))
 }
 
 /// Resolves credentials without applying a route's authorization policy.
@@ -174,10 +216,12 @@ async fn authenticated_info(
         parts.uri.query(),
         Some(state.client_address(parts).to_string()),
     );
-    let info = state.auth_service().authenticate(&ctx).await?;
+    let mut info = state.auth_service().authenticate(&ctx).await?;
     if !info.is_authenticated {
         return Err(ApiError::Unauthorized("invalid credentials".to_owned()));
     }
+    info.user_agent = user_agent(parts).map(ToOwned::to_owned);
+    check_client_access(&info, state).await?;
     Ok(info)
 }
 
@@ -240,17 +284,6 @@ pub(crate) async fn user_authorization(
     .ok_or_else(|| ApiError::Forbidden("user policy required".to_owned()))?;
     if policy.is_disabled {
         return Err(ApiError::Unauthorized("account disabled".to_owned()));
-    }
-    if !policy.is_administrator
-        && !state.allow_web_login()
-        && info
-            .client
-            .as_deref()
-            .is_some_and(ferrofin_traits::web_access::is_web_client)
-    {
-        return Err(ApiError::Forbidden(
-            "web client access is disabled for non-administrator users".to_owned(),
-        ));
     }
     if !state.is_in_local_network(client) && !policy.enable_remote_access {
         return Err(ApiError::Forbidden(

@@ -7,6 +7,7 @@
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
+use ferrofin_model::client_access::ClientAccessSettings;
 use ferrofin_traits::error::ServiceError;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -71,8 +72,39 @@ async fn set_web_access(
 
 /// Registers `/Ferrofin/WebAccess` onto `router`.
 pub fn register(router: Router<AppState>) -> Router<AppState> {
-    router.route(
-        "/Ferrofin/WebAccess",
-        get(get_web_access).post(set_web_access),
-    )
+    router
+        .route(
+            "/Ferrofin/WebAccess",
+            get(get_web_access).post(set_web_access),
+        )
+        .route(
+            "/Ferrofin/ClientAccess",
+            get(get_client_access).post(set_client_access),
+        )
+}
+
+async fn get_client_access(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+) -> Result<Json<ClientAccessSettings>, ApiError> {
+    Ok(Json(
+        state
+            .web_access
+            .as_ref()
+            .map_or_else(ClientAccessSettings::default, |policy| {
+                policy.client_settings()
+            }),
+    ))
+}
+
+async fn set_client_access(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    JsonBody(settings): JsonBody<ClientAccessSettings>,
+) -> Result<Json<ClientAccessSettings>, ApiError> {
+    let policy = state
+        .web_access
+        .as_ref()
+        .ok_or_else(|| ServiceError::backend("client access policy not wired"))?;
+    Ok(Json(policy.set_client_settings(settings).await?))
 }

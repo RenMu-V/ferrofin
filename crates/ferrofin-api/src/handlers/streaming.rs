@@ -94,6 +94,16 @@ pub(crate) async fn require_streamable_item(
     item_id: Uuid,
     media_source_id: Option<&str>,
 ) -> Result<(), ApiError> {
+    if !auth.is_authenticated
+        && state
+            .web_access
+            .as_ref()
+            .is_some_and(|policy| policy.client_rules_enabled())
+    {
+        return Err(ApiError::Forbidden(
+            ferrofin_traits::client_access::CLIENT_ACCESS_DENIED.to_owned(),
+        ));
+    }
     let Some(user) = auth.user.as_ref().filter(|_| !auth.is_api_key) else {
         return Ok(());
     };

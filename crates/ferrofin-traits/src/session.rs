@@ -91,6 +91,9 @@ pub struct AuthenticationRequest {
     /// The client-reported device name.
     pub device_name: Option<String>,
 
+    /// HTTP user agent of the device signing in.
+    pub user_agent: Option<String>,
+
     /// The remote endpoint (client IP) the request came from.
     pub remote_endpoint: Option<String>,
 }

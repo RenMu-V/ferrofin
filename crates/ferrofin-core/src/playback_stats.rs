@@ -19,8 +19,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::Utc;
 use ferrofin_db::Database;
+use ferrofin_model::client_access::ClientAccessSettings;
 use ferrofin_model::playback_stats::{
-    PlayItemDetailDto, PlayItemPageDto, PlayUserDetailDto, PlayUserPageDto, PlaybackOverviewDto,
+    ClientDetailDto, ClientDistributionDto, PlayItemDetailDto, PlayItemPageDto, PlayUserDetailDto,
+    PlayUserPageDto, PlaybackOverviewDto,
 };
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::playback_stats::{
@@ -136,6 +138,23 @@ impl PlaybackStats for FerrofinPlaybackStats {
 
     async fn overview(&self, range_days: i64) -> Result<PlaybackOverviewDto, ServiceError> {
         repo::overview(&self.db, range_days).await
+    }
+
+    async fn clients(
+        &self,
+        range_days: i64,
+        settings: &ClientAccessSettings,
+    ) -> Result<ClientDistributionDto, ServiceError> {
+        repo::clients::distribution(&self.db, range_days, settings).await
+    }
+
+    async fn client_detail(
+        &self,
+        app: &str,
+        range_days: i64,
+        settings: &ClientAccessSettings,
+    ) -> Result<ClientDetailDto, ServiceError> {
+        repo::clients::detail(&self.db, app, range_days, settings).await
     }
 
     async fn users(&self, q: PlayStatsQuery) -> Result<PlayUserPageDto, ServiceError> {

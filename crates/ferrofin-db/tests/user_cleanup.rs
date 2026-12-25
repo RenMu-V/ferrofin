@@ -463,10 +463,11 @@ async fn adoption_re_spells_primary_version_ids_as_upstream_converts_them(
 /// database brings rows into them, and Ferrofin writes them, and deletes users,
 /// with foreign keys on, so their `ON DELETE CASCADE` keeps them clean. Each must
 /// not exist yet when 0044 runs.
-const CREATED_EMPTY_AFTER_0044: [&str; 3] = [
+const CREATED_EMPTY_AFTER_0044: &[&str] = &[
     "FerrofinExternalIdentities",
     "FerrofinPlayEvents",
     "FerrofinUserTrafficDaily",
+    "FerrofinClientStatsDaily",
 ];
 
 /// Every foreign key to `Users` that exists when 0044 runs has its delete there,
@@ -487,7 +488,7 @@ async fn cleanup_covers_every_foreign_key_to_users() {
         dependents.contains(&("UserData".to_owned(), "UserId".to_owned())),
         "the query sees the schema: {dependents:?}"
     );
-    for table in CREATED_EMPTY_AFTER_0044 {
+    for &table in CREATED_EMPTY_AFTER_0044 {
         assert!(
             dependents.contains(&(table.to_owned(), "UserId".to_owned())),
             "{table} references Users: {dependents:?}"
@@ -539,7 +540,7 @@ async fn cleanup_covers_every_foreign_key_to_users() {
         .run(at_0044.pool())
         .await
         .expect("migrations through 0044");
-    for table in CREATED_EMPTY_AFTER_0044 {
+    for &table in CREATED_EMPTY_AFTER_0044 {
         let exists: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
         )

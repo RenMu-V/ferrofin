@@ -3093,19 +3093,21 @@ impl FerrofinSessionManager {
         }
 
         if let Some(web_access) = &self.web_access
-            && !web_access.allow_web_login()
-            && ferrofin_traits::web_access::is_web_client(app)
+            && !web_access.allows_client(
+                app,
+                device_name,
+                request.user_agent.as_deref().unwrap_or(""),
+            )
             && !cached_permission(&self.db, &user.id, PermissionKind::IsAdministrator).await?
         {
             tracing::warn!(
                 username = %user.username,
                 user_id = %user.id,
                 app,
-                reason = "web_login_disabled",
-                "login refused: web client login disabled for non-admin user"
+                "login refused by client access policy"
             );
             return Err(ServiceError::Forbidden(
-                "web client login is disabled for non-administrator users".to_owned(),
+                ferrofin_traits::client_access::CLIENT_ACCESS_DENIED.to_owned(),
             ));
         }
 

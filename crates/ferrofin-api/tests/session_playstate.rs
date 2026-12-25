@@ -123,6 +123,7 @@ fn authed_info() -> AuthorizationInfo {
         user_policy: None,
         is_authenticated: true,
         remote_endpoint: Some("203.0.113.9".to_owned()),
+        ..AuthorizationInfo::default()
     }
 }
 

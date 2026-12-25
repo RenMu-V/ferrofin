@@ -626,6 +626,74 @@ async fn authenticate_direct_opens_a_session_and_mints_a_token() {
     assert_eq!(resolved.user_id, user_id);
 }
 
+#[tokio::test]
+async fn client_access_applies_before_session_creation_and_exempts_admin() {
+    use ferrofin_model::client_access::{
+        ClientAccessMode, ClientAccessRule, ClientAccessSettings, ClientRuleKind,
+    };
+    use ferrofin_traits::web_access::WebAccessPolicy;
+
+    let db = test_db().await;
+    let access = Arc::new(
+        crate::FerrofinWebAccessPolicy::load(db.clone())
+            .await
+            .unwrap(),
+    );
+    access
+        .set_client_settings(ClientAccessSettings {
+            mode: ClientAccessMode::Whitelist,
+            whitelist: vec![ClientAccessRule {
+                kind: ClientRuleKind::App,
+                value: "Infuse".to_owned(),
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let manager = Arc::try_unwrap(manager(&db))
+        .ok()
+        .unwrap()
+        .with_web_access(access);
+    let user_id = Uuid::new_v4();
+    let user = seed_named_user(&db, user_id, "client-access-user").await;
+    let users = FerrofinUserManager::new(db.clone());
+    users
+        .change_password(user_id, "test-password")
+        .await
+        .unwrap();
+    set_permission(&db, &user.id, PermissionKind::EnableAllDevices, true)
+        .await
+        .unwrap();
+    let request = AuthenticationRequest {
+        username: Some(user.username),
+        user_id: Some(user_id),
+        password: Some(Secret::new("test-password")),
+        app: Some("Hills TV".to_owned()),
+        app_version: Some("1.0".to_owned()),
+        device_id: Some("client-access-device".to_owned()),
+        device_name: Some("Android TV".to_owned()),
+        remote_endpoint: Some("127.0.0.1".to_owned()),
+        ..Default::default()
+    };
+    for result in [
+        manager.authenticate_new_session(&request).await,
+        manager.authenticate_direct(&request).await,
+    ] {
+        assert!(matches!(result, Err(ServiceError::Forbidden(reason))
+            if reason == ferrofin_traits::client_access::CLIENT_ACCESS_DENIED));
+    }
+    let sessions = manager
+        .get_sessions(Uuid::nil(), None, None, None, true)
+        .await
+        .unwrap();
+    assert!(sessions.is_empty());
+
+    set_permission(&db, &user.id, PermissionKind::IsAdministrator, true)
+        .await
+        .unwrap();
+    assert!(manager.authenticate_new_session(&request).await.is_ok());
+}
+
 /// The minted `Devices` row is what upstream's `Device` constructor writes:
 /// `IsActive` never set (0), and `DateCreated` copied into `DateModified` and
 /// `DateLastActivity`, so the three hold one instant.

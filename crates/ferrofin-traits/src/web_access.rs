@@ -6,7 +6,9 @@
 //! SenPlayer, etc.) and administrator accounts continue to work normally.
 
 use async_trait::async_trait;
+use ferrofin_model::client_access::ClientAccessSettings;
 
+use crate::client_access::{allows, classify_client};
 use crate::error::ServiceError;
 
 /// Key stored in `FerrofinMeta` (`"true"` or `"false"`; absent means `"true"`).
@@ -41,6 +43,39 @@ pub trait WebAccessPolicy: Send + Sync {
 
     /// Persists and immediately activates the web-login toggle.
     async fn set_allow_web_login(&self, allow: bool) -> Result<bool, ServiceError>;
+
+    /// Returns a snapshot of the current client access settings.
+    fn client_settings(&self) -> ClientAccessSettings {
+        ClientAccessSettings {
+            allow_web_login: self.allow_web_login(),
+            ..ClientAccessSettings::default()
+        }
+    }
+
+    /// Whether the selected mode requires signed-in traffic on media endpoints.
+    fn client_rules_enabled(&self) -> bool {
+        self.client_settings().mode != Default::default()
+    }
+
+    /// Evaluates the current rules for a regular user.
+    fn allows_client(&self, client: &str, device: &str, user_agent: &str) -> bool {
+        let settings = self.client_settings();
+        if !settings.allow_web_login && is_web_client(client) {
+            return false;
+        }
+        if settings.allow_web_login && settings.mode == Default::default() {
+            return true;
+        }
+        allows(&settings, &classify_client(client, device, user_agent))
+    }
+
+    /// Persists the full settings and immediately publishes them to readers.
+    async fn set_client_settings(
+        &self,
+        _settings: ClientAccessSettings,
+    ) -> Result<ClientAccessSettings, ServiceError> {
+        Err(ServiceError::backend("client access settings unavailable"))
+    }
 }
 
 fn _assert_object_safe(_: &dyn WebAccessPolicy) {}

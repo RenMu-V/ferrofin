@@ -431,6 +431,7 @@ async fn exchange_oidc_sign_in(
         app_version: auth.version,
         device_id: auth.device_id,
         device_name: auth.device,
+        user_agent: auth.user_agent,
         remote_endpoint: Some(client.to_string()),
         ..AuthenticationRequest::default()
     };

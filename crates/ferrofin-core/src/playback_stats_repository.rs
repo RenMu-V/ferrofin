@@ -10,6 +10,7 @@ use ferrofin_model::playback_stats::{
     PlayRecentDto, PlayUserDetailDto, PlayUserPageDto, PlayUserRowDto, PlaybackOverviewDto,
     TopItemDto, TopTrafficUserDto, TopUserDto,
 };
+use ferrofin_traits::client_access::ClientProfile;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::playback_stats::{
     PlayProgress, PlayStart, PlayStatsQuery, PlayStop, STALE_MINUTES, TICKS_PER_MS, TZ_OFFSET_SECS,
@@ -20,6 +21,25 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::db_error::db_err;
+
+pub(crate) mod clients;
+
+#[derive(Clone, Copy, Default)]
+struct TrafficRollup {
+    bytes: i64,
+    media: i64,
+    requests: i64,
+    at: DateTime<Utc>,
+}
+
+impl TrafficRollup {
+    fn add(&mut self, sample: &TrafficSample) {
+        self.bytes = self.bytes.saturating_add(sample.bytes_sent);
+        self.media = self.media.saturating_add(sample.media_bytes_sent.max(0));
+        self.requests = self.requests.saturating_add(sample.request_count.max(0));
+        self.at = self.at.max(sample.at);
+    }
+}
 
 /// SQL expression computing progress-based watched duration in milliseconds,
 /// clamped to `[0, RunTimeTicks / 10_000]` when `RunTimeTicks > 0`.
@@ -70,8 +90,8 @@ pub(crate) async fn sweep_stale_at(db: &Database, now: DateTime<Utc>) -> Result<
 
 pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sqlx::Error> {
     let mut tx = db.writer().begin().await?;
-    let mut traffic_rollups: HashMap<(Uuid, String), (i64, i64, i64, DateTime<Utc>)> =
-        HashMap::new();
+    let mut traffic_rollups = HashMap::<(Uuid, String), TrafficRollup>::new();
+    let mut client_rollups = HashMap::<(Uuid, String, &ClientProfile), TrafficRollup>::new();
     for event in batch {
         match event {
             Event::Start(ev) => apply_start(&mut tx, ev).await?,
@@ -83,36 +103,27 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
                 }
                 let day = shanghai_day(ev.at);
                 traffic_rollups
-                    .entry((ev.user_id, day))
-                    .and_modify(|entry| {
-                        entry.0 = entry.0.saturating_add(ev.bytes_sent);
-                        entry.1 = entry.1.saturating_add(ev.media_bytes_sent.max(0));
-                        entry.2 = entry.2.saturating_add(ev.request_count.max(0));
-                        if ev.at > entry.3 {
-                            entry.3 = ev.at;
-                        }
+                    .entry((ev.user_id, day.clone()))
+                    .or_insert_with(|| TrafficRollup {
+                        at: ev.at,
+                        ..TrafficRollup::default()
                     })
-                    .or_insert((
-                        ev.bytes_sent,
-                        ev.media_bytes_sent.max(0),
-                        ev.request_count.max(0),
-                        ev.at,
-                    ));
+                    .add(ev);
+                client_rollups
+                    .entry((ev.user_id, day, &ev.profile))
+                    .or_insert_with(|| TrafficRollup {
+                        at: ev.at,
+                        ..TrafficRollup::default()
+                    })
+                    .add(ev);
             }
         }
     }
-    for ((user_id, day), (bytes_sent, media_bytes_sent, request_count, last_at)) in traffic_rollups
-    {
-        apply_traffic(
-            &mut tx,
-            user_id,
-            &day,
-            bytes_sent,
-            media_bytes_sent,
-            request_count,
-            last_at,
-        )
-        .await?;
+    for ((user_id, day), rollup) in traffic_rollups {
+        apply_traffic(&mut tx, user_id, &day, rollup).await?;
+    }
+    for ((user_id, day, profile), rollup) in client_rollups {
+        clients::apply_traffic(&mut tx, user_id, &day, profile, rollup).await?;
     }
     tx.commit().await
 }
@@ -121,10 +132,7 @@ async fn apply_traffic(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     user_id: Uuid,
     day: &str,
-    bytes_sent: i64,
-    media_bytes_sent: i64,
-    request_count: i64,
-    last_at: DateTime<Utc>,
+    rollup: TrafficRollup,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"INSERT INTO "FerrofinUserTrafficDaily"
@@ -140,10 +148,10 @@ async fn apply_traffic(
     )
     .bind(guid_to_db(user_id))
     .bind(day)
-    .bind(bytes_sent)
-    .bind(media_bytes_sent)
-    .bind(request_count)
-    .bind(datetime_to_db(last_at))
+    .bind(rollup.bytes)
+    .bind(rollup.media)
+    .bind(rollup.requests)
+    .bind(datetime_to_db(rollup.at))
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -163,8 +171,8 @@ async fn apply_start(
         r#"INSERT INTO "FerrofinPlayEvents"
            ("PlayKey","UserId","ItemId","StartedAt","LastReportAt",
             "StartPositionTicks","MaxPositionTicks","PlayMethod",
-            "Client","DeviceId","Status")
-           VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,'playing')
+            "Client","DeviceId","Status","Device","Platform","ClientApp","UserAgent")
+           VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,'playing',?9,?10,?11,?12)
            ON CONFLICT("PlayKey") DO UPDATE SET
              "StartedAt"          = excluded."StartedAt",
              "StartPositionTicks" = excluded."StartPositionTicks",
@@ -172,6 +180,10 @@ async fn apply_start(
              "PlayMethod"         = excluded."PlayMethod",
              "Client"             = excluded."Client",
              "DeviceId"           = excluded."DeviceId",
+             "Device"             = excluded."Device",
+             "Platform"           = excluded."Platform",
+             "ClientApp"          = excluded."ClientApp",
+             "UserAgent"          = excluded."UserAgent",
              "LastReportAt"       = excluded."LastReportAt",
              "StoppedAt"          = NULL,
              "Status"             = 'playing'"#,
@@ -182,8 +194,12 @@ async fn apply_start(
     .bind(&at)
     .bind(pos)
     .bind(&ev.play_method)
-    .bind(&ev.client)
+    .bind(ev.profile.as_ref().map(|p| p.raw_client.as_str()).or(ev.client.as_deref()))
     .bind(&ev.device_id)
+    .bind(ev.profile.as_ref().map(|p| p.device.as_str()))
+    .bind(ev.profile.as_ref().map(|p| p.platform.as_str()))
+    .bind(ev.profile.as_ref().map(|p| p.app.as_str()))
+    .bind(ev.profile.as_ref().map(|p| p.user_agent.as_str()))
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -214,8 +230,8 @@ async fn apply_progress(
                 r#"INSERT INTO "FerrofinPlayEvents"
                    ("PlayKey","UserId","ItemId","StartedAt","LastReportAt",
                     "StartPositionTicks","MaxPositionTicks","PlayMethod",
-                    "Client","DeviceId","Status")
-                   VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,'playing')
+                    "Client","DeviceId","Status","Device","Platform","ClientApp","UserAgent")
+                   VALUES (?1,?2,?3,?4,?4,?5,?5,?6,?7,?8,'playing',?9,?10,?11,?12)
                    ON CONFLICT("PlayKey") DO UPDATE SET
                      "MaxPositionTicks" = MAX("FerrofinPlayEvents"."MaxPositionTicks", excluded."MaxPositionTicks"),
                      "LastReportAt"     = excluded."LastReportAt""#,
@@ -226,8 +242,12 @@ async fn apply_progress(
             .bind(&at)
             .bind(pos)
             .bind(&ev.play_method)
-            .bind(&ev.client)
+            .bind(ev.profile.as_ref().map(|p| p.raw_client.as_str()).or(ev.client.as_deref()))
             .bind(&ev.device_id)
+            .bind(ev.profile.as_ref().map(|p| p.device.as_str()))
+            .bind(ev.profile.as_ref().map(|p| p.platform.as_str()))
+            .bind(ev.profile.as_ref().map(|p| p.app.as_str()))
+            .bind(ev.profile.as_ref().map(|p| p.user_agent.as_str()))
             .execute(&mut **tx)
             .await?;
         } else {
@@ -269,8 +289,8 @@ async fn apply_stop(
                 r#"INSERT INTO "FerrofinPlayEvents"
                    ("PlayKey","UserId","ItemId","StartedAt","LastReportAt","StoppedAt",
                     "StartPositionTicks","MaxPositionTicks","EndPositionTicks",
-                    "Client","DeviceId","Status")
-                   VALUES (?1,?2,?3,?4,?4,?4,?5,?5,?6,?7,?8,'stopped')
+                    "Client","DeviceId","Status","Device","Platform","ClientApp","UserAgent")
+                   VALUES (?1,?2,?3,?4,?4,?4,?5,?5,?6,?7,?8,'stopped',?9,?10,?11,?12)
                    ON CONFLICT("PlayKey") DO UPDATE SET
                      "StoppedAt"        = excluded."StoppedAt",
                      "EndPositionTicks" = excluded."EndPositionTicks",
@@ -284,8 +304,12 @@ async fn apply_stop(
             .bind(&at)
             .bind(fallback_pos)
             .bind(pos)
-            .bind(&ev.client)
+            .bind(ev.profile.as_ref().map(|p| p.raw_client.as_str()).or(ev.client.as_deref()))
             .bind(&ev.device_id)
+            .bind(ev.profile.as_ref().map(|p| p.device.as_str()))
+            .bind(ev.profile.as_ref().map(|p| p.platform.as_str()))
+            .bind(ev.profile.as_ref().map(|p| p.app.as_str()))
+            .bind(ev.profile.as_ref().map(|p| p.user_agent.as_str()))
             .execute(&mut **tx)
             .await?;
         } else {
@@ -1271,6 +1295,7 @@ mod tests {
 
         stats
             .on_start(PlayStart {
+                profile: None,
                 play_key: "pk-1".to_owned(),
                 user_id: user,
                 item_id: item,
@@ -1285,6 +1310,7 @@ mod tests {
         // Duplicate start on same PlayKey updates in place, no duplicate row.
         stats
             .on_start(PlayStart {
+                profile: None,
                 play_key: "pk-1".to_owned(),
                 user_id: user,
                 item_id: item,
@@ -1298,6 +1324,7 @@ mod tests {
             .unwrap();
         stats
             .on_progress(PlayProgress {
+                profile: None,
                 play_key: "pk-1".to_owned(),
                 position_ticks: 300_000_000,
                 is_paused: false,
@@ -1313,6 +1340,7 @@ mod tests {
         // Seeking backward does not reduce MaxPositionTicks.
         stats
             .on_progress(PlayProgress {
+                profile: None,
                 play_key: "pk-1".to_owned(),
                 position_ticks: 200_000_000,
                 is_paused: false,
@@ -1327,6 +1355,7 @@ mod tests {
             .unwrap();
         stats
             .on_stop(PlayStop {
+                profile: None,
                 play_key: "pk-1".to_owned(),
                 position_ticks: Some(250_000_000),
                 user_id: Some(user),
@@ -1365,6 +1394,7 @@ mod tests {
 
         stats
             .on_progress(PlayProgress {
+                profile: None,
                 play_key: "pk-prog-old".to_owned(),
                 position_ticks: 400_000_000,
                 is_paused: false,
@@ -1379,6 +1409,7 @@ mod tests {
             .unwrap();
         stats
             .on_progress(PlayProgress {
+                profile: None,
                 play_key: "pk-prog-fresh".to_owned(),
                 position_ticks: 100_000_000,
                 is_paused: false,
@@ -1393,6 +1424,7 @@ mod tests {
             .unwrap();
         stats
             .on_stop(PlayStop {
+                profile: None,
                 play_key: "pk-stop-only".to_owned(),
                 position_ticks: Some(500_000_000),
                 user_id: Some(user),
@@ -1428,6 +1460,7 @@ mod tests {
         for i in 0..5_000 {
             stats
                 .on_progress(PlayProgress {
+                    profile: None,
                     play_key: format!("pk-{i}"),
                     position_ticks: i,
                     is_paused: false,
@@ -1672,6 +1705,7 @@ mod tests {
 
         // Heavy user downloads directly without reporting /Sessions/Playing.
         stats.record_traffic(TrafficSample {
+            profile: ferrofin_traits::client_access::classify_client("", "", "aria2/1"),
             user_id: u_heavy,
             bytes_sent: 5_000_000_000,
             media_bytes_sent: 4_800_000_000,
@@ -1679,6 +1713,7 @@ mod tests {
             at: now,
         });
         stats.record_traffic(TrafficSample {
+            profile: ferrofin_traits::client_access::classify_client("", "", "aria2/1"),
             user_id: u_heavy,
             bytes_sent: 2_000_000_000,
             media_bytes_sent: 2_000_000_000,
@@ -1687,6 +1722,11 @@ mod tests {
         });
         // Light user generates small traffic.
         stats.record_traffic(TrafficSample {
+            profile: ferrofin_traits::client_access::classify_client(
+                "infuse-direct",
+                "Apple TV",
+                "",
+            ),
             user_id: u_light,
             bytes_sent: 50_000_000,
             media_bytes_sent: 40_000_000,
@@ -1695,6 +1735,7 @@ mod tests {
         });
         // Non-existent user must be ignored without breaking the batch.
         stats.record_traffic(TrafficSample {
+            profile: ClientProfile::default(),
             user_id: u_ghost,
             bytes_sent: 9_999_999,
             media_bytes_sent: 9_999_999,
@@ -1741,5 +1782,17 @@ mod tests {
         assert_eq!(detail.summary.bytes_sent, 7_000_000_000);
         assert_eq!(detail.daily.len(), 7);
         assert_eq!(detail.daily.last().unwrap().bytes_sent, 7_000_000_000);
+
+        let settings = ferrofin_model::client_access::ClientAccessSettings::default();
+        let distribution = stats.clients(1, &settings).await.unwrap();
+        assert_eq!(distribution.apps.len(), 2);
+        assert_eq!(distribution.apps[0].name, "aria2");
+        assert_eq!(distribution.apps[0].active_users, 1);
+        assert_eq!(distribution.apps[0].metrics.bytes_sent, 7_000_000_000);
+        assert_eq!(distribution.apps[0].metrics.plays, 0);
+        assert_eq!(distribution.platforms[1].name, "tv");
+        let client = stats.client_detail("INFUSE", 1, &settings).await.unwrap();
+        assert_eq!(client.users[0].user_id, u_light);
+        assert_eq!(client.variants[0].device, "Apple TV");
     }
 }

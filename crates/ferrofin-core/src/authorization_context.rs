@@ -202,6 +202,7 @@ impl FerrofinAuthorizationContext {
         info.is_authenticated = true;
         let mut update = false;
 
+        info.registered_client = Some(device.app_name.clone());
         if info.client.as_deref().unwrap_or("").trim().is_empty() {
             info.client = Some(device.app_name.clone());
         }
@@ -370,6 +371,8 @@ impl AuthorizationContext for FerrofinAuthorizationContext {
             device_id: parts.device_id.take(),
             device: parts.device.take(),
             client: parts.client.take(),
+            registered_client: None,
+            user_agent: None,
             version: parts.version.take(),
             token: None,
             is_api_key: false,
@@ -485,6 +488,7 @@ fn fill_blank_client_fields(
     info: &mut AuthorizationInfo,
     device: &ferrofin_db::entities::security::DeviceEntity,
 ) {
+    info.registered_client = Some(device.app_name.clone());
     if info.client.as_deref().unwrap_or("").trim().is_empty() {
         info.client = Some(device.app_name.clone());
     }

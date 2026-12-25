@@ -231,6 +231,7 @@ async fn record_stats_start(
         return;
     };
     let ev = ferrofin_traits::playback_stats::PlayStart {
+        profile: Some(auth.client_profile()),
         play_key: stats_play_key(
             info.play_session_id.as_deref(),
             info.session_id.as_deref(),
@@ -258,6 +259,7 @@ async fn record_stats_progress(
     };
     let uid = auth.user_id();
     let ev = ferrofin_traits::playback_stats::PlayProgress {
+        profile: Some(auth.client_profile()),
         play_key: stats_play_key(
             info.play_session_id.as_deref(),
             info.session_id.as_deref(),
@@ -286,6 +288,7 @@ async fn record_stats_stop(
     };
     let uid = auth.user_id();
     let ev = ferrofin_traits::playback_stats::PlayStop {
+        profile: Some(auth.client_profile()),
         play_key: stats_play_key(
             info.play_session_id.as_deref(),
             info.session_id.as_deref(),

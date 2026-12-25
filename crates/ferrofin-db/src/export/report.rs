@@ -7,7 +7,11 @@
 
 /// What each Ferrofin table holds and where Jellyfin keeps the same, if
 /// anywhere, by name.
-const TABLE_NOTES: [(&str, &str); 23] = [
+const TABLE_NOTES: &[(&str, &str)] = &[
+    (
+        "FerrofinClientStatsDaily",
+        "Ferrofin's daily outbound traffic rollups by user, platform and app",
+    ),
     (
         "FerrofinAdoption",
         "which Jellyfin release Ferrofin adopted the database from; nothing Jellyfin needs",

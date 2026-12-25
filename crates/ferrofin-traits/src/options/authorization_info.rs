@@ -25,6 +25,12 @@ pub struct AuthorizationInfo {
     /// The client/app name.
     pub client: Option<String>,
 
+    /// App recorded during authentication for this device token.
+    pub registered_client: Option<String>,
+
+    /// HTTP user agent when provided by the transport.
+    pub user_agent: Option<String>,
+
     /// The client/app version.
     pub version: Option<String>,
 
@@ -60,6 +66,15 @@ pub struct AuthorizationInfo {
 }
 
 impl AuthorizationInfo {
+    /// Classifies the reported app, device and HTTP user agent.
+    pub fn client_profile(&self) -> crate::client_access::ClientProfile {
+        crate::client_access::classify_client(
+            self.client.as_deref().unwrap_or(""),
+            self.device.as_deref().unwrap_or(""),
+            self.user_agent.as_deref().unwrap_or(""),
+        )
+    }
+
     /// The id of the authenticated [`user`](Self::user), or [`Uuid::nil`] when
     /// there is none. Mirrors C# `UserId => User?.Id ?? Guid.Empty`.
     ///

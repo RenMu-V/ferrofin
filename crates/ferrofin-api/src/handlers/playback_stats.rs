@@ -13,9 +13,10 @@ use axum::routing::get;
 use axum::{Json, Router};
 use ferrofin_model::dto::SessionInfoDto;
 use ferrofin_model::playback_stats::{
-    LiveSessionDto, PlayItemDetailDto, PlayItemPageDto, PlayUserDetailDto, PlayUserPageDto,
-    PlaybackOverviewDto,
+    ClientDetailDto, ClientDistributionDto, LiveSessionDto, PlayItemDetailDto, PlayItemPageDto,
+    PlayUserDetailDto, PlayUserPageDto, PlaybackOverviewDto,
 };
+use ferrofin_traits::client_access::classify_client;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::options::AuthorizationInfo;
 use ferrofin_traits::playback_stats::{PlayStatsQuery, PlaybackStats, RANGE_DAYS, TICKS_PER_MS};
@@ -148,8 +149,15 @@ fn session_to_live_dto(session: SessionInfoDto) -> Option<LiveSessionDto> {
         .map(|m| format!("{m:?}"));
     let started_at =
         (session.last_playback_check_in.timestamp() > 0).then_some(session.last_playback_check_in);
+    let profile = classify_client(
+        session.client.as_deref().unwrap_or(""),
+        session.device_name.as_deref().unwrap_or(""),
+        "",
+    );
 
     Some(LiveSessionDto {
+        platform: profile.platform,
+        client_app: profile.app,
         user_id: session.user_id,
         user_name: session.user_name,
         item_id: item.id,
@@ -347,4 +355,45 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
         .route("/Ferrofin/Playback/Users/{userId}", get(get_user_detail))
         .route("/Ferrofin/Playback/Items", get(get_items))
         .route("/Ferrofin/Playback/Items/{itemId}", get(get_item_detail))
+        .route("/Ferrofin/Playback/Clients", get(get_clients))
+        .route("/Ferrofin/Playback/Clients/Detail", get(get_client_detail))
+}
+
+async fn get_clients(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    RawQuery(query): RawQuery,
+) -> Result<Json<ClientDistributionDto>, ApiError> {
+    let range = parse_range_days(&parse_raw_params(query.as_deref()), 7)?;
+    let settings = state
+        .web_access
+        .as_ref()
+        .map_or_else(Default::default, |policy| policy.client_settings());
+    Ok(Json(
+        stats_service(&state)?.clients(range, &settings).await?,
+    ))
+}
+
+async fn get_client_detail(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    RawQuery(query): RawQuery,
+) -> Result<Json<ClientDetailDto>, ApiError> {
+    let params = parse_raw_params(query.as_deref());
+    let range = parse_range_days(&params, 7)?;
+    let app = find_param(&params, "clientapp")
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && value.chars().count() <= 160)
+        .ok_or_else(|| {
+            ApiError::BadRequest("ClientApp is required (1–160 characters)".to_owned())
+        })?;
+    let settings = state
+        .web_access
+        .as_ref()
+        .map_or_else(Default::default, |policy| policy.client_settings());
+    Ok(Json(
+        stats_service(&state)?
+            .client_detail(app, range, &settings)
+            .await?,
+    ))
 }

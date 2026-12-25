@@ -311,6 +311,14 @@ async fn authenticate_by_id(
 /// Every other failure is the caller's to answer as before, so a login's `400`
 /// or `500` keeps the shared [`ApiError`] body.
 fn login_failure(error: ServiceError) -> Result<Response, ApiError> {
+    if matches!(&error, ServiceError::Forbidden(reason) if reason == ferrofin_traits::client_access::CLIENT_ACCESS_DENIED)
+    {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            ferrofin_traits::client_access::CLIENT_ACCESS_DENIED,
+        )
+            .into_response());
+    }
     let error = ApiError::from(error);
     let status = error.status();
     if status != StatusCode::UNAUTHORIZED && status != StatusCode::FORBIDDEN {
@@ -341,6 +349,7 @@ async fn authenticate(
         app_version: auth.version,
         device_id: auth.device_id,
         device_name: auth.device,
+        user_agent: auth.user_agent,
         remote_endpoint: Some(remote_ip.clone()),
     };
     let username = request.username.clone().unwrap_or_default();
@@ -393,6 +402,7 @@ async fn authenticate(
 )]
 async fn authenticate_with_quick_connect(
     State(state): State<AppState>,
+    parts: Parts,
     JsonBody(body): JsonBody<QuickConnectDto>,
 ) -> Result<Response, ApiError> {
     // `[Required]` model validation runs before the action and refuses a
@@ -423,15 +433,16 @@ async fn authenticate_with_quick_connect(
         .as_ref()
         .is_some_and(|policy| policy.is_administrator);
     if !is_admin
-        && !state.allow_web_login()
-        && result
-            .session
-            .client
-            .as_deref()
-            .is_some_and(ferrofin_traits::web_access::is_web_client)
+        && state.web_access.as_ref().is_some_and(|access| {
+            !access.allows_client(
+                result.session.client.as_deref().unwrap_or(""),
+                result.session.device_name.as_deref().unwrap_or(""),
+                crate::auth::user_agent(&parts).unwrap_or(""),
+            )
+        })
     {
         return login_failure(ServiceError::Forbidden(
-            "web client login is disabled for non-administrator users".to_owned(),
+            ferrofin_traits::client_access::CLIENT_ACCESS_DENIED.to_owned(),
         ));
     }
     Ok(Json(authentication_result(result)).into_response())

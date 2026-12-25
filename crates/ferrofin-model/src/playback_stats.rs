@@ -9,6 +9,98 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::client_access::{ClientAccessDecision, ClientPlatform};
+
+/// Activity totals for a group of observations in the requested period.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct ClientMetricsDto {
+    /// Number of play sessions.
+    pub plays: i64,
+    /// Time watched in milliseconds.
+    pub watched_ms: i64,
+    /// All outbound response bytes.
+    pub bytes_sent: i64,
+    /// Outbound media response bytes.
+    pub media_bytes_sent: i64,
+    /// Requests with a counted outbound response.
+    pub request_count: i64,
+    /// Latest traffic or play report timestamp.
+    #[schema(value_type = Option<String>, format = "date-time")]
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+/// Original reported attributes associated with a canonical app.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct ClientVariantDto {
+    /// Type of device used by the app.
+    pub platform: ClientPlatform,
+    /// Reported client name.
+    pub raw_client: String,
+    /// Reported device name.
+    pub device: String,
+    /// Reported HTTP user agent.
+    pub user_agent: String,
+    /// Effective access for a regular user using this variant.
+    pub access: ClientAccessDecision,
+}
+
+/// Aggregated row for one platform or client app.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct ClientSummaryDto {
+    /// Platform label or canonical app name.
+    pub name: String,
+    /// Device categories represented in the row.
+    pub platforms: Vec<ClientPlatform>,
+    /// Number of distinct users appearing in the row.
+    pub active_users: usize,
+    /// Fraction of attributed outbound traffic.
+    pub traffic_share: f64,
+    /// Fraction of all recorded plays.
+    pub play_share: f64,
+    /// Combined play and outbound traffic measures.
+    pub metrics: ClientMetricsDto,
+    /// Effective rule decisions for this row's variants.
+    pub access: ClientAccessDecision,
+}
+
+/// Platform and app distribution for a statistics window.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct ClientDistributionDto {
+    /// Activity grouped by type of device.
+    pub platforms: Vec<ClientSummaryDto>,
+    /// Activity grouped by canonical app name.
+    pub apps: Vec<ClientSummaryDto>,
+}
+
+/// A user's activity for the selected client app.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct ClientUserDto {
+    /// User account identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: Uuid,
+    /// Displayed username.
+    pub name: String,
+    /// Measures attributed to this user and app.
+    pub metrics: ClientMetricsDto,
+}
+
+/// Drill-down of the users and variants associated with a client app.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct ClientDetailDto {
+    /// Totals for the selected app.
+    pub summary: ClientSummaryDto,
+    /// Accounts that used the app in the statistics window.
+    pub users: Vec<ClientUserDto>,
+    /// Distinct client identifiers observed in the window.
+    pub variants: Vec<ClientVariantDto>,
+}
+
 /// Overview response for `GET /Ferrofin/Playback/Overview`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "PascalCase")]
@@ -91,6 +183,12 @@ pub struct TopUserDto {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "PascalCase")]
 pub struct LiveSessionDto {
+    /// Type of device used by the client.
+    #[serde(default)]
+    pub platform: ClientPlatform,
+    /// Canonical client app name.
+    #[serde(default)]
+    pub client_app: String,
     /// Playing user identifier.
     #[schema(value_type = String, format = "uuid")]
     pub user_id: Uuid,

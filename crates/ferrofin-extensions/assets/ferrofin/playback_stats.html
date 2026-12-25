@@ -105,6 +105,7 @@
                     <div class="fpsTabs" role="tablist">
                         <button type="button" class="fpsTab fpsTabActive" data-tab="users" role="tab" aria-selected="true">用户榜</button>
                         <button type="button" class="fpsTab" data-tab="items" role="tab" aria-selected="false">单部榜</button>
+                        <button type="button" class="fpsTab" data-tab="clients" role="tab" aria-selected="false">客户端分布</button>
                     </div>
 
                     <!-- 用户榜面板 -->
@@ -191,6 +192,62 @@
                             <button type="button" class="fpsPageBtn fpsItemsNext">下一页</button>
                         </div>
                         <div class="fpsDetailBox fpsItemDetail hide"></div>
+                    </div>
+
+                    <div class="fpsTabPanel hide" data-panel="clients">
+                        <div class="fpsPanel">
+                            <h3 class="fpsPanelTitle">客户端访问控制</h3>
+                            <p class="fpsMuted">管理员账号和 API 密钥始终放行。规则依据客户端申报的信息判断。</p>
+                            <fieldset class="fpsClientSettings" disabled>
+                                <div class="fpsToolbar">
+                                    <label>访问模式
+                                        <select class="fpsSelect fpsAccessMode">
+                                            <option value="disabled">停用名单</option>
+                                            <option value="blacklist">黑名单 · 拦截匹配客户端</option>
+                                            <option value="whitelist">白名单 · 仅允许匹配客户端</option>
+                                        </select>
+                                    </label>
+                                    <label><input type="checkbox" class="fpsAllowWeb"> 允许普通用户登录网页端</label>
+                                    <label class="fpsAllowUnknownLabel"><input type="checkbox" class="fpsAllowUnknown"> 白名单模式允许未知客户端</label>
+                                </div>
+                                <form class="fpsToolbar fpsClientRuleForm">
+                                    <select class="fpsSelect fpsRuleList" aria-label="添加到名单">
+                                        <option value="Blacklist">黑名单</option>
+                                        <option value="Whitelist">白名单</option>
+                                    </select>
+                                    <select class="fpsSelect fpsRuleKind" aria-label="规则类型">
+                                        <option value="app">客户端名称</option>
+                                        <option value="platform">平台</option>
+                                        <option value="keyword">标识关键词</option>
+                                    </select>
+                                    <input class="fpsInput fpsRuleValue" aria-label="规则值" maxlength="160" required list="fpsClientApps">
+                                    <datalist id="fpsClientApps"></datalist>
+                                    <button type="submit" class="fpsPageBtn">添加规则</button>
+                                </form>
+                                <div class="fpsAccessRules"></div>
+                                <button type="button" class="fpsPageBtn fpsSaveAccess">保存并生效</button>
+                            </fieldset>
+                            <p class="fpsAccessStatus fpsMuted" role="status"></p>
+                        </div>
+                        <div class="fpsToolbar">
+                            <label>统计时段
+                                <select class="fpsSelect fpsClientRange">
+                                    <option value="1">1 天</option>
+                                    <option value="7">7 天</option>
+                                    <option value="30" selected>30 天</option>
+                                    <option value="90">90 天</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div class="fpsTopGrid fpsClientPlatforms"></div>
+                        <div class="fpsTableWrap">
+                            <table class="fpsTable">
+                                <thead><tr><th>客户端</th><th>平台</th><th>用户</th><th>播放</th><th>观看时长</th><th>出站流量</th><th>最近活动</th><th>普通用户访问</th><th>名单操作</th></tr></thead>
+                                <tbody class="fpsClientApps"></tbody>
+                            </table>
+                        </div>
+                        <p class="fpsClientStatus fpsMuted" role="status"></p>
+                        <div class="fpsDetailBox fpsClientDetail hide"></div>
                     </div>
                 </div>
             </div>
@@ -506,6 +563,25 @@
             .ferrofinPlaybackStatsPage .fpsTopRowClickable:hover {
                 background: rgba(20, 150, 168, 0.12);
             }
+            .ferrofinPlaybackStatsPage .fpsClientSettings {
+                min-width: 0;
+                padding: 0;
+                border: 0;
+            }
+            .ferrofinPlaybackStatsPage .fpsClientSettings label {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.5em;
+            }
+            .ferrofinPlaybackStatsPage .fpsClientDetail {
+                overflow-wrap: anywhere;
+            }
+            .ferrofinPlaybackStatsPage .fpsClientPlatforms {
+                margin-bottom: 1em;
+            }
+            .ferrofinPlaybackStatsPage .fpsClientPlatforms meter {
+                width: 100%;
+            }
         </style>
 
         <script type="text/javascript">
@@ -519,6 +595,7 @@
                     tab: 'users',
                     users: { rangeDays: 30, sort: 'PlaysDesc', search: '', page: 1, pageSize: 50, total: 0, selectedId: null },
                     items: { rangeDays: 30, sort: 'WatchedDesc', search: '', page: 1, pageSize: 50, total: 0, selectedId: null },
+                    clients: { rangeDays: 30, access: null, selected: null, loadingAccess: false, request: 0, detailRequest: 0 },
                     liveTimer: null,
                     overviewTimer: null,
                     searchTimer: null
@@ -697,7 +774,8 @@
                                 tr.appendChild(stTd);
 
                                 tr.appendChild(el('td', '', s.PlayMethod || '—'));
-                                tr.appendChild(el('td', '', s.Client || '—'));
+                                tr.appendChild(el('td', '', (s.ClientApp || s.Client || '—') +
+                                    (s.Platform ? ' · ' + platformName(s.Platform) : '')));
                                 tr.appendChild(el('td', 'fpsNum', fmtDuration(s.PositionMs)));
                                 tbody.appendChild(tr);
                             });
@@ -963,11 +1041,239 @@
                     });
                 }
 
+                var platformLabels = { pc: 'PC', ios: 'iOS / iPadOS', android: 'Android', tv: 'TV', web: '网页', other: '其他 / 未知' };
+                var accessLabels = { allowed: '允许', blocked: '限制', mixed: '部分限制' };
+                var ruleLabels = { app: '客户端', platform: '平台', keyword: '关键词' };
+                var commonApps = ['Yamby', 'Hills', 'Infuse', 'VidHub', 'SenPlayer', 'Fileball', 'Forward',
+                    'AfuseKt', 'Swiftfin', 'Findroid', 'Jellyfin Web', 'Jellyfin Android',
+                    'Jellyfin Android TV', 'Jellyfin iOS', 'Jellyfin Media Player', 'Kodi', 'Emby', 'Unknown'];
+                var clientState = state.clients;
+                var accessStatus = page.querySelector('.fpsAccessStatus');
+                var accessFields = page.querySelector('.fpsClientSettings');
+                var ruleKind = page.querySelector('.fpsRuleKind');
+                var ruleValue = page.querySelector('.fpsRuleValue');
+
+                function platformName(key) {
+                    return platformLabels[key] || key;
+                }
+
+                function clientButton(label, handler) {
+                    var button = el('button', 'fpsPageBtn', label);
+                    button.type = 'button';
+                    button.addEventListener('click', handler);
+                    return button;
+                }
+
+                function renderRules() {
+                    var list = page.querySelector('.fpsAccessRules');
+                    clear(list);
+                    ['Blacklist', 'Whitelist'].forEach(function (key) {
+                        var title = key === 'Blacklist' ? '黑名单' : '白名单';
+                        var group = el('div', 'fpsToolbar');
+                        group.appendChild(el('strong', '', title));
+                        var rules = clientState.access[key];
+                        if (!rules.length) group.appendChild(el('span', 'fpsMuted', '暂无规则'));
+                        rules.forEach(function (rule, index) {
+                            var value = rule.Kind === 'platform' ? platformName(rule.Value) : rule.Value;
+                            var button = clientButton(ruleLabels[rule.Kind] + ' · ' + value + ' ×', function () {
+                                rules.splice(index, 1);
+                                renderRules();
+                                accessStatus.textContent = '规则已修改，保存后生效';
+                            });
+                            button.setAttribute('aria-label', '从' + title + '移除 ' + value);
+                            group.appendChild(button);
+                        });
+                        list.appendChild(group);
+                    });
+                }
+
+                function addRule(key, kind, value) {
+                    if (!value || !clientState.access || accessFields.disabled) return;
+                    var list = clientState.access[key];
+                    if (list.some(function (rule) {
+                        return rule.Kind === kind && rule.Value.toLowerCase() === value.toLowerCase();
+                    })) {
+                        accessStatus.textContent = '该规则已在名单中';
+                        return;
+                    }
+                    if (list.length >= 100) {
+                        accessStatus.textContent = '每个名单最多可设置 100 条规则';
+                        return;
+                    }
+                    list.push({ Kind: kind, Value: value });
+                    renderRules();
+                    accessStatus.textContent = '规则已添加，保存后生效';
+                }
+
+                function loadAccess() {
+                    if (clientState.access || clientState.loadingAccess) return;
+                    clientState.loadingAccess = true;
+                    return fetchJson('Ferrofin/ClientAccess').then(function (settings) {
+                        clientState.access = settings;
+                        page.querySelector('.fpsAccessMode').value = settings.Mode;
+                        page.querySelector('.fpsAllowWeb').checked = settings.AllowWebLogin;
+                        page.querySelector('.fpsAllowUnknown').checked = settings.AllowUnknown;
+                        accessFields.disabled = false;
+                        accessStatus.textContent = '';
+                        renderRules();
+                    }).catch(function () {
+                        accessStatus.textContent = '无法读取客户端访问设置，请刷新重试';
+                    }).finally(function () { clientState.loadingAccess = false; });
+                }
+
+                function renderClientDetail(name) {
+                    clientState.selected = name;
+                    var request = ++clientState.detailRequest;
+                    var detail = page.querySelector('.fpsClientDetail');
+                    clear(detail);
+                    detail.classList.remove('hide');
+                    detail.appendChild(el('p', 'fpsMuted', '正在加载 ' + name));
+                    return fetchJson('Ferrofin/Playback/Clients/Detail', {
+                        ClientApp: name, RangeDays: clientState.rangeDays
+                    }).then(function (data) {
+                        if (request !== clientState.detailRequest) return;
+                        clear(detail);
+                        var heading = el('div', 'fpsSectionHead');
+                        heading.appendChild(el('h3', 'fpsSectionTitle', name));
+                        heading.appendChild(clientButton('关闭', function () {
+                            clientState.selected = null;
+                            clientState.detailRequest += 1;
+                            detail.classList.add('hide');
+                        }));
+                        detail.appendChild(heading);
+                        var users = el('ul');
+                        data.Users.forEach(function (user) {
+                            var m = user.Metrics;
+                            users.appendChild(el('li', '', user.Name + ' · ' + fmtBytes(m.BytesSent) + ' · ' +
+                                m.Plays + ' 次播放 · ' + fmtDuration(m.WatchedMs)));
+                        });
+                        detail.appendChild(el('h4', '', '活跃用户'));
+                        detail.appendChild(users);
+                        detail.appendChild(el('h4', '', '客户端原始标识'));
+                        var variants = el('ul');
+                        data.Variants.forEach(function (variant) {
+                            var row = el('li', '', [platformName(variant.Platform), variant.RawClient || '无 Client',
+                                variant.Device, variant.UserAgent, accessLabels[variant.Access]].filter(Boolean).join(' · '));
+                            variants.appendChild(row);
+                        });
+                        detail.appendChild(variants);
+                    }).catch(function () {
+                        if (request === clientState.detailRequest) detail.textContent = '无法读取客户端详情';
+                    });
+                }
+
+                function loadClients() {
+                    var request = ++clientState.request;
+                    var status = page.querySelector('.fpsClientStatus');
+                    status.textContent = '正在加载客户端分布…';
+                    loadAccess();
+                    return fetchJson('Ferrofin/Playback/Clients', { RangeDays: clientState.rangeDays }).then(function (data) {
+                        if (request !== clientState.request) return;
+                        var platforms = page.querySelector('.fpsClientPlatforms');
+                        var apps = page.querySelector('.fpsClientApps');
+                        clear(platforms);
+                        clear(apps);
+                        data.Platforms.forEach(function (row) {
+                            var panel = el('div', 'fpsPanel');
+                            panel.appendChild(el('strong', '', platformName(row.Name)));
+                            var value = el('p', '', fmtBytes(row.Metrics.BytesSent) + ' · 流量占比 ' + fmtPct(row.TrafficShare));
+                            var meter = el('meter');
+                            meter.max = 1;
+                            meter.value = row.TrafficShare;
+                            meter.setAttribute('aria-label', platformName(row.Name) + ' 流量占比');
+                            panel.appendChild(value);
+                            panel.appendChild(meter);
+                            panel.appendChild(el('span', 'fpsMuted', row.ActiveUsers + ' 人 · ' + row.Metrics.Plays +
+                                ' 次播放（' + fmtPct(row.PlayShare) + '） · ' + fmtDuration(row.Metrics.WatchedMs)));
+                            platforms.appendChild(panel);
+                        });
+                        data.Apps.forEach(function (row) {
+                            var tr = el('tr');
+                            var name = el('td');
+                            name.appendChild(clientButton(row.Name, function () { renderClientDetail(row.Name); }));
+                            tr.appendChild(name);
+                            [row.Platforms.map(platformName).join(' / '), row.ActiveUsers, row.Metrics.Plays,
+                                fmtDuration(row.Metrics.WatchedMs),
+                                fmtBytes(row.Metrics.BytesSent) + ' · ' + fmtPct(row.TrafficShare),
+                                fmtTime(row.Metrics.LastSeenAt), accessLabels[row.Access]].forEach(function (value) {
+                                tr.appendChild(el('td', '', value));
+                            });
+                            var actions = el('td');
+                            actions.appendChild(clientButton('拉黑', function () {
+                                addRule('Blacklist', 'app', row.Name);
+                                accessFields.scrollIntoView({ block: 'start' });
+                            }));
+                            actions.appendChild(clientButton('加白', function () {
+                                addRule('Whitelist', 'app', row.Name);
+                                accessFields.scrollIntoView({ block: 'start' });
+                            }));
+                            tr.appendChild(actions);
+                            apps.appendChild(tr);
+                        });
+                        status.textContent = data.Apps.length ? '' : '所选时段内暂无客户端活动';
+                        if (clientState.selected) renderClientDetail(clientState.selected);
+                    }).catch(function () {
+                        if (request === clientState.request) status.textContent = '无法读取客户端分布，请刷新重试';
+                    });
+                }
+
+                function updateRuleSuggestions() {
+                    var list = page.querySelector('#fpsClientApps');
+                    clear(list);
+                    var values = ruleKind.value === 'app' ? commonApps :
+                        ruleKind.value === 'platform' ? Object.keys(platformLabels) : [];
+                    values.forEach(function (value) {
+                        var option = el('option');
+                        option.value = value;
+                        if (ruleKind.value === 'platform') option.label = platformName(value);
+                        list.appendChild(option);
+                    });
+                    ruleValue.placeholder = { app: '如 Infuse', platform: '如 tv', keyword: '如 aria2' }[ruleKind.value];
+                }
+
+                ruleKind.addEventListener('change', updateRuleSuggestions);
+                updateRuleSuggestions();
+                page.querySelector('.fpsClientRuleForm').addEventListener('submit', function (event) {
+                    event.preventDefault();
+                    var value = ruleValue.value.trim();
+                    if (ruleKind.value === 'platform' && !Object.keys(platformLabels).includes(value.toLowerCase())) {
+                        accessStatus.textContent = '请选择列表中的平台';
+                        return;
+                    }
+                    addRule(page.querySelector('.fpsRuleList').value, ruleKind.value, value);
+                    ruleValue.value = '';
+                });
+                page.querySelector('.fpsSaveAccess').addEventListener('click', function () {
+                    var settings = clientState.access;
+                    settings.Mode = page.querySelector('.fpsAccessMode').value;
+                    settings.AllowWebLogin = page.querySelector('.fpsAllowWeb').checked;
+                    settings.AllowUnknown = page.querySelector('.fpsAllowUnknown').checked;
+                    accessFields.disabled = true;
+                    accessStatus.textContent = '正在保存…';
+                    ApiClient.fetch({
+                        url: ApiClient.getUrl('Ferrofin/ClientAccess'),
+                        type: 'POST', data: JSON.stringify(settings), contentType: 'application/json', dataType: 'json'
+                    }).then(function (saved) {
+                        clientState.access = saved;
+                        renderRules();
+                        accessStatus.textContent = '访问设置已生效';
+                        loadClients();
+                    }).catch(function () {
+                        accessStatus.textContent = '保存失败，请检查规则后重试';
+                    }).finally(function () { accessFields.disabled = false; });
+                });
+                page.querySelector('.fpsClientRange').addEventListener('change', function (event) {
+                    clientState.rangeDays = Number(event.target.value);
+                    clientState.detailRequest += 1;
+                    loadClients();
+                });
+
                 function refreshAll() {
                     loadOverview();
                     loadLive();
                     if (state.tab === 'users') loadUsers();
-                    else loadItems();
+                    else if (state.tab === 'items') loadItems();
+                    else loadClients();
                 }
 
                 function stopTimers() {
@@ -995,7 +1301,8 @@
                             p.classList.toggle('hide', p.getAttribute('data-panel') !== next);
                         });
                         if (next === 'users') loadUsers();
-                        else loadItems();
+                        else if (next === 'items') loadItems();
+                        else loadClients();
                     });
                 });
 
@@ -1062,13 +1369,22 @@
                 });
                 page.querySelector('.fpsRefreshBtn').addEventListener('click', refreshAll);
 
+                function showRequestedTab() {
+                    var query = window.location.hash.split('?')[1] || window.location.search;
+                    if (new URLSearchParams(query).get('tab') === 'clients' && state.tab !== 'clients') {
+                        page.querySelector('[data-tab="clients"]').click();
+                    }
+                }
+
                 page.addEventListener('pageshow', function () {
+                    showRequestedTab();
                     refreshAll();
                     startTimers();
                 });
                 page.addEventListener('viewhide', stopTimers);
                 page.addEventListener('pagehide', stopTimers);
 
+                showRequestedTab();
                 refreshAll();
                 startTimers();
             })();

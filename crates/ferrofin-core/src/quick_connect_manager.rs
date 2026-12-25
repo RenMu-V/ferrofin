@@ -63,6 +63,7 @@ pub const DEFAULT_PENDING_PER_IP: usize = 10;
 struct PendingRequest {
     result: QuickConnectResult,
     remote_ip: Option<String>,
+    user_agent: Option<String>,
 }
 
 /// How many distinct `CODE_LENGTH`-digit codes [`FerrofinQuickConnect::generate_code`] draws from.
@@ -280,6 +281,7 @@ impl QuickConnect for FerrofinQuickConnect {
             PendingRequest {
                 result: result.clone(),
                 remote_ip,
+                user_agent: authorization_info.user_agent.clone(),
             },
         );
         Ok(result)
@@ -314,20 +316,19 @@ impl QuickConnect for FerrofinQuickConnect {
         // after the await let two concurrent authorizations of one code both
         // pass the check and both mint a session — the guard is only a guard if
         // the winner is decided before anyone awaits.
-        let request = {
+        let (request, user_agent) = {
             let mut requests = self
                 .current_requests
                 .lock()
                 .map_err(|_| ServiceError::backend("quick connect state poisoned"))?;
             let pending = &mut requests
                 .get_mut(code)
-                .ok_or_else(|| ServiceError::not_found("unable to find request"))?
-                .result;
-            if pending.authenticated {
+                .ok_or_else(|| ServiceError::not_found("unable to find request"))?;
+            if pending.result.authenticated {
                 return Err(ServiceError::invalid_input("request is already authorized"));
             }
-            pending.authenticated = true;
-            pending.clone()
+            pending.result.authenticated = true;
+            (pending.result.clone(), pending.user_agent.clone())
         };
 
         // Open a session for the authorizing user with the request's device.
@@ -340,6 +341,7 @@ impl QuickConnect for FerrofinQuickConnect {
                 device_name: Some(request.device_name.clone()),
                 app: Some(request.app_name.clone()),
                 app_version: Some(request.app_version.clone()),
+                user_agent,
                 ..AuthenticationRequest::default()
             })
             .await
@@ -974,6 +976,7 @@ mod tests {
             PendingRequest {
                 result: taken,
                 remote_ip: None,
+                user_agent: None,
             },
         );
         let mut draws = ["123456", "123456", "654321"].into_iter();

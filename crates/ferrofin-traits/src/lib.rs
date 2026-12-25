@@ -22,6 +22,7 @@
 pub mod activity;
 pub mod backup;
 pub mod chapters;
+pub mod client_access;
 pub mod collections;
 pub mod configuration;
 pub mod cover_generator;
