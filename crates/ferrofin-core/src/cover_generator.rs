@@ -43,8 +43,16 @@ const MAX_CONCURRENT_RENDERS: usize = 2;
 /// Hard timeout per render invocation (animated WebP/GIF encoding uses ffmpeg).
 const RENDER_TIMEOUT: Duration = Duration::from_secs(180);
 
-/// Maximum candidate items sampled randomly from a library before staging artwork.
-const CANDIDATE_LIMIT: i32 = 256;
+/// Minimum and maximum candidate IDs requested from SQLite per random sampling
+/// pass. SQLite `ORDER BY RANDOM() LIMIT N` still draws uniformly from the
+/// entire library (no fixed 256-item pool cap) while avoiding loading tens of
+/// thousands of UUIDs into memory for large libraries.
+const SAMPLE_BATCH_MIN: usize = 32;
+const SAMPLE_BATCH_MAX: usize = 128;
+
+/// Upper bound on recently-seen item IDs pushed into SQL `NOT IN (...)` so
+/// long shuffle histories never exceed SQLite's bind-parameter limit.
+const MAX_SQL_EXCLUDE_IDS: usize = 512;
 
 /// Parameters for one library artwork sampling pass.
 struct SamplePlan<'a> {
@@ -332,66 +340,178 @@ impl FerrofinCoverGenerator {
     /// Samples up to `plan.target_count` items from `plan.library_id` that have
     /// local poster/backdrop artwork and stages them into `dest_dir` using the
     /// `framing.py` convention (`1.<ext>` + optional `1.alt.<ext>`).
+    ///
+    /// Counts the true number of eligible items across the entire library (with
+    /// no hardcoded 256-item ceiling) and draws uniformly via SQLite
+    /// `ORDER BY RANDOM()` while excluding recently seen IDs directly in SQL.
     async fn stage_library_artwork(
         &self,
         plan: &SamplePlan<'_>,
         dest_dir: &Path,
     ) -> Result<(Vec<Uuid>, usize), ServiceError> {
-        let mut pool_ids = self
+        let typed_kinds = typed_media_kinds();
+        let img_types = artwork_image_types();
+
+        let typed_count = self
+            .items
+            .get_count(&InternalItemsQuery {
+                parent_id: plan.library_id,
+                recursive: true,
+                include_item_types: typed_kinds.clone(),
+                image_types: img_types.clone(),
+                exclude_item_ids: vec![plan.library_id],
+                ..InternalItemsQuery::default()
+            })
+            .await?;
+        let typed_count = usize::try_from(typed_count.max(0)).unwrap_or(0);
+
+        let include_untyped = typed_count < plan.target_count.saturating_mul(4);
+        let pool_count = if include_untyped {
+            let any_count = self
+                .items
+                .get_count(&InternalItemsQuery {
+                    parent_id: plan.library_id,
+                    recursive: true,
+                    image_types: img_types.clone(),
+                    exclude_item_ids: vec![plan.library_id],
+                    ..InternalItemsQuery::default()
+                })
+                .await?;
+            typed_count.max(usize::try_from(any_count.max(0)).unwrap_or(0))
+        } else {
+            typed_count
+        };
+
+        let batch_limit = sample_batch_limit(plan.target_count);
+        let sql_excludes = build_sql_exclude_ids(plan.library_id, plan.pin_ids, plan.exclude_ids);
+        let mut staged_ids = Vec::with_capacity(plan.target_count);
+        let mut tried_ids = HashSet::with_capacity(plan.target_count.saturating_mul(4));
+
+        // 1. Honor pinned items first (e.g. "Generate & Apply" reusing preview).
+        self.stage_candidates(
+            plan.pin_ids,
+            plan.prefer_poster,
+            plan.target_count,
+            dest_dir,
+            &mut staged_ids,
+            &mut tried_ids,
+        )
+        .await;
+
+        // 2. Sample unseen typed media items across the entire library.
+        if staged_ids.len() < plan.target_count && typed_count > 0 {
+            self.stage_random_batch(
+                plan,
+                typed_kinds.clone(),
+                &img_types,
+                sql_excludes.clone(),
+                batch_limit,
+                dest_dir,
+                &mut staged_ids,
+                &mut tried_ids,
+            )
+            .await?;
+        }
+
+        // 3. Supplement with untyped descendants (e.g. Folder items with local
+        // artwork) when typed items are sparse or could not fill all slots.
+        if staged_ids.len() < plan.target_count && (include_untyped || staged_ids.is_empty()) {
+            self.stage_random_batch(
+                plan,
+                Vec::new(),
+                &img_types,
+                sql_excludes,
+                batch_limit,
+                dest_dir,
+                &mut staged_ids,
+                &mut tried_ids,
+            )
+            .await?;
+        }
+
+        // 4. Fallback when `exclude_ids` exhausted unseen items: sample again
+        // across the full library without `exclude_ids` so every slot fills.
+        if staged_ids.len() < plan.target_count && !plan.exclude_ids.is_empty() {
+            let fallback_kinds = if include_untyped {
+                Vec::new()
+            } else {
+                typed_kinds
+            };
+            self.stage_random_batch(
+                plan,
+                fallback_kinds,
+                &img_types,
+                vec![plan.library_id],
+                batch_limit,
+                dest_dir,
+                &mut staged_ids,
+                &mut tried_ids,
+            )
+            .await?;
+        }
+
+        let effective_pool = pool_count.max(staged_ids.len());
+        Ok((staged_ids, effective_pool))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn stage_random_batch(
+        &self,
+        plan: &SamplePlan<'_>,
+        include_item_types: Vec<BaseItemKind>,
+        image_types: &[ImageType],
+        exclude_item_ids: Vec<Uuid>,
+        limit: i32,
+        dest_dir: &Path,
+        staged_ids: &mut Vec<Uuid>,
+        tried_ids: &mut HashSet<Uuid>,
+    ) -> Result<(), ServiceError> {
+        let batch = self
             .items
             .get_item_ids(&InternalItemsQuery {
                 parent_id: plan.library_id,
                 recursive: true,
-                include_item_types: vec![
-                    BaseItemKind::Movie,
-                    BaseItemKind::Series,
-                    BaseItemKind::MusicAlbum,
-                    BaseItemKind::Video,
-                    BaseItemKind::BoxSet,
-                    BaseItemKind::Photo,
-                ],
-                image_types: vec![ImageType::Primary, ImageType::Backdrop, ImageType::Thumb],
+                include_item_types,
+                image_types: image_types.to_vec(),
+                exclude_item_ids,
                 order_by: vec![(ItemSortBy::Random, SortOrder::Ascending)],
-                limit: Some(CANDIDATE_LIMIT),
+                limit: Some(limit),
                 ..InternalItemsQuery::default()
             })
             .await?;
+        let ordered = order_candidates(&batch, &[], plan.exclude_ids, plan.seed);
+        self.stage_candidates(
+            &ordered,
+            plan.prefer_poster,
+            plan.target_count,
+            dest_dir,
+            staged_ids,
+            tried_ids,
+        )
+        .await;
+        Ok(())
+    }
 
-        // Supplement with any descendant items (including Folder items with
-        // local artwork) when typed items alone leave a small pool.
-        if pool_ids.len() < plan.target_count.saturating_mul(4) {
-            let extra = self
-                .items
-                .get_item_ids(&InternalItemsQuery {
-                    parent_id: plan.library_id,
-                    recursive: true,
-                    image_types: vec![ImageType::Primary, ImageType::Backdrop, ImageType::Thumb],
-                    order_by: vec![(ItemSortBy::Random, SortOrder::Ascending)],
-                    limit: Some(CANDIDATE_LIMIT),
-                    ..InternalItemsQuery::default()
-                })
-                .await?;
-            let mut seen_pool: HashSet<Uuid> = pool_ids.iter().copied().collect();
-            seen_pool.insert(plan.library_id);
-            for id in extra {
-                if seen_pool.insert(id) {
-                    pool_ids.push(id);
-                }
-            }
-        }
-
-        let candidates = order_candidates(&pool_ids, plan.pin_ids, plan.exclude_ids, plan.seed);
-        let pool_count = pool_ids.len();
-
-        let mut staged_ids = Vec::with_capacity(plan.target_count);
-        for id in candidates {
-            if staged_ids.len() >= plan.target_count {
+    async fn stage_candidates(
+        &self,
+        candidates: &[Uuid],
+        prefer_poster: bool,
+        target_count: usize,
+        dest_dir: &Path,
+        staged_ids: &mut Vec<Uuid>,
+        tried_ids: &mut HashSet<Uuid>,
+    ) {
+        for &id in candidates {
+            if staged_ids.len() >= target_count {
                 break;
+            }
+            if !tried_ids.insert(id) {
+                continue;
             }
             let Ok(served) = self.items.get_image_infos_to_serve(id).await else {
                 continue;
             };
-            let (main_img, alt_img) = pick_pair(&served.images, plan.prefer_poster);
+            let (main_img, alt_img) = pick_pair(&served.images, prefer_poster);
             let Some(main_path) = main_img else {
                 continue;
             };
@@ -403,8 +523,6 @@ impl FerrofinCoverGenerator {
                 staged_ids.push(id);
             }
         }
-        let effective_pool = pool_count.max(staged_ids.len());
-        Ok((staged_ids, effective_pool))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -665,6 +783,60 @@ fn normalize_anim_format(raw: &str) -> &'static str {
     }
 }
 
+fn typed_media_kinds() -> Vec<BaseItemKind> {
+    vec![
+        BaseItemKind::Movie,
+        BaseItemKind::Series,
+        BaseItemKind::MusicAlbum,
+        BaseItemKind::Video,
+        BaseItemKind::BoxSet,
+        BaseItemKind::Photo,
+    ]
+}
+
+fn artwork_image_types() -> Vec<ImageType> {
+    vec![ImageType::Primary, ImageType::Backdrop, ImageType::Thumb]
+}
+
+/// Computes the per-query random candidate batch size for `target_count` slots.
+fn sample_batch_limit(target_count: usize) -> i32 {
+    let desired = target_count
+        .saturating_mul(8)
+        .clamp(SAMPLE_BATCH_MIN, SAMPLE_BATCH_MAX);
+    i32::try_from(desired).unwrap_or(64)
+}
+
+/// Builds the bounded `exclude_item_ids` list pushed down into SQLite:
+/// always excludes `library_id` and `pin_ids`, plus up to
+/// [`MAX_SQL_EXCLUDE_IDS`] of the most recently seen `exclude_ids`.
+fn build_sql_exclude_ids(library_id: Uuid, pin_ids: &[Uuid], exclude_ids: &[Uuid]) -> Vec<Uuid> {
+    let mut seen =
+        HashSet::with_capacity(1 + pin_ids.len() + exclude_ids.len().min(MAX_SQL_EXCLUDE_IDS));
+    let mut out =
+        Vec::with_capacity(1 + pin_ids.len() + exclude_ids.len().min(MAX_SQL_EXCLUDE_IDS));
+
+    if seen.insert(library_id) {
+        out.push(library_id);
+    }
+    for &id in pin_ids {
+        if seen.insert(id) {
+            out.push(id);
+        }
+    }
+
+    let mut added_excludes = 0usize;
+    for &id in exclude_ids.iter().rev() {
+        if added_excludes >= MAX_SQL_EXCLUDE_IDS {
+            break;
+        }
+        if seen.insert(id) {
+            out.push(id);
+            added_excludes += 1;
+        }
+    }
+    out
+}
+
 /// Orders candidates so pinned items come first, followed by shuffled unseen
 /// items (not in `exclude_ids`), and finally shuffled previously-seen items as
 /// fallback when the library has few items with artwork.
@@ -832,5 +1004,29 @@ mod tests {
         let seen_slice = &ordered[4..6];
         assert!(seen_slice.contains(&ids[1]));
         assert!(seen_slice.contains(&ids[2]));
+    }
+
+    #[test]
+    fn sample_batch_limit_scales_within_bounds() {
+        assert_eq!(sample_batch_limit(3), 32);
+        assert_eq!(sample_batch_limit(4), 32);
+        assert_eq!(sample_batch_limit(6), 48);
+        assert_eq!(sample_batch_limit(8), 64);
+        assert_eq!(sample_batch_limit(100), 128);
+    }
+
+    #[test]
+    fn build_sql_exclude_ids_keeps_recent_entries_and_bounds_bind_count() {
+        let lib = Uuid::from_u128(999_999);
+        let pinned = [Uuid::from_u128(10), Uuid::from_u128(20)];
+        let history: Vec<Uuid> = (1..=600).map(Uuid::from_u128).collect();
+        let excludes = build_sql_exclude_ids(lib, &pinned, &history);
+        assert_eq!(excludes.len(), 1 + pinned.len() + MAX_SQL_EXCLUDE_IDS);
+        assert!(excludes.contains(&lib));
+        assert!(excludes.contains(&pinned[0]));
+        assert!(excludes.contains(&pinned[1]));
+        // Most recent entries are retained; oldest entries past 512 are dropped.
+        assert!(excludes.contains(&Uuid::from_u128(600)));
+        assert!(!excludes.contains(&Uuid::from_u128(1)));
     }
 }
