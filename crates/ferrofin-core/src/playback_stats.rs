@@ -156,7 +156,7 @@ impl PlaybackStats for FerrofinPlaybackStats {
         let raw_traces =
             self.tracker
                 .snapshot(q.client_app.as_deref(), q.user_id, q.action_kind, 60);
-        repo::requests::query(&self.db, &q, raw_traces).await
+        repo::requests_repository::query(&self.db, &q, raw_traces).await
     }
 
     async fn overview(&self, range_days: i64) -> Result<PlaybackOverviewDto, ServiceError> {
@@ -168,7 +168,7 @@ impl PlaybackStats for FerrofinPlaybackStats {
         range_days: i64,
         settings: &ClientAccessSettings,
     ) -> Result<ClientDistributionDto, ServiceError> {
-        repo::clients::distribution(&self.db, range_days, settings).await
+        repo::clients_repository::distribution(&self.db, range_days, settings).await
     }
 
     async fn client_detail(
@@ -177,7 +177,7 @@ impl PlaybackStats for FerrofinPlaybackStats {
         range_days: i64,
         settings: &ClientAccessSettings,
     ) -> Result<ClientDetailDto, ServiceError> {
-        repo::clients::detail(&self.db, app, range_days, settings).await
+        repo::clients_repository::detail(&self.db, app, range_days, settings).await
     }
 
     async fn users(&self, q: PlayStatsQuery) -> Result<PlayUserPageDto, ServiceError> {

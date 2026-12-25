@@ -22,8 +22,8 @@ use uuid::Uuid;
 
 use crate::db_error::db_err;
 
-pub(crate) mod clients;
-pub(crate) mod requests;
+pub(crate) mod clients_repository;
+pub(crate) mod requests_repository;
 
 #[derive(Clone, Copy, Default)]
 struct TrafficRollup {
@@ -94,8 +94,10 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
     let mut tx = db.writer().begin().await?;
     let mut traffic_rollups = HashMap::<(Uuid, String), TrafficRollup>::new();
     let mut client_rollups = HashMap::<(Uuid, String, &ClientProfile), TrafficRollup>::new();
-    let mut request_rollups = HashMap::<requests::RequestRollupKey, requests::RequestRollup>::new();
-    let mut rate_rollups = HashMap::<requests::RateRollupKey, requests::RateRollup>::new();
+    let mut request_rollups =
+        HashMap::<requests_repository::RequestRollupKey, requests_repository::RequestRollup>::new();
+    let mut rate_rollups =
+        HashMap::<requests_repository::RateRollupKey, requests_repository::RateRollup>::new();
     for event in batch {
         match event {
             Event::Start(ev) => apply_start(&mut tx, ev).await?,
@@ -121,7 +123,7 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
                     })
                     .add(ev);
                 if let (Some(category), Some(endpoint)) = (ev.category, ev.endpoint.as_ref()) {
-                    let key = requests::RequestRollupKey {
+                    let key = requests_repository::RequestRollupKey {
                         day,
                         user_id: Some(ev.user_id),
                         platform: ev.profile.platform,
@@ -130,9 +132,9 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
                         endpoint: endpoint.clone(),
                     };
                     let entry = request_rollups.entry(key).or_insert_with(|| {
-                        requests::RequestRollup {
+                        requests_repository::RequestRollup {
                             at: ev.at,
-                            ..requests::RequestRollup::default()
+                            ..requests_repository::RequestRollup::default()
                         }
                     });
                     entry.bytes = entry.bytes.saturating_add(ev.bytes_sent);
@@ -142,7 +144,7 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
             Event::Request(ev, observed_rpm) => {
                 let day = shanghai_day(ev.at);
                 let is_err = i64::from(ev.status_code >= 400);
-                let req_key = requests::RequestRollupKey {
+                let req_key = requests_repository::RequestRollupKey {
                     day: day.clone(),
                     user_id: ev.user_id.filter(|u| !u.is_nil()),
                     platform: ev.profile.platform,
@@ -151,26 +153,26 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
                     endpoint: ev.endpoint.clone(),
                 };
                 let entry = request_rollups.entry(req_key).or_insert_with(|| {
-                    requests::RequestRollup {
+                    requests_repository::RequestRollup {
                         at: ev.at,
-                        ..requests::RequestRollup::default()
+                        ..requests_repository::RequestRollup::default()
                     }
                 });
                 entry.requests = entry.requests.saturating_add(1);
                 entry.errors = entry.errors.saturating_add(is_err);
                 entry.at = entry.at.max(ev.at);
 
-                let rate_key = requests::RateRollupKey {
+                let rate_key = requests_repository::RateRollupKey {
                     day,
                     platform: ev.profile.platform,
                     client_app: ev.profile.app.clone(),
                 };
                 let rate = rate_rollups.entry(rate_key).or_insert_with(|| {
-                    requests::RateRollup {
+                    requests_repository::RateRollup {
                         peak_rpm: *observed_rpm,
                         peak_at: ev.at,
                         at: ev.at,
-                        ..requests::RateRollup::default()
+                        ..requests_repository::RateRollup::default()
                     }
                 });
                 if *observed_rpm > rate.peak_rpm {
@@ -187,13 +189,13 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
         apply_traffic(&mut tx, user_id, &day, rollup).await?;
     }
     for ((user_id, day, profile), rollup) in client_rollups {
-        clients::apply_traffic(&mut tx, user_id, &day, profile, rollup).await?;
+        clients_repository::apply_traffic(&mut tx, user_id, &day, profile, rollup).await?;
     }
     for (key, rollup) in request_rollups {
-        requests::apply_request_rollup(&mut tx, &key, rollup).await?;
+        requests_repository::apply_request_rollup(&mut tx, &key, rollup).await?;
     }
     for (key, rollup) in rate_rollups {
-        requests::apply_rate_rollup(&mut tx, &key, rollup).await?;
+        requests_repository::apply_rate_rollup(&mut tx, &key, rollup).await?;
     }
     tx.commit().await
 }

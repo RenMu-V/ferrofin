@@ -814,14 +814,18 @@ pub const PLUGIN_ROUTES: &[(&str, &str, &str)] = &[
 /// [`canonicalize_path`](crate::routes::canonicalize_path) reads this list
 /// too; a test in `routes.rs` keeps it in step with the handlers' route calls.
 pub const UNLISTED_ROUTES: &[&str] = &[
+    "/Ferrofin/ClientAccess",
     "/Ferrofin/LibraryCover/Styles",
     "/Ferrofin/LibraryCover/{libraryId}/Config",
     "/Ferrofin/LibraryCover/{libraryId}/Generate",
     "/Ferrofin/LibraryCover/{libraryId}/Preview",
+    "/Ferrofin/Playback/Clients",
+    "/Ferrofin/Playback/Clients/Detail",
     "/Ferrofin/Playback/Items",
     "/Ferrofin/Playback/Items/{itemId}",
     "/Ferrofin/Playback/Live",
     "/Ferrofin/Playback/Overview",
+    "/Ferrofin/Playback/Requests",
     "/Ferrofin/Playback/Users",
     "/Ferrofin/Playback/Users/{userId}",
     "/Ferrofin/Settings",

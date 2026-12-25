@@ -179,7 +179,9 @@ pub async fn traffic_accounting_layer(
         return Ok(response);
     }
 
-    let login_user = response.extensions_mut().remove::<AuthenticatedRequestUser>();
+    let login_user = response
+        .extensions_mut()
+        .remove::<AuthenticatedRequestUser>();
     let target_override = response
         .extensions_mut()
         .remove::<RequestTargetItem>()

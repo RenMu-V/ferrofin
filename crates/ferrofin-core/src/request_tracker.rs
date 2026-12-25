@@ -132,12 +132,14 @@ impl ActiveTrace {
         let mut endpoints: Vec<TraceEndpointCountDto> = self
             .endpoints
             .iter()
-            .map(|((category, endpoint), (count, errors))| TraceEndpointCountDto {
-                category: *category,
-                endpoint: endpoint.clone(),
-                count: *count,
-                errors: *errors,
-            })
+            .map(
+                |((category, endpoint), (count, errors))| TraceEndpointCountDto {
+                    category: *category,
+                    endpoint: endpoint.clone(),
+                    count: *count,
+                    errors: *errors,
+                },
+            )
             .collect();
         endpoints.sort_by(|a, b| {
             b.count
@@ -310,9 +312,7 @@ fn push_trace(traces: &mut VecDeque<ActiveTrace>, trace: ActiveTrace) {
 
 #[allow(clippy::too_many_lines)]
 fn record_into_traces(traces: &mut VecDeque<ActiveTrace>, sample: &RequestSample, app_lower: &str) {
-    let user_key = sample
-        .user_id
-        .map_or_else(String::new, |id| id.to_string());
+    let user_key = sample.user_id.map_or_else(String::new, |id| id.to_string());
     let device_key = sample
         .device_id
         .as_deref()

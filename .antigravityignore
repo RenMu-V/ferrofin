@@ -1,0 +1,23 @@
+# Antigravity 上下文排除（2026-12-26）：构建产物/依赖/本地数据不进上下文
+/target/
+**/target/
+node_modules/
+**/node_modules/
+dist/
+build/
+*.wasm
+*.pdb
+*.db
+*.db-shm
+*.db-wal
+/data/
+.worktrees/
+.claude/worktrees/
+brain/
+.rcg/
+__pycache__/
+*.log
+Cargo.lock
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
