@@ -385,7 +385,19 @@ async fn authenticate(
     // handler instead put it before the (spawned) SessionStarted row and showed
     // the dashboard's login pair backwards. The consumer lives beside the
     // SessionStarted one in the composition root.
-    Ok(Json(authentication_result(result)).into_response())
+    let login_ctx = crate::traffic::AuthenticatedRequestUser {
+        user_id: result.user.id,
+        user_name: result.user.name.clone().unwrap_or_default(),
+        profile: ferrofin_traits::client_access::classify_client(
+            result.session.client.as_deref().unwrap_or(""),
+            result.session.device_name.as_deref().unwrap_or(""),
+            request.user_agent.as_deref().unwrap_or(""),
+        ),
+        device_id: result.session.device_id.clone(),
+    };
+    let mut response = Json(authentication_result(result)).into_response();
+    response.extensions_mut().insert(login_ctx);
+    Ok(response)
 }
 
 /// `POST /Users/AuthenticateWithQuickConnect` — finish a Quick Connect login.
@@ -445,7 +457,19 @@ async fn authenticate_with_quick_connect(
             ferrofin_traits::client_access::CLIENT_ACCESS_DENIED.to_owned(),
         ));
     }
-    Ok(Json(authentication_result(result)).into_response())
+    let login_ctx = crate::traffic::AuthenticatedRequestUser {
+        user_id: result.user.id,
+        user_name: result.user.name.clone().unwrap_or_default(),
+        profile: ferrofin_traits::client_access::classify_client(
+            result.session.client.as_deref().unwrap_or(""),
+            result.session.device_name.as_deref().unwrap_or(""),
+            crate::auth::user_agent(&parts).unwrap_or(""),
+        ),
+        device_id: result.session.device_id.clone(),
+    };
+    let mut response = Json(authentication_result(result)).into_response();
+    response.extensions_mut().insert(login_ctx);
+    Ok(response)
 }
 
 /// The Quick Connect exchange's `User`: the session's user as they are now,

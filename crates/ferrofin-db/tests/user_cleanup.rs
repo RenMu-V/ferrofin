@@ -468,6 +468,7 @@ const CREATED_EMPTY_AFTER_0044: &[&str] = &[
     "FerrofinPlayEvents",
     "FerrofinUserTrafficDaily",
     "FerrofinClientStatsDaily",
+    "FerrofinRequestStatsDaily",
 ];
 
 /// Every foreign key to `Users` that exists when 0044 runs has its delete there,

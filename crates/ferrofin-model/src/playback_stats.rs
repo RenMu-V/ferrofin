@@ -382,3 +382,272 @@ pub struct PlayItemDetailDto {
     /// Top 50 viewers ordered by watched duration descending.
     pub per_user: Vec<PlayItemUserDto>,
 }
+
+/// High-level functional category of a client HTTP request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestCategory {
+    /// Authentication, session capabilities, system info, and user bootstrap.
+    Login,
+    /// Library views, item listings, latest/resume/next-up, filters, and search.
+    Library,
+    /// Single-item metadata, similar items, trailers, and user item data.
+    ItemDetail,
+    /// Playback info probing, video/audio streams, HLS segments, subtitles, and playstate reports.
+    Playback,
+    /// Poster, backdrop, thumbnail, and avatar image fetches.
+    Images,
+    /// Any other Jellyfin API request.
+    #[default]
+    Other,
+}
+
+impl RequestCategory {
+    /// All categories in stable display order.
+    pub const ALL: [Self; 6] = [
+        Self::Login,
+        Self::Library,
+        Self::ItemDetail,
+        Self::Playback,
+        Self::Images,
+        Self::Other,
+    ];
+
+    /// Canonical snake_case storage key.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::Library => "library",
+            Self::ItemDetail => "item_detail",
+            Self::Playback => "playback",
+            Self::Images => "images",
+            Self::Other => "other",
+        }
+    }
+
+    /// Parses a stored category key, falling back to [`Self::Other`].
+    #[must_use]
+    pub fn from_key(key: &str) -> Self {
+        match key.trim().to_ascii_lowercase().as_str() {
+            "login" => Self::Login,
+            "library" => Self::Library,
+            "item_detail" => Self::ItemDetail,
+            "playback" => Self::Playback,
+            "images" => Self::Images,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Concrete client action scenario tracked by the live request burst tracer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionTraceKind {
+    /// Signing in and bootstrapping the client session.
+    Login,
+    /// Opening or browsing a library view.
+    Library,
+    /// Playing a specific media item.
+    Playback,
+}
+
+impl ActionTraceKind {
+    /// Canonical snake_case query/storage key.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Login => "login",
+            Self::Library => "library",
+            Self::Playback => "playback",
+        }
+    }
+
+    /// Parses an optional query filter value.
+    #[must_use]
+    pub fn parse_opt(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "login" => Some(Self::Login),
+            "library" => Some(Self::Library),
+            "playback" => Some(Self::Playback),
+            _ => None,
+        }
+    }
+}
+
+/// Request counts split across the six functional categories.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct RequestCategoryCountsDto {
+    /// Login and session bootstrap requests.
+    pub login: i64,
+    /// Library browsing and search requests.
+    pub library: i64,
+    /// Single-item detail requests.
+    pub item_detail: i64,
+    /// Playback, streaming, and progress requests.
+    pub playback: i64,
+    /// Image and artwork requests.
+    pub images: i64,
+    /// Other API requests.
+    pub other: i64,
+}
+
+impl RequestCategoryCountsDto {
+    /// Adds `delta` to the counter matching `category`.
+    pub fn add(&mut self, category: RequestCategory, delta: i64) {
+        let slot = match category {
+            RequestCategory::Login => &mut self.login,
+            RequestCategory::Library => &mut self.library,
+            RequestCategory::ItemDetail => &mut self.item_detail,
+            RequestCategory::Playback => &mut self.playback,
+            RequestCategory::Images => &mut self.images,
+            RequestCategory::Other => &mut self.other,
+        };
+        *slot = slot.saturating_add(delta);
+    }
+}
+
+/// Aggregated request totals for one functional category.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct RequestCategorySummaryDto {
+    /// Functional category.
+    pub category: RequestCategory,
+    /// Total requests in this category.
+    pub requests: i64,
+    /// Requests returning HTTP 4xx or 5xx.
+    pub errors: i64,
+    /// Fraction of total requests (`0.0`..=`1.0`).
+    pub share: f64,
+    /// Total outbound response bytes attributed to this category.
+    pub bytes_sent: i64,
+}
+
+/// Per-client request frequency summary across categories and peak rate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct ClientRequestFrequencyDto {
+    /// Canonical client app name.
+    pub client_app: String,
+    /// Platforms observed for this client app.
+    pub platforms: Vec<ClientPlatform>,
+    /// Total requests sent by this client app in the window.
+    pub total_requests: i64,
+    /// Requests returning HTTP 4xx or 5xx.
+    pub error_requests: i64,
+    /// Highest requests observed within any single minute in the window.
+    pub peak_rpm: i64,
+    /// Playback sessions recorded for this client in the window.
+    pub plays: i64,
+    /// Average total requests per recorded play (`0.0` when `plays == 0`).
+    pub avg_requests_per_play: f64,
+    /// Breakdown of requests by functional category.
+    pub categories: RequestCategoryCountsDto,
+    /// Total outbound bytes sent to this client in the window.
+    pub bytes_sent: i64,
+    /// Latest request timestamp.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "date-time")]
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+/// Aggregated statistics for one normalized API endpoint pattern.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct RequestEndpointSummaryDto {
+    /// Functional category of this endpoint.
+    pub category: RequestCategory,
+    /// Normalized HTTP method and route template (e.g. `POST /Items/{id}/PlaybackInfo`).
+    pub endpoint: String,
+    /// Total requests hitting this endpoint.
+    pub request_count: i64,
+    /// Requests returning HTTP 4xx or 5xx.
+    pub error_count: i64,
+    /// Fraction of total requests (`0.0`..=`1.0`).
+    pub share: f64,
+    /// Total outbound response bytes for this endpoint.
+    pub bytes_sent: i64,
+    /// Client app responsible for the most requests to this endpoint.
+    pub top_client_app: String,
+}
+
+/// Endpoint count breakdown inside one [`ActionRequestTraceDto`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct TraceEndpointCountDto {
+    /// Functional category.
+    pub category: RequestCategory,
+    /// Normalized HTTP method and route template.
+    pub endpoint: String,
+    /// Number of times this endpoint was called during the action.
+    pub count: i64,
+    /// Number of HTTP 4xx/5xx responses for this endpoint during the action.
+    pub errors: i64,
+}
+
+/// One captured single-action request burst (login, library open, or movie playback).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct ActionRequestTraceDto {
+    /// Action scenario type.
+    pub kind: ActionTraceKind,
+    /// Authenticated user id, if known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub user_id: Option<Uuid>,
+    /// Username resolved from the database, if known.
+    pub user_name: String,
+    /// Canonical client app name.
+    pub client_app: String,
+    /// Client platform.
+    pub platform: ClientPlatform,
+    /// Reported device name.
+    pub device: String,
+    /// Target movie or library id, if known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>, format = "uuid")]
+    pub target_id: Option<Uuid>,
+    /// Target movie title or library name, if resolved.
+    pub target_name: String,
+    /// Timestamp of the first request in this action burst.
+    #[schema(value_type = String, format = "date-time")]
+    pub started_at: DateTime<Utc>,
+    /// Timestamp of the most recent request in this action burst.
+    #[schema(value_type = String, format = "date-time")]
+    pub last_at: DateTime<Utc>,
+    /// Elapsed milliseconds between first and last request.
+    pub duration_ms: i64,
+    /// Total HTTP requests issued during this action.
+    pub total_requests: i64,
+    /// Requests returning HTTP 4xx or 5xx during this action.
+    pub error_requests: i64,
+    /// Outbound bytes recorded for this action.
+    pub bytes_sent: i64,
+    /// Per-endpoint call counts ordered by frequency descending.
+    pub endpoints: Vec<TraceEndpointCountDto>,
+}
+
+/// Admin response for `GET /Ferrofin/Playback/Requests`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct RequestFrequencyDto {
+    /// Total requests matching the active filter.
+    pub total_requests: i64,
+    /// Total HTTP 4xx/5xx requests matching the active filter.
+    pub error_requests: i64,
+    /// Highest single-minute request count observed in the window.
+    pub peak_rpm: i64,
+    /// Total recorded play sessions matching the active filter.
+    pub plays: i64,
+    /// Average total requests per play (`0.0` when `plays == 0`).
+    pub avg_requests_per_play: f64,
+    /// Category breakdown across all matching requests.
+    pub categories: Vec<RequestCategorySummaryDto>,
+    /// Per-client request frequency rows ordered by total requests descending.
+    pub clients: Vec<ClientRequestFrequencyDto>,
+    /// Top normalized endpoints ordered by total requests descending.
+    pub top_endpoints: Vec<RequestEndpointSummaryDto>,
+    /// Recent single-action request bursts (login, library open, playback).
+    pub recent_traces: Vec<ActionRequestTraceDto>,
+}

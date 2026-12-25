@@ -18,7 +18,7 @@ use ferrofin_db::entities::users::UserEntity;
 use ferrofin_model::dto::{BaseItemDto, SessionInfoDto};
 use ferrofin_model::playback_stats::{
     PlayItemDetailDto, PlayItemPageDto, PlayItemRowDto, PlayUserDetailDto, PlayUserPageDto,
-    PlayUserRowDto, PlaybackOverviewDto,
+    PlayUserRowDto, PlaybackOverviewDto, RequestFrequencyDto,
 };
 use ferrofin_model::session::{
     ClientCapabilities, GeneralCommand, MessageCommand, PlayMethod, PlayRequest,
@@ -27,7 +27,7 @@ use ferrofin_model::session::{
 };
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::playback_stats::{
-    PlayProgress, PlayStart, PlayStatsQuery, PlayStop, PlaybackStats,
+    PlayProgress, PlayStart, PlayStatsQuery, PlayStop, PlaybackStats, RequestStatsQuery,
 };
 use ferrofin_traits::plugins::DisabledPluginManager;
 use ferrofin_traits::session::{AuthenticationRequest, AuthenticationResultData, SessionManager};
@@ -49,6 +49,9 @@ impl PlaybackStats for EmptyStats {
     }
     async fn overview(&self, _: i64) -> Result<PlaybackOverviewDto, ServiceError> {
         Ok(PlaybackOverviewDto::default())
+    }
+    async fn requests(&self, _: RequestStatsQuery) -> Result<RequestFrequencyDto, ServiceError> {
+        Ok(RequestFrequencyDto::default())
     }
     async fn users(&self, _: PlayStatsQuery) -> Result<PlayUserPageDto, ServiceError> {
         Ok(PlayUserPageDto::default())
@@ -250,7 +253,7 @@ impl SessionManager for StubSessions {
     }
 }
 
-fn routes() -> [String; 6] {
+fn routes() -> [String; 7] {
     let uid = Uuid::from_u128(0x11);
     let iid = Uuid::from_u128(0x22);
     [
@@ -260,6 +263,7 @@ fn routes() -> [String; 6] {
         format!("/Ferrofin/Playback/Users/{uid}"),
         "/Ferrofin/Playback/Items".to_owned(),
         format!("/Ferrofin/Playback/Items/{iid}"),
+        "/Ferrofin/Playback/Requests".to_owned(),
     ]
 }
 

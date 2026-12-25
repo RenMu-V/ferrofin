@@ -22,6 +22,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use ferrofin_model::dto::UserItemDataDto;
@@ -196,14 +197,21 @@ async fn report_playback_start(
     State(state): State<AppState>,
     RequireAuth(auth): RequireAuth,
     JsonBody(mut info): JsonBody<PlaybackStartInfo>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
+    let target_item_id = info.item_id;
     info.play_method =
         validate_play_method(&state, info.play_method, info.play_session_id.as_deref()).await?;
     info.session_id = Some(current_session_id(&state, &auth).await?);
     state.sessions.on_playback_start(&info).await?;
     record_metrics_started(&state, info.play_session_id.as_deref()).await;
     record_stats_start(&state, &auth, &info).await;
-    Ok(StatusCode::NO_CONTENT)
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if !target_item_id.is_nil() {
+        response
+            .extensions_mut()
+            .insert(crate::traffic::RequestTargetItem(target_item_id));
+    }
+    Ok(response)
 }
 
 /// Computes the deduplication key for a playback statistics row.
@@ -338,7 +346,8 @@ async fn report_playback_progress(
     State(state): State<AppState>,
     RequireAuth(auth): RequireAuth,
     JsonBody(mut info): JsonBody<PlaybackProgressInfo>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
+    let target_item_id = info.item_id;
     info.play_method =
         validate_play_method(&state, info.play_method, info.play_session_id.as_deref()).await?;
     info.session_id = Some(current_session_id(&state, &auth).await?);
@@ -355,7 +364,13 @@ async fn report_playback_progress(
     // The controller reports client-driven progress, so `is_automated` is false.
     state.sessions.on_playback_progress(&info, false).await?;
     record_stats_progress(&state, &auth, &info).await;
-    Ok(StatusCode::NO_CONTENT)
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if !target_item_id.is_nil() {
+        response
+            .extensions_mut()
+            .insert(crate::traffic::RequestTargetItem(target_item_id));
+    }
+    Ok(response)
 }
 
 /// Query parameters for `POST /Sessions/Playing/Ping`.
@@ -406,13 +421,20 @@ async fn report_playback_stopped(
     State(state): State<AppState>,
     RequireAuth(auth): RequireAuth,
     JsonBody(mut info): JsonBody<PlaybackStopInfo>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
+    let target_item_id = info.item_id;
     info.session_id = Some(current_session_id(&state, &auth).await?);
     // A stop report kills the session's live transcode and deletes its partial
     // files (C# PlaystateController → KillTranscodingJobs). Without it the job
     // encodes to the end of the item for nobody.
     finish_playback_stop(state, auth, info).await?;
-    Ok(StatusCode::NO_CONTENT)
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if !target_item_id.is_nil() {
+        response
+            .extensions_mut()
+            .insert(crate::traffic::RequestTargetItem(target_item_id));
+    }
+    Ok(response)
 }
 
 /// The rest of a stop report: the kill of the session's transcodes, then the

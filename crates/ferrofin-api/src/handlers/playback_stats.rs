@@ -13,13 +13,15 @@ use axum::routing::get;
 use axum::{Json, Router};
 use ferrofin_model::dto::SessionInfoDto;
 use ferrofin_model::playback_stats::{
-    ClientDetailDto, ClientDistributionDto, LiveSessionDto, PlayItemDetailDto, PlayItemPageDto,
-    PlayUserDetailDto, PlayUserPageDto, PlaybackOverviewDto,
+    ActionTraceKind, ClientDetailDto, ClientDistributionDto, LiveSessionDto, PlayItemDetailDto,
+    PlayItemPageDto, PlayUserDetailDto, PlayUserPageDto, PlaybackOverviewDto, RequestFrequencyDto,
 };
 use ferrofin_traits::client_access::classify_client;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::options::AuthorizationInfo;
-use ferrofin_traits::playback_stats::{PlayStatsQuery, PlaybackStats, RANGE_DAYS, TICKS_PER_MS};
+use ferrofin_traits::playback_stats::{
+    PlayStatsQuery, PlaybackStats, RANGE_DAYS, RequestStatsQuery, TICKS_PER_MS,
+};
 use uuid::Uuid;
 
 use crate::auth::RequireAdmin;
@@ -357,6 +359,7 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
         .route("/Ferrofin/Playback/Items/{itemId}", get(get_item_detail))
         .route("/Ferrofin/Playback/Clients", get(get_clients))
         .route("/Ferrofin/Playback/Clients/Detail", get(get_client_detail))
+        .route("/Ferrofin/Playback/Requests", get(get_requests))
 }
 
 async fn get_clients(
@@ -396,4 +399,32 @@ async fn get_client_detail(
             .client_detail(app, range, &settings)
             .await?,
     ))
+}
+
+async fn get_requests(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    RawQuery(query): RawQuery,
+) -> Result<Json<RequestFrequencyDto>, ApiError> {
+    let params = parse_raw_params(query.as_deref());
+    let range_days = parse_range_days(&params, 7)?;
+    let client_app = find_param(&params, "clientapp")
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && v.chars().count() <= 160)
+        .map(str::to_owned);
+    let user_id = match find_param(&params, "userid").filter(|v| !v.trim().is_empty()) {
+        Some(raw) => Some(
+            Uuid::parse_str(raw.trim())
+                .map_err(|_| ApiError::BadRequest(format!("invalid UserId: {raw}")))?,
+        ),
+        None => None,
+    };
+    let action_kind = find_param(&params, "actionkind").and_then(ActionTraceKind::parse_opt);
+    let q = RequestStatsQuery {
+        range_days,
+        client_app,
+        user_id,
+        action_kind,
+    };
+    Ok(Json(stats_service(&state)?.requests(q).await?))
 }

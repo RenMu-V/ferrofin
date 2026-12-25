@@ -13,8 +13,8 @@ use ferrofin_model::playback_stats::{
 use ferrofin_traits::client_access::ClientProfile;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::playback_stats::{
-    PlayProgress, PlayStart, PlayStatsQuery, PlayStop, STALE_MINUTES, TICKS_PER_MS, TZ_OFFSET_SECS,
-    TrafficSample,
+    PlayProgress, PlayStart, PlayStatsQuery, PlayStop, RequestSample, STALE_MINUTES, TICKS_PER_MS,
+    TZ_OFFSET_SECS, TrafficSample,
 };
 use sqlx::Row;
 use tracing::warn;
@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::db_error::db_err;
 
 pub(crate) mod clients;
+pub(crate) mod requests;
 
 #[derive(Clone, Copy, Default)]
 struct TrafficRollup {
@@ -71,6 +72,7 @@ pub(crate) enum Event {
     Progress(PlayProgress),
     Stop(PlayStop),
     Traffic(TrafficSample),
+    Request(RequestSample, i64),
 }
 
 /// Marks stale `playing` sessions (older than [`STALE_MINUTES`] before `now`)
@@ -92,6 +94,8 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
     let mut tx = db.writer().begin().await?;
     let mut traffic_rollups = HashMap::<(Uuid, String), TrafficRollup>::new();
     let mut client_rollups = HashMap::<(Uuid, String, &ClientProfile), TrafficRollup>::new();
+    let mut request_rollups = HashMap::<requests::RequestRollupKey, requests::RequestRollup>::new();
+    let mut rate_rollups = HashMap::<requests::RateRollupKey, requests::RateRollup>::new();
     for event in batch {
         match event {
             Event::Start(ev) => apply_start(&mut tx, ev).await?,
@@ -110,12 +114,72 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
                     })
                     .add(ev);
                 client_rollups
-                    .entry((ev.user_id, day, &ev.profile))
+                    .entry((ev.user_id, day.clone(), &ev.profile))
                     .or_insert_with(|| TrafficRollup {
                         at: ev.at,
                         ..TrafficRollup::default()
                     })
                     .add(ev);
+                if let (Some(category), Some(endpoint)) = (ev.category, ev.endpoint.as_ref()) {
+                    let key = requests::RequestRollupKey {
+                        day,
+                        user_id: Some(ev.user_id),
+                        platform: ev.profile.platform,
+                        client_app: ev.profile.app.clone(),
+                        category,
+                        endpoint: endpoint.clone(),
+                    };
+                    let entry = request_rollups.entry(key).or_insert_with(|| {
+                        requests::RequestRollup {
+                            at: ev.at,
+                            ..requests::RequestRollup::default()
+                        }
+                    });
+                    entry.bytes = entry.bytes.saturating_add(ev.bytes_sent);
+                    entry.at = entry.at.max(ev.at);
+                }
+            }
+            Event::Request(ev, observed_rpm) => {
+                let day = shanghai_day(ev.at);
+                let is_err = i64::from(ev.status_code >= 400);
+                let req_key = requests::RequestRollupKey {
+                    day: day.clone(),
+                    user_id: ev.user_id.filter(|u| !u.is_nil()),
+                    platform: ev.profile.platform,
+                    client_app: ev.profile.app.clone(),
+                    category: ev.category,
+                    endpoint: ev.endpoint.clone(),
+                };
+                let entry = request_rollups.entry(req_key).or_insert_with(|| {
+                    requests::RequestRollup {
+                        at: ev.at,
+                        ..requests::RequestRollup::default()
+                    }
+                });
+                entry.requests = entry.requests.saturating_add(1);
+                entry.errors = entry.errors.saturating_add(is_err);
+                entry.at = entry.at.max(ev.at);
+
+                let rate_key = requests::RateRollupKey {
+                    day,
+                    platform: ev.profile.platform,
+                    client_app: ev.profile.app.clone(),
+                };
+                let rate = rate_rollups.entry(rate_key).or_insert_with(|| {
+                    requests::RateRollup {
+                        peak_rpm: *observed_rpm,
+                        peak_at: ev.at,
+                        at: ev.at,
+                        ..requests::RateRollup::default()
+                    }
+                });
+                if *observed_rpm > rate.peak_rpm {
+                    rate.peak_rpm = *observed_rpm;
+                    rate.peak_at = ev.at;
+                }
+                rate.requests = rate.requests.saturating_add(1);
+                rate.errors = rate.errors.saturating_add(is_err);
+                rate.at = rate.at.max(ev.at);
             }
         }
     }
@@ -124,6 +188,12 @@ pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sq
     }
     for ((user_id, day, profile), rollup) in client_rollups {
         clients::apply_traffic(&mut tx, user_id, &day, profile, rollup).await?;
+    }
+    for (key, rollup) in request_rollups {
+        requests::apply_request_rollup(&mut tx, &key, rollup).await?;
+    }
+    for (key, rollup) in rate_rollups {
+        requests::apply_rate_rollup(&mut tx, &key, rollup).await?;
     }
     tx.commit().await
 }
@@ -1710,6 +1780,8 @@ mod tests {
             bytes_sent: 5_000_000_000,
             media_bytes_sent: 4_800_000_000,
             request_count: 1,
+            category: None,
+            endpoint: None,
             at: now,
         });
         stats.record_traffic(TrafficSample {
@@ -1718,6 +1790,8 @@ mod tests {
             bytes_sent: 2_000_000_000,
             media_bytes_sent: 2_000_000_000,
             request_count: 1,
+            category: None,
+            endpoint: None,
             at: now,
         });
         // Light user generates small traffic.
@@ -1731,6 +1805,8 @@ mod tests {
             bytes_sent: 50_000_000,
             media_bytes_sent: 40_000_000,
             request_count: 3,
+            category: None,
+            endpoint: None,
             at: now,
         });
         // Non-existent user must be ignored without breaking the batch.
@@ -1740,6 +1816,8 @@ mod tests {
             bytes_sent: 9_999_999,
             media_bytes_sent: 9_999_999,
             request_count: 1,
+            category: None,
+            endpoint: None,
             at: now,
         });
 
@@ -1794,5 +1872,90 @@ mod tests {
         let client = stats.client_detail("INFUSE", 1, &settings).await.unwrap();
         assert_eq!(client.users[0].user_id, u_light);
         assert_eq!(client.variants[0].device, "Apple TV");
+    }
+
+    #[tokio::test]
+    async fn request_frequency_aggregates_endpoints_peak_rpm_and_action_traces() {
+        let db = test_db().await;
+        let uid = Uuid::from_u128(0x201);
+        let movie = Uuid::from_u128(0x202);
+        seed_user(&db, uid, "alice").await;
+        seed_item(&db, movie, "Demo Movie", None, Some(600_000_000)).await;
+
+        let stats = FerrofinPlaybackStats::new(db.clone());
+        let now = Utc::now();
+        let profile = ferrofin_traits::client_access::classify_client("Yamby", "Pixel 9", "");
+
+        for (cat, ep, status, dt) in [
+            (
+                ferrofin_model::playback_stats::RequestCategory::Playback,
+                "POST /Items/{id}/PlaybackInfo",
+                200,
+                0,
+            ),
+            (
+                ferrofin_model::playback_stats::RequestCategory::Playback,
+                "GET /Videos/{id}/stream",
+                200,
+                1,
+            ),
+            (
+                ferrofin_model::playback_stats::RequestCategory::Playback,
+                "POST /Sessions/Playing/Progress",
+                204,
+                2,
+            ),
+            (
+                ferrofin_model::playback_stats::RequestCategory::Images,
+                "GET /Items/{id}/Images/Primary",
+                404,
+                3,
+            ),
+        ] {
+            stats.record_request(ferrofin_traits::playback_stats::RequestSample {
+                profile: profile.clone(),
+                user_id: Some(uid),
+                user_name: None,
+                device_id: Some("dev-yamby".to_owned()),
+                category: cat,
+                endpoint: ep.to_owned(),
+                target_item_id: Some(movie),
+                status_code: status,
+                at: now + TimeDelta::seconds(dt),
+            });
+        }
+
+        for _ in 0..40 {
+            let res = stats
+                .requests(ferrofin_traits::playback_stats::RequestStatsQuery {
+                    range_days: 1,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            if res.total_requests >= 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let res = stats
+            .requests(ferrofin_traits::playback_stats::RequestStatsQuery {
+                range_days: 1,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(res.total_requests, 4);
+        assert_eq!(res.error_requests, 1);
+        assert_eq!(res.peak_rpm, 4);
+        assert_eq!(res.clients.len(), 1);
+        assert_eq!(res.clients[0].client_app, "Yamby");
+        assert_eq!(res.clients[0].categories.playback, 3);
+        assert_eq!(res.clients[0].categories.images, 1);
+        assert_eq!(res.recent_traces.len(), 1);
+        assert_eq!(res.recent_traces[0].user_name, "alice");
+        assert_eq!(res.recent_traces[0].target_name, "Demo Movie");
+        assert_eq!(res.recent_traces[0].total_requests, 4);
     }
 }

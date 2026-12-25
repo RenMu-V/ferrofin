@@ -14,6 +14,7 @@
 //! `playing` rows (no report for `STALE_MINUTES` minutes) to `abandoned` with
 //! `StoppedAt = LastReportAt`.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -22,18 +23,19 @@ use ferrofin_db::Database;
 use ferrofin_model::client_access::ClientAccessSettings;
 use ferrofin_model::playback_stats::{
     ClientDetailDto, ClientDistributionDto, PlayItemDetailDto, PlayItemPageDto, PlayUserDetailDto,
-    PlayUserPageDto, PlaybackOverviewDto,
+    PlayUserPageDto, PlaybackOverviewDto, RequestFrequencyDto,
 };
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::playback_stats::{
     DEFAULT_QUEUE_DEPTH, PlayProgress, PlayStart, PlayStatsQuery, PlayStop, PlaybackStats,
-    TrafficSample,
+    RequestSample, RequestStatsQuery, TrafficSample,
 };
 use tokio::sync::mpsc;
 use tracing::warn;
 use uuid::Uuid;
 
 use crate::playback_stats_repository::{self as repo, Event};
+use crate::request_tracker::RequestTracker;
 
 /// Maximum number of queued write events folded into a single transaction.
 const BATCH: usize = 256;
@@ -46,6 +48,7 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 pub struct FerrofinPlaybackStats {
     db: Database,
     tx: mpsc::Sender<Event>,
+    tracker: Arc<RequestTracker>,
 }
 
 impl std::fmt::Debug for FerrofinPlaybackStats {
@@ -77,7 +80,11 @@ impl FerrofinPlaybackStats {
         let (tx, rx) = mpsc::channel(capacity);
         tokio::spawn(drain(db.clone(), rx));
         tokio::spawn(sweep_loop(db.clone()));
-        Self { db, tx }
+        Self {
+            db,
+            tx,
+            tracker: Arc::new(RequestTracker::default()),
+        }
     }
 
     fn enqueue(&self, event: Event) {
@@ -133,7 +140,23 @@ impl PlaybackStats for FerrofinPlaybackStats {
         if ev.bytes_sent <= 0 || ev.user_id.is_nil() {
             return;
         }
+        if let Some(category) = ev.category {
+            self.tracker
+                .add_bytes(ev.user_id, &ev.profile.app, category, ev.at, ev.bytes_sent);
+        }
         self.enqueue(Event::Traffic(ev));
+    }
+
+    fn record_request(&self, ev: RequestSample) {
+        let rpm = self.tracker.observe(&ev);
+        self.enqueue(Event::Request(ev, rpm));
+    }
+
+    async fn requests(&self, q: RequestStatsQuery) -> Result<RequestFrequencyDto, ServiceError> {
+        let raw_traces =
+            self.tracker
+                .snapshot(q.client_app.as_deref(), q.user_id, q.action_kind, 60);
+        repo::requests::query(&self.db, &q, raw_traces).await
     }
 
     async fn overview(&self, range_days: i64) -> Result<PlaybackOverviewDto, ServiceError> {

@@ -49,6 +49,7 @@ pub mod playback_stats;
 pub mod plugins;
 pub mod providers;
 pub mod remote_images;
+pub mod request_stats;
 pub mod security;
 pub mod server_settings;
 pub mod session;

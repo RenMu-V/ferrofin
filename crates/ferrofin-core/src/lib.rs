@@ -245,6 +245,7 @@ pub mod plugin_manager;
 pub mod plugin_offered_item_repository;
 mod query_restrictions;
 pub mod quick_connect_manager;
+pub(crate) mod request_tracker;
 use ferrofin_providers::refresh_plan;
 mod library_preference_repository;
 pub mod resolvers;

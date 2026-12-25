@@ -9,6 +9,10 @@
 /// anywhere, by name.
 const TABLE_NOTES: &[(&str, &str)] = &[
     (
+        "FerrofinClientRateDaily",
+        "Ferrofin's daily peak per-minute request rate rollups by platform and client app; Jellyfin keeps none",
+    ),
+    (
         "FerrofinClientStatsDaily",
         "Ferrofin's daily outbound traffic rollups by user, platform and app",
     ),
@@ -87,6 +91,10 @@ const TABLE_NOTES: &[(&str, &str)] = &[
     (
         "FerrofinPluginOfferedItems",
         "the items each WASM plugin's media analysis was offered; WASM plugins do not run on Jellyfin",
+    ),
+    (
+        "FerrofinRequestStatsDaily",
+        "Ferrofin's daily HTTP request frequency rollups by user, client, category and endpoint; Jellyfin keeps none",
     ),
     (
         "FerrofinUserDataRetentionKeys",

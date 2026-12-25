@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use ferrofin_model::client_access::ClientAccessSettings;
 use ferrofin_model::playback_stats::{
-    ClientDetailDto, ClientDistributionDto, PlayItemDetailDto, PlayItemPageDto, PlayUserDetailDto,
-    PlayUserPageDto, PlaybackOverviewDto,
+    ActionTraceKind, ClientDetailDto, ClientDistributionDto, PlayItemDetailDto, PlayItemPageDto,
+    PlayUserDetailDto, PlayUserPageDto, PlaybackOverviewDto, RequestCategory, RequestFrequencyDto,
 };
 use uuid::Uuid;
 
@@ -117,8 +117,48 @@ pub struct TrafficSample {
     pub media_bytes_sent: i64,
     /// Number of completed HTTP responses represented (`1` on first flush, `0` on subsequent flushes).
     pub request_count: i64,
+    /// Optional request category for byte attribution on `FerrofinRequestStatsDaily`.
+    pub category: Option<RequestCategory>,
+    /// Optional normalized endpoint for byte attribution on `FerrofinRequestStatsDaily`.
+    pub endpoint: Option<String>,
     /// UTC timestamp when the sample was flushed.
     pub at: DateTime<Utc>,
+}
+
+/// Single HTTP request observation for frequency, endpoint, and action burst analytics.
+#[derive(Debug, Clone)]
+pub struct RequestSample {
+    /// Canonical platform and app profile.
+    pub profile: ClientProfile,
+    /// Authenticated user id, if known (`None` for anonymous image/public fetches).
+    pub user_id: Option<Uuid>,
+    /// Username if already known at the HTTP boundary (e.g. fresh login).
+    pub user_name: Option<String>,
+    /// Reported device identifier for grouping concurrent devices of the same user.
+    pub device_id: Option<String>,
+    /// Functional scenario category.
+    pub category: RequestCategory,
+    /// Normalized method + route template.
+    pub endpoint: String,
+    /// Target movie or library UUID when applicable.
+    pub target_item_id: Option<Uuid>,
+    /// HTTP response status code.
+    pub status_code: u16,
+    /// UTC timestamp when the request was observed.
+    pub at: DateTime<Utc>,
+}
+
+/// Filter parameters for `GET /Ferrofin/Playback/Requests`.
+#[derive(Debug, Clone, Default)]
+pub struct RequestStatsQuery {
+    /// Time window in days (`1`, `7`, `30`, or `90`).
+    pub range_days: i64,
+    /// Optional canonical client app filter (case-insensitive).
+    pub client_app: Option<String>,
+    /// Optional user filter.
+    pub user_id: Option<Uuid>,
+    /// Optional action trace kind filter (`login`, `library`, `playback`).
+    pub action_kind: Option<ActionTraceKind>,
 }
 
 /// Shared list-query parameters for `/Ferrofin/Playback/Users` and `/Items`.
@@ -176,6 +216,18 @@ pub trait PlaybackStats: Send + Sync {
     /// Called from streaming body polls and `Drop`, so implementations must
     /// never block or panic. Default is a no-op for test doubles.
     fn record_traffic(&self, _ev: TrafficSample) {}
+
+    /// Non-blocking, synchronous ingestion of an HTTP request observation.
+    ///
+    /// Updates per-minute peak rate counters, recent action burst traces, and
+    /// enqueues the sample for batched daily persistence. Default is a no-op
+    /// for test doubles.
+    fn record_request(&self, _ev: RequestSample) {}
+
+    /// Returns request frequency analytics, top endpoints, and recent action traces.
+    async fn requests(&self, _q: RequestStatsQuery) -> Result<RequestFrequencyDto, ServiceError> {
+        Err(ServiceError::unavailable("request statistics unavailable"))
+    }
 
     /// Returns aggregated playback overview metrics for `range_days`.
     async fn overview(&self, range_days: i64) -> Result<PlaybackOverviewDto, ServiceError>;

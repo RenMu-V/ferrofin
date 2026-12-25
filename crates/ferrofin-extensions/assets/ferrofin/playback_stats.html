@@ -14,7 +14,7 @@
                     <div>
                         <h2 class="sectionTitle" style="margin:0;">播放统计</h2>
                         <p class="fieldDescription" style="margin:0.35em 0 0;">
-                            实时在播监控、今日概览、用户出站流量与异常排查、用户播放榜及单部影片观看时长统计（+08:00 切日，进度 ≥ 90% 记完播）。
+                            实时在播监控、今日概览、用户出站流量、客户端分布、请求频率及单部影片观看时长统计（+08:00 切日，进度 ≥ 90% 记完播）。
                         </p>
                     </div>
                     <button is="emby-button" type="button" class="raised fpsRefreshBtn">
@@ -106,6 +106,7 @@
                         <button type="button" class="fpsTab fpsTabActive" data-tab="users" role="tab" aria-selected="true">用户榜</button>
                         <button type="button" class="fpsTab" data-tab="items" role="tab" aria-selected="false">单部榜</button>
                         <button type="button" class="fpsTab" data-tab="clients" role="tab" aria-selected="false">客户端分布</button>
+                        <button type="button" class="fpsTab" data-tab="requests" role="tab" aria-selected="false">请求频率</button>
                     </div>
 
                     <!-- 用户榜面板 -->
@@ -119,7 +120,7 @@
                             </div>
                             <select class="fpsSelect fpsUsersSort" aria-label="用户排序">
                                 <option value="PlaysDesc">按播放次数</option>
-                                <option value="BytesDesc">按消耗流量（异常排查）</option>
+                                <option value="BytesDesc">按消耗流量</option>
                                 <option value="WatchedDesc">按总观看时长</option>
                                 <option value="LastPlayedDesc">按最近播放</option>
                             </select>
@@ -248,6 +249,102 @@
                         </div>
                         <p class="fpsClientStatus fpsMuted" role="status"></p>
                         <div class="fpsDetailBox fpsClientDetail hide"></div>
+                    </div>
+
+                    <div class="fpsTabPanel hide" data-panel="requests">
+                        <div class="fpsToolbar">
+                            <label>统计时段
+                                <select class="fpsSelect fpsReqRange">
+                                    <option value="1">1 天</option>
+                                    <option value="7" selected>7 天</option>
+                                    <option value="30">30 天</option>
+                                    <option value="90">90 天</option>
+                                </select>
+                            </label>
+                            <label>客户端筛选
+                                <select class="fpsSelect fpsReqClient">
+                                    <option value="">全部客户端</option>
+                                </select>
+                            </label>
+                            <label>实录场景
+                                <select class="fpsSelect fpsReqAction">
+                                    <option value="">全部动作</option>
+                                    <option value="playback">播放影片</option>
+                                    <option value="library">打开媒体库</option>
+                                    <option value="login">登录客户端</option>
+                                </select>
+                            </label>
+                        </div>
+
+                        <div class="fpsKpiGrid">
+                            <div class="fpsKpiCard">
+                                <div class="fpsKpiLabel">总请求次数</div>
+                                <div class="fpsKpiValue fpsNum" data-req-kpi="total">0</div>
+                                <div class="fpsKpiSub" data-req-sub="errors">错误请求 0</div>
+                            </div>
+                            <div class="fpsKpiCard">
+                                <div class="fpsKpiLabel">峰值频率（每分钟）</div>
+                                <div class="fpsKpiValue fpsNum fpsTrafficValue" data-req-kpi="peakRpm">0</div>
+                                <div class="fpsKpiSub">窗口内单分钟最高请求</div>
+                            </div>
+                            <div class="fpsKpiCard">
+                                <div class="fpsKpiLabel">均次播放请求</div>
+                                <div class="fpsKpiValue fpsNum" data-req-kpi="perPlay">0</div>
+                                <div class="fpsKpiSub" data-req-sub="plays">累计播放 0 次</div>
+                            </div>
+                            <div class="fpsKpiCard">
+                                <div class="fpsKpiLabel">图片与封面请求</div>
+                                <div class="fpsKpiValue fpsNum" data-req-kpi="imageShare">0%</div>
+                                <div class="fpsKpiSub" data-req-sub="imageCount">0 次图片请求</div>
+                            </div>
+                        </div>
+
+                        <div class="fpsPanelTitle" style="margin-top:1em;">按场景分类分布</div>
+                        <div class="fpsTopGrid fpsReqCategories"></div>
+
+                        <div class="fpsPanelTitle" style="margin-top:1.1em;">客户端请求频率对比（点击客户端可向下细查接口与实录）</div>
+                        <div class="fpsTableWrap">
+                            <table class="fpsTable">
+                                <thead>
+                                    <tr>
+                                        <th>客户端</th>
+                                        <th>平台</th>
+                                        <th class="fpsNum">总请求</th>
+                                        <th class="fpsNum">峰值/分</th>
+                                        <th class="fpsNum">登录</th>
+                                        <th class="fpsNum">媒体库</th>
+                                        <th class="fpsNum">详情</th>
+                                        <th class="fpsNum">播放</th>
+                                        <th class="fpsNum">图片</th>
+                                        <th class="fpsNum">错误</th>
+                                        <th class="fpsNum">均次播放</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="fpsReqClients"></tbody>
+                            </table>
+                        </div>
+
+                        <div class="fpsPanelTitle" style="margin-top:1.1em;">高频请求接口明细（Top 30）</div>
+                        <div class="fpsTableWrap">
+                            <table class="fpsTable">
+                                <thead>
+                                    <tr>
+                                        <th>场景</th>
+                                        <th>请求接口</th>
+                                        <th class="fpsNum">请求次数</th>
+                                        <th class="fpsNum">占比</th>
+                                        <th class="fpsNum">错误(4xx/5xx)</th>
+                                        <th class="fpsNum">出站流量</th>
+                                        <th>主要客户端</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="fpsReqEndpoints"></tbody>
+                            </table>
+                        </div>
+
+                        <div class="fpsPanelTitle" style="margin-top:1.1em;">近期单次行为请求实录（登录 / 打开媒体库 / 播放影片）</div>
+                        <div class="fpsReqTraces"></div>
+                        <p class="fpsReqStatus fpsMuted" role="status"></p>
                     </div>
                 </div>
             </div>
@@ -582,6 +679,50 @@
             .ferrofinPlaybackStatsPage .fpsClientPlatforms meter {
                 width: 100%;
             }
+            .ferrofinPlaybackStatsPage .fpsReqCategories meter {
+                width: 100%;
+            }
+            .ferrofinPlaybackStatsPage .fpsReqTraces {
+                display: grid;
+                gap: 0.75em;
+            }
+            .ferrofinPlaybackStatsPage .fpsTraceCard {
+                padding: 0.85em 1em;
+                border-radius: 0.6em;
+                border: 1px solid rgba(128, 148, 164, 0.25);
+                background: rgba(128, 148, 164, 0.06);
+            }
+            .ferrofinPlaybackStatsPage .fpsTraceHead {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                justify-content: space-between;
+                gap: 0.5em;
+                margin-bottom: 0.45em;
+            }
+            .ferrofinPlaybackStatsPage .fpsTraceBadges {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 0.4em;
+                margin-top: 0.45em;
+            }
+            .ferrofinPlaybackStatsPage .fpsBadge {
+                display: inline-block;
+                padding: 0.16em 0.55em;
+                border-radius: 999px;
+                font-size: 0.82em;
+                background: rgba(20, 150, 168, 0.14);
+                border: 1px solid rgba(20, 150, 168, 0.25);
+            }
+            .ferrofinPlaybackStatsPage .fpsBadgePink {
+                background: rgba(224, 107, 146, 0.16);
+                border-color: rgba(224, 107, 146, 0.35);
+            }
+            .ferrofinPlaybackStatsPage .fpsBadgeErr {
+                background: rgba(214, 69, 107, 0.16);
+                border-color: rgba(214, 69, 107, 0.38);
+                color: #d6456b;
+            }
         </style>
 
         <script type="text/javascript">
@@ -596,6 +737,7 @@
                     users: { rangeDays: 30, sort: 'PlaysDesc', search: '', page: 1, pageSize: 50, total: 0, selectedId: null },
                     items: { rangeDays: 30, sort: 'WatchedDesc', search: '', page: 1, pageSize: 50, total: 0, selectedId: null },
                     clients: { rangeDays: 30, access: null, selected: null, loadingAccess: false, request: 0, detailRequest: 0 },
+                    requests: { rangeDays: 7, clientApp: '', actionKind: '', request: 0 },
                     liveTimer: null,
                     overviewTimer: null,
                     searchTimer: null
@@ -1268,12 +1410,192 @@
                     loadClients();
                 });
 
+                var reqCatLabels = {
+                    login: '登录与会话',
+                    library: '媒体库浏览',
+                    item_detail: '影片详情',
+                    playback: '影片播放与进度',
+                    images: '图片与封面',
+                    other: '其他接口'
+                };
+                var actionLabels = {
+                    login: '登录客户端',
+                    library: '打开媒体库',
+                    playback: '播放影片'
+                };
+                var reqState = state.requests;
+
+                function syncReqClientOptions(clients) {
+                    var select = page.querySelector('.fpsReqClient');
+                    var current = reqState.clientApp;
+                    var seen = {};
+                    clear(select);
+                    var allOpt = el('option', '', '全部客户端');
+                    allOpt.value = '';
+                    select.appendChild(allOpt);
+                    (clients || []).forEach(function (c) {
+                        var name = c.ClientApp || '';
+                        if (!name || seen[name.toLowerCase()]) return;
+                        seen[name.toLowerCase()] = true;
+                        var opt = el('option', '', name);
+                        opt.value = name;
+                        select.appendChild(opt);
+                    });
+                    if (current && !seen[current.toLowerCase()]) {
+                        var extra = el('option', '', current);
+                        extra.value = current;
+                        select.appendChild(extra);
+                    }
+                    select.value = current;
+                }
+
+                function loadRequests() {
+                    var reqSeq = ++reqState.request;
+                    var status = page.querySelector('.fpsReqStatus');
+                    status.textContent = '正在加载请求频率统计…';
+                    var params = { RangeDays: reqState.rangeDays };
+                    if (reqState.clientApp) params.ClientApp = reqState.clientApp;
+                    if (reqState.actionKind) params.ActionKind = reqState.actionKind;
+                    return fetchJson('Ferrofin/Playback/Requests', params).then(function (data) {
+                        if (reqSeq !== reqState.request) return;
+                        if (!reqState.clientApp) {
+                            syncReqClientOptions(data.Clients || []);
+                        }
+
+                        var total = Number(data.TotalRequests) || 0;
+                        var errors = Number(data.ErrorRequests) || 0;
+                        var peakRpm = Number(data.PeakRpm) || 0;
+                        var plays = Number(data.Plays) || 0;
+                        var perPlay = Number(data.AvgRequestsPerPlay) || 0;
+                        var imgCat = (data.Categories || []).find(function (c) { return c.Category === 'images'; });
+
+                        page.querySelector('[data-req-kpi="total"]').textContent = fmtInt(total);
+                        page.querySelector('[data-req-sub="errors"]').textContent = '错误请求 ' + fmtInt(errors) + ' 次';
+                        page.querySelector('[data-req-kpi="peakRpm"]').textContent = fmtInt(peakRpm) + ' /分';
+                        page.querySelector('[data-req-kpi="perPlay"]').textContent = plays > 0 ? perPlay.toFixed(1) : '—';
+                        page.querySelector('[data-req-sub="plays"]').textContent = '累计播放 ' + fmtInt(plays) + ' 次';
+                        page.querySelector('[data-req-kpi="imageShare"]').textContent = fmtPct(imgCat ? imgCat.Share : 0);
+                        page.querySelector('[data-req-sub="imageCount"]').textContent = fmtInt(imgCat ? imgCat.Requests : 0) + ' 次图片请求';
+
+                        var catsEl = page.querySelector('.fpsReqCategories');
+                        clear(catsEl);
+                        (data.Categories || []).forEach(function (c) {
+                            var panel = el('div', 'fpsPanel');
+                            panel.appendChild(el('strong', '', reqCatLabels[c.Category] || c.Category));
+                            panel.appendChild(el('p', '', fmtInt(c.Requests) + ' 次 · 占比 ' + fmtPct(c.Share)));
+                            var meter = el('meter');
+                            meter.max = 1;
+                            meter.value = c.Share || 0;
+                            panel.appendChild(meter);
+                            panel.appendChild(el('span', 'fpsMuted', '流量 ' + fmtBytes(c.BytesSent) + ' · 错误 ' + fmtInt(c.Errors)));
+                            catsEl.appendChild(panel);
+                        });
+
+                        var clientsEl = page.querySelector('.fpsReqClients');
+                        clear(clientsEl);
+                        (data.Clients || []).forEach(function (c) {
+                            var tr = el('tr', 'fpsClickable' + (reqState.clientApp.toLowerCase() === (c.ClientApp || '').toLowerCase() ? ' fpsSelected' : ''));
+                            tr.appendChild(el('td', '', c.ClientApp || 'Unknown'));
+                            tr.appendChild(el('td', '', (c.Platforms || []).map(platformName).join(' / ')));
+                            tr.appendChild(el('td', 'fpsNum', fmtInt(c.TotalRequests)));
+                            tr.appendChild(el('td', c.PeakRpm >= 120 ? 'fpsNum fpsTrafficWarn' : 'fpsNum', fmtInt(c.PeakRpm)));
+                            var cats = c.Categories || {};
+                            tr.appendChild(el('td', 'fpsNum', fmtInt(cats.Login)));
+                            tr.appendChild(el('td', 'fpsNum', fmtInt(cats.Library)));
+                            tr.appendChild(el('td', 'fpsNum', fmtInt(cats.ItemDetail)));
+                            tr.appendChild(el('td', 'fpsNum', fmtInt(cats.Playback)));
+                            tr.appendChild(el('td', 'fpsNum', fmtInt(cats.Images)));
+                            tr.appendChild(el('td', c.ErrorRequests > 0 ? 'fpsNum fpsTrafficWarn' : 'fpsNum', fmtInt(c.ErrorRequests)));
+                            tr.appendChild(el('td', 'fpsNum', c.Plays > 0 ? Number(c.AvgRequestsPerPlay).toFixed(1) : '—'));
+                            tr.addEventListener('click', function () {
+                                var next = reqState.clientApp.toLowerCase() === (c.ClientApp || '').toLowerCase() ? '' : (c.ClientApp || '');
+                                reqState.clientApp = next;
+                                page.querySelector('.fpsReqClient').value = next;
+                                loadRequests();
+                            });
+                            clientsEl.appendChild(tr);
+                        });
+
+                        var epsEl = page.querySelector('.fpsReqEndpoints');
+                        clear(epsEl);
+                        (data.TopEndpoints || []).forEach(function (ep) {
+                            var tr = el('tr');
+                            tr.appendChild(el('td', '', reqCatLabels[ep.Category] || ep.Category));
+                            tr.appendChild(el('td', '', ep.Endpoint));
+                            tr.appendChild(el('td', 'fpsNum', fmtInt(ep.RequestCount)));
+                            tr.appendChild(el('td', 'fpsNum', fmtPct(ep.Share)));
+                            tr.appendChild(el('td', ep.ErrorCount > 0 ? 'fpsNum fpsTrafficWarn' : 'fpsNum', fmtInt(ep.ErrorCount)));
+                            tr.appendChild(el('td', 'fpsNum', fmtBytes(ep.BytesSent)));
+                            tr.appendChild(el('td', '', ep.TopClientApp || '—'));
+                            epsEl.appendChild(tr);
+                        });
+
+                        var tracesEl = page.querySelector('.fpsReqTraces');
+                        clear(tracesEl);
+                        var traces = data.RecentTraces || [];
+                        if (traces.length === 0) {
+                            tracesEl.appendChild(el('div', 'fpsEmpty', '当前运行周期内暂无匹配的登录 / 打开媒体库 / 播放影片实录'));
+                        } else {
+                            traces.forEach(function (t) {
+                                var card = el('div', 'fpsTraceCard');
+                                var head = el('div', 'fpsTraceHead');
+                                var left = el('div');
+                                var kindBadge = el('span', t.Kind === 'playback' ? 'fpsBadge fpsBadgePink' : 'fpsBadge', actionLabels[t.Kind] || t.Kind);
+                                left.appendChild(kindBadge);
+                                var titleParts = [];
+                                if (t.TargetName) titleParts.push('《' + t.TargetName + '》');
+                                if (t.UserName) titleParts.push(t.UserName);
+                                titleParts.push((t.ClientApp || 'Unknown') + ' · ' + platformName(t.Platform));
+                                if (t.Device) titleParts.push(t.Device);
+                                left.appendChild(el('strong', '', ' ' + titleParts.join(' · ')));
+                                head.appendChild(left);
+
+                                var right = el('div', 'fpsMuted',
+                                    '共 ' + fmtInt(t.TotalRequests) + ' 次请求' +
+                                    (t.ErrorRequests > 0 ? '（错误 ' + fmtInt(t.ErrorRequests) + '）' : '') +
+                                    ' · 耗时 ' + fmtDuration(t.DurationMs) +
+                                    (t.BytesSent > 0 ? ' · ' + fmtBytes(t.BytesSent) : '') +
+                                    ' · ' + fmtTime(t.StartedAt)
+                                );
+                                head.appendChild(right);
+                                card.appendChild(head);
+
+                                var badges = el('div', 'fpsTraceBadges');
+                                (t.Endpoints || []).forEach(function (ep) {
+                                    var label = ep.Endpoint + ' × ' + fmtInt(ep.Count) + (ep.Errors > 0 ? ' (错 ' + fmtInt(ep.Errors) + ')' : '');
+                                    badges.appendChild(el('span', ep.Errors > 0 ? 'fpsBadge fpsBadgeErr' : 'fpsBadge', label));
+                                });
+                                card.appendChild(badges);
+                                tracesEl.appendChild(card);
+                            });
+                        }
+
+                        status.textContent = total ? '' : '所选时段内暂无请求频率记录（上线后随客户端访问自动累积）';
+                    }).catch(function () {
+                        if (reqSeq === reqState.request) status.textContent = '无法读取请求频率统计，请刷新重试';
+                    });
+                }
+
+                page.querySelector('.fpsReqRange').addEventListener('change', function (e) {
+                    reqState.rangeDays = Number(e.target.value);
+                    loadRequests();
+                });
+                page.querySelector('.fpsReqClient').addEventListener('change', function (e) {
+                    reqState.clientApp = e.target.value;
+                    loadRequests();
+                });
+                page.querySelector('.fpsReqAction').addEventListener('change', function (e) {
+                    reqState.actionKind = e.target.value;
+                    loadRequests();
+                });
+
                 function refreshAll() {
                     loadOverview();
                     loadLive();
                     if (state.tab === 'users') loadUsers();
                     else if (state.tab === 'items') loadItems();
-                    else loadClients();
+                    else if (state.tab === 'clients') loadClients();
+                    else loadRequests();
                 }
 
                 function stopTimers() {
@@ -1302,7 +1624,8 @@
                         });
                         if (next === 'users') loadUsers();
                         else if (next === 'items') loadItems();
-                        else loadClients();
+                        else if (next === 'clients') loadClients();
+                        else loadRequests();
                     });
                 });
 
@@ -1371,8 +1694,9 @@
 
                 function showRequestedTab() {
                     var query = window.location.hash.split('?')[1] || window.location.search;
-                    if (new URLSearchParams(query).get('tab') === 'clients' && state.tab !== 'clients') {
-                        page.querySelector('[data-tab="clients"]').click();
+                    var requested = new URLSearchParams(query).get('tab');
+                    if ((requested === 'clients' || requested === 'requests') && state.tab !== requested) {
+                        page.querySelector('[data-tab="' + requested + '"]').click();
                     }
                 }
 
