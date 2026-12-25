@@ -95,6 +95,21 @@ pub struct PlayStop {
     pub at: DateTime<Utc>,
 }
 
+/// Outbound HTTP traffic sample emitted by the response byte-counting layer.
+#[derive(Debug, Clone)]
+pub struct TrafficSample {
+    /// Authenticated user id receiving the response.
+    pub user_id: Uuid,
+    /// Actual response body bytes transmitted in this chunk/response.
+    pub bytes_sent: i64,
+    /// Subset of `bytes_sent` originating from media stream/download endpoints.
+    pub media_bytes_sent: i64,
+    /// Number of completed HTTP responses represented (`1` on first flush, `0` on subsequent flushes).
+    pub request_count: i64,
+    /// UTC timestamp when the sample was flushed.
+    pub at: DateTime<Utc>,
+}
+
 /// Shared list-query parameters for `/Ferrofin/Playback/Users` and `/Items`.
 #[derive(Debug, Clone, Default)]
 pub struct PlayStatsQuery {
@@ -125,6 +140,12 @@ pub trait PlaybackStats: Send + Sync {
 
     /// Enqueues a playback stop event.
     async fn on_stop(&self, ev: PlayStop) -> Result<(), ServiceError>;
+
+    /// Non-blocking, synchronous ingestion of outbound traffic bytes.
+    ///
+    /// Called from streaming body polls and `Drop`, so implementations must
+    /// never block or panic. Default is a no-op for test doubles.
+    fn record_traffic(&self, _ev: TrafficSample) {}
 
     /// Returns aggregated playback overview metrics for `range_days`.
     async fn overview(&self, range_days: i64) -> Result<PlaybackOverviewDto, ServiceError>;

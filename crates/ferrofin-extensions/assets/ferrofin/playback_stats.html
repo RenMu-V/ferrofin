@@ -14,7 +14,7 @@
                     <div>
                         <h2 class="sectionTitle" style="margin:0;">播放统计</h2>
                         <p class="fieldDescription" style="margin:0.35em 0 0;">
-                            实时在播监控、今日概览、用户播放榜与单部影片观看时长统计（+08:00 切日，进度 ≥ 90% 记完播）。
+                            实时在播监控、今日概览、用户出站流量与异常排查、用户播放榜及单部影片观看时长统计（+08:00 切日，进度 ≥ 90% 记完播）。
                         </p>
                     </div>
                     <button is="emby-button" type="button" class="raised fpsRefreshBtn">
@@ -53,6 +53,11 @@
                             <div class="fpsKpiValue fpsNum" data-kpi="activeUsers">0</div>
                             <div class="fpsKpiSub">今日至少播过 1 次</div>
                         </div>
+                        <div class="fpsKpiCard">
+                            <div class="fpsKpiLabel">今日出站流量</div>
+                            <div class="fpsKpiValue fpsNum fpsTrafficValue" data-kpi="traffic">0 B</div>
+                            <div class="fpsKpiSub" data-kpi-sub="mediaTraffic">媒体流 0 B</div>
+                        </div>
                     </div>
                     <div class="fpsTopGrid">
                         <div class="fpsPanel">
@@ -62,6 +67,10 @@
                         <div class="fpsPanel">
                             <div class="fpsPanelTitle">今日活跃用户 Top 5</div>
                             <div class="fpsTopUsers"></div>
+                        </div>
+                        <div class="fpsPanel">
+                            <div class="fpsPanelTitle">今日流量消耗 Top 5</div>
+                            <div class="fpsTopTrafficUsers"></div>
                         </div>
                     </div>
                 </div>
@@ -109,6 +118,7 @@
                             </div>
                             <select class="fpsSelect fpsUsersSort" aria-label="用户排序">
                                 <option value="PlaysDesc">按播放次数</option>
+                                <option value="BytesDesc">按消耗流量（异常排查）</option>
                                 <option value="WatchedDesc">按总观看时长</option>
                                 <option value="LastPlayedDesc">按最近播放</option>
                             </select>
@@ -119,6 +129,7 @@
                                 <thead>
                                     <tr>
                                         <th>用户</th>
+                                        <th class="fpsNum">消耗流量</th>
                                         <th class="fpsNum">播放次数</th>
                                         <th class="fpsNum">播放部数</th>
                                         <th class="fpsNum">总时长</th>
@@ -467,6 +478,34 @@
                 font-size: 0.8em;
                 opacity: 0.7;
             }
+            .ferrofinPlaybackStatsPage .fpsTrafficValue {
+                color: #e06b92;
+            }
+            .ferrofinPlaybackStatsPage .fpsTrafficWarn {
+                color: #d6456b;
+                font-weight: 700;
+            }
+            .ferrofinPlaybackStatsPage .fpsDetailMeta {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 0.6em;
+                margin-bottom: 0.75em;
+            }
+            .ferrofinPlaybackStatsPage .fpsChartBarHead {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 0.5em;
+                margin-bottom: 0.35em;
+            }
+            .ferrofinPlaybackStatsPage .fpsTopRowClickable {
+                cursor: pointer;
+                border-radius: 0.35em;
+                padding: 0.35em 0.3em;
+            }
+            .ferrofinPlaybackStatsPage .fpsTopRowClickable:hover {
+                background: rgba(20, 150, 168, 0.12);
+            }
         </style>
 
         <script type="text/javascript">
@@ -535,6 +574,19 @@
                     return d.toLocaleString('zh-CN', { hour12: false });
                 }
 
+                function fmtBytes(bytes) {
+                    if (bytes === null || bytes === undefined) return '0 B';
+                    var n = Number(bytes);
+                    if (!Number.isFinite(n) || n <= 0) return '0 B';
+                    var units = ['B', 'KB', 'MB', 'GB', 'TB'];
+                    var idx = 0;
+                    while (n >= 1024 && idx < units.length - 1) {
+                        n /= 1024;
+                        idx += 1;
+                    }
+                    return (idx === 0 || n >= 100 ? n.toFixed(0) : n.toFixed(2)) + ' ' + units[idx];
+                }
+
                 function showError(msg) {
                     var box = page.querySelector('.fpsError');
                     var txt = page.querySelector('.fpsErrorText');
@@ -573,6 +625,27 @@
                     });
                 }
 
+                function renderTopTrafficList(container, rows) {
+                    clear(container);
+                    if (!rows || rows.length === 0) {
+                        container.appendChild(el('div', 'fpsEmpty', '今日暂无流量数据'));
+                        return;
+                    }
+                    rows.forEach(function (r, idx) {
+                        var row = el('div', 'fpsTopRow fpsTopRowClickable');
+                        row.appendChild(el('span', 'fpsTopName', (idx + 1) + '. ' + (r.Name || '—')));
+                        var metric = fmtBytes(r.BytesSent) + '（媒体 ' + fmtBytes(r.MediaBytesSent) + '）';
+                        var cls = (Number(r.BytesSent) >= 30 * 1024 * 1024 * 1024) ? 'fpsNum fpsTrafficWarn' : 'fpsNum fpsMuted';
+                        row.appendChild(el('span', cls, metric));
+                        row.addEventListener('click', function () {
+                            if (!r.UserId) return;
+                            state.users.selectedId = r.UserId;
+                            loadUserDetail(r.UserId);
+                        });
+                        container.appendChild(row);
+                    });
+                }
+
                 function loadOverview() {
                     return fetchJson('Ferrofin/Playback/Overview', { RangeDays: 1 }).then(function (data) {
                         showError(null);
@@ -582,8 +655,11 @@
                         page.querySelector('[data-kpi-sub="avgWatched"]').textContent = '平均单次 ' + fmtDuration(data.AvgWatchedMs);
                         page.querySelector('[data-kpi="watched"]').textContent = fmtDuration(data.WatchedMs);
                         page.querySelector('[data-kpi="activeUsers"]').textContent = fmtInt(data.ActiveUsers);
+                        page.querySelector('[data-kpi="traffic"]').textContent = fmtBytes(data.TotalBytesSent);
+                        page.querySelector('[data-kpi-sub="mediaTraffic"]').textContent = '媒体流 ' + fmtBytes(data.MediaBytesSent);
                         renderTopList(page.querySelector('.fpsTopItems'), data.TopItems, false);
                         renderTopList(page.querySelector('.fpsTopUsers'), data.TopUsers, true);
+                        renderTopTrafficList(page.querySelector('.fpsTopTrafficUsers'), data.TopTrafficUsers);
                         page.querySelector('.fpsOverviewUpdated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
                     }).catch(function (err) {
                         showError('加载概览失败：' + (err && err.status ? ('HTTP ' + err.status) : '请确认管理员权限'));
@@ -632,19 +708,26 @@
                     });
                 }
 
-                function renderDailyChart(container, daily) {
+                function renderDailyChart(container, daily, metric) {
+                    var mode = metric === 'bytes' ? 'bytes' : 'watched';
                     var chart = el('div', 'fpsChart');
-                    var maxMs = 1;
+                    var maxVal = 1;
                     (daily || []).forEach(function (d) {
-                        if (d.WatchedMs > maxMs) maxMs = d.WatchedMs;
+                        var v = mode === 'bytes' ? (Number(d.BytesSent) || 0) : (Number(d.WatchedMs) || 0);
+                        if (v > maxVal) maxVal = v;
                     });
                     (daily || []).forEach(function (d) {
+                        var v = mode === 'bytes' ? (Number(d.BytesSent) || 0) : (Number(d.WatchedMs) || 0);
                         var col = el('div', 'fpsBarCol');
                         var bar = el('div', 'fpsBar');
-                        var pct = d.WatchedMs > 0 ? Math.max(4, Math.round((d.WatchedMs / maxMs) * 100)) : 2;
+                        var pct = v > 0 ? Math.max(4, Math.round((v / maxVal) * 100)) : 2;
                         bar.style.height = pct + '%';
-                        if (d.WatchedMs <= 0) bar.style.opacity = '0.2';
-                        bar.title = d.Date + '：' + fmtInt(d.Plays) + ' 次 · ' + fmtDuration(d.WatchedMs);
+                        if (v <= 0) bar.style.opacity = '0.2';
+                        var tip = d.Date + '：' + fmtInt(d.Plays) + ' 次 · ' + fmtDuration(d.WatchedMs);
+                        if (d.BytesSent !== undefined) {
+                            tip += ' · 流量 ' + fmtBytes(d.BytesSent);
+                        }
+                        bar.title = tip;
                         col.appendChild(bar);
                         chart.appendChild(col);
                     });
@@ -669,8 +752,43 @@
                         head.appendChild(closeBtn);
                         box.appendChild(head);
 
-                        box.appendChild(el('div', 'fpsMuted', '每日观看趋势（鼠标悬停查看具体日期与时长）'));
-                        renderDailyChart(box, data.Daily);
+                        var meta = el('div', 'fpsDetailMeta');
+                        meta.appendChild(el('span', 'fpsBadge fpsBadgePaused', '总流量 ' + fmtBytes(data.Summary.BytesSent)));
+                        meta.appendChild(el('span', 'fpsBadge', '媒体流 ' + fmtBytes(data.Summary.MediaBytesSent)));
+                        meta.appendChild(el('span', 'fpsBadge', '请求数 ' + fmtInt(data.Summary.RequestCount)));
+                        box.appendChild(meta);
+
+                        var chartHead = el('div', 'fpsChartBarHead');
+                        var chartLabel = el('div', 'fpsMuted', '每日流量趋势（鼠标悬停查看日期、流量与时长）');
+                        chartHead.appendChild(chartLabel);
+                        var toggleWrap = el('div', 'fpsRangeGroup');
+                        var btnBytes = el('button', 'fpsPill fpsPillActive', '每日流量');
+                        btnBytes.type = 'button';
+                        var btnWatch = el('button', 'fpsPill', '观看时长');
+                        btnWatch.type = 'button';
+                        toggleWrap.appendChild(btnBytes);
+                        toggleWrap.appendChild(btnWatch);
+                        chartHead.appendChild(toggleWrap);
+                        box.appendChild(chartHead);
+
+                        var chartHost = el('div');
+                        renderDailyChart(chartHost, data.Daily, 'bytes');
+                        box.appendChild(chartHost);
+
+                        btnBytes.addEventListener('click', function () {
+                            btnBytes.classList.add('fpsPillActive');
+                            btnWatch.classList.remove('fpsPillActive');
+                            chartLabel.textContent = '每日流量趋势（鼠标悬停查看日期、流量与时长）';
+                            clear(chartHost);
+                            renderDailyChart(chartHost, data.Daily, 'bytes');
+                        });
+                        btnWatch.addEventListener('click', function () {
+                            btnWatch.classList.add('fpsPillActive');
+                            btnBytes.classList.remove('fpsPillActive');
+                            chartLabel.textContent = '每日观看趋势（鼠标悬停查看日期、流量与时长）';
+                            clear(chartHost);
+                            renderDailyChart(chartHost, data.Daily, 'watched');
+                        });
 
                         box.appendChild(el('div', 'fpsPanelTitle', '最近播放记录（最多 50 条）'));
                         if (!data.Recent || data.Recent.length === 0) {
@@ -719,6 +837,15 @@
                             data.Items.forEach(function (row) {
                                 var tr = el('tr', 'fpsClickable' + (u.selectedId === row.UserId ? ' fpsSelected' : ''));
                                 tr.appendChild(el('td', '', row.Name || row.UserId));
+                                var bytes = Number(row.BytesSent) || 0;
+                                var avgDaily = bytes / Math.max(1, u.rangeDays);
+                                var isHighTraffic = avgDaily >= 30 * 1024 * 1024 * 1024;
+                                var trafficTd = el('td', isHighTraffic ? 'fpsNum fpsTrafficWarn' : 'fpsNum');
+                                trafficTd.appendChild(el('span', '', fmtBytes(bytes)));
+                                if ((Number(row.MediaBytesSent) || 0) > 0) {
+                                    trafficTd.appendChild(el('span', 'fpsSubText', '媒体 ' + fmtBytes(row.MediaBytesSent)));
+                                }
+                                tr.appendChild(trafficTd);
                                 tr.appendChild(el('td', 'fpsNum', fmtInt(row.Plays)));
                                 tr.appendChild(el('td', 'fpsNum', fmtInt(row.DistinctItems)));
                                 tr.appendChild(el('td', 'fpsNum', fmtDuration(row.WatchedMs)));

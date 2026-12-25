@@ -93,6 +93,10 @@ const TABLE_NOTES: [(&str, &str); 22] = [
         "watch state Ferrofin kept for items that left the library, to give back if they return",
     ),
     (
+        "FerrofinUserTrafficDaily",
+        "Ferrofin's per-user daily outbound traffic rollups (bytes sent, media bytes, request count); Jellyfin keeps none",
+    ),
+    (
         "_sqlx_migrations",
         "Ferrofin's own migration history; nothing Jellyfin needs",
     ),

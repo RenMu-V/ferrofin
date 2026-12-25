@@ -34,6 +34,7 @@ pub mod response_time;
 pub mod router;
 pub mod routes;
 pub mod state;
+pub mod traffic;
 
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_support;

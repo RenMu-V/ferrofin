@@ -463,7 +463,11 @@ async fn adoption_re_spells_primary_version_ids_as_upstream_converts_them(
 /// database brings rows into them, and Ferrofin writes them, and deletes users,
 /// with foreign keys on, so their `ON DELETE CASCADE` keeps them clean. Each must
 /// not exist yet when 0044 runs.
-const CREATED_EMPTY_AFTER_0044: [&str; 2] = ["FerrofinExternalIdentities", "FerrofinPlayEvents"];
+const CREATED_EMPTY_AFTER_0044: [&str; 3] = [
+    "FerrofinExternalIdentities",
+    "FerrofinPlayEvents",
+    "FerrofinUserTrafficDaily",
+];
 
 /// Every foreign key to `Users` that exists when 0044 runs has its delete there,
 /// so a table that gains one later fails here instead of at a user's boot.

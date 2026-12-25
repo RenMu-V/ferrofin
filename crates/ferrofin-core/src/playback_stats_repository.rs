@@ -8,11 +8,12 @@ use ferrofin_db::store::{datetime_to_db, guid_to_db};
 use ferrofin_model::playback_stats::{
     PlayDailyDto, PlayItemDetailDto, PlayItemPageDto, PlayItemRowDto, PlayItemUserDto,
     PlayRecentDto, PlayUserDetailDto, PlayUserPageDto, PlayUserRowDto, PlaybackOverviewDto,
-    TopItemDto, TopUserDto,
+    TopItemDto, TopTrafficUserDto, TopUserDto,
 };
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::playback_stats::{
     PlayProgress, PlayStart, PlayStatsQuery, PlayStop, STALE_MINUTES, TICKS_PER_MS, TZ_OFFSET_SECS,
+    TrafficSample,
 };
 use sqlx::Row;
 use tracing::warn;
@@ -49,6 +50,7 @@ pub(crate) enum Event {
     Start(PlayStart),
     Progress(PlayProgress),
     Stop(PlayStop),
+    Traffic(TrafficSample),
 }
 
 /// Marks stale `playing` sessions (older than [`STALE_MINUTES`] before `now`)
@@ -68,14 +70,83 @@ pub(crate) async fn sweep_stale_at(db: &Database, now: DateTime<Utc>) -> Result<
 
 pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sqlx::Error> {
     let mut tx = db.writer().begin().await?;
+    let mut traffic_rollups: HashMap<(Uuid, String), (i64, i64, i64, DateTime<Utc>)> =
+        HashMap::new();
     for event in batch {
         match event {
             Event::Start(ev) => apply_start(&mut tx, ev).await?,
             Event::Progress(ev) => apply_progress(&mut tx, ev).await?,
             Event::Stop(ev) => apply_stop(&mut tx, ev).await?,
+            Event::Traffic(ev) => {
+                if ev.user_id.is_nil() || ev.bytes_sent <= 0 {
+                    continue;
+                }
+                let day = shanghai_day(ev.at);
+                traffic_rollups
+                    .entry((ev.user_id, day))
+                    .and_modify(|entry| {
+                        entry.0 = entry.0.saturating_add(ev.bytes_sent);
+                        entry.1 = entry.1.saturating_add(ev.media_bytes_sent.max(0));
+                        entry.2 = entry.2.saturating_add(ev.request_count.max(0));
+                        if ev.at > entry.3 {
+                            entry.3 = ev.at;
+                        }
+                    })
+                    .or_insert((
+                        ev.bytes_sent,
+                        ev.media_bytes_sent.max(0),
+                        ev.request_count.max(0),
+                        ev.at,
+                    ));
+            }
         }
     }
+    for ((user_id, day), (bytes_sent, media_bytes_sent, request_count, last_at)) in traffic_rollups
+    {
+        apply_traffic(
+            &mut tx,
+            user_id,
+            &day,
+            bytes_sent,
+            media_bytes_sent,
+            request_count,
+            last_at,
+        )
+        .await?;
+    }
     tx.commit().await
+}
+
+async fn apply_traffic(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user_id: Uuid,
+    day: &str,
+    bytes_sent: i64,
+    media_bytes_sent: i64,
+    request_count: i64,
+    last_at: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"INSERT INTO "FerrofinUserTrafficDaily"
+           ("UserId", "Day", "BytesSent", "MediaBytesSent", "RequestCount", "LastTrafficAt")
+           SELECT u."Id", ?2, ?3, ?4, ?5, ?6
+           FROM "Users" u
+           WHERE u."Id" = ?1
+           ON CONFLICT("UserId", "Day") DO UPDATE SET
+             "BytesSent"      = "FerrofinUserTrafficDaily"."BytesSent"      + excluded."BytesSent",
+             "MediaBytesSent" = "FerrofinUserTrafficDaily"."MediaBytesSent" + excluded."MediaBytesSent",
+             "RequestCount"   = "FerrofinUserTrafficDaily"."RequestCount"   + excluded."RequestCount",
+             "LastTrafficAt"  = MAX("FerrofinUserTrafficDaily"."LastTrafficAt", excluded."LastTrafficAt")"#,
+    )
+    .bind(guid_to_db(user_id))
+    .bind(day)
+    .bind(bytes_sent)
+    .bind(media_bytes_sent)
+    .bind(request_count)
+    .bind(datetime_to_db(last_at))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 async fn apply_start(
@@ -231,6 +302,13 @@ fn shanghai_offset() -> FixedOffset {
     FixedOffset::east_opt(TZ_OFFSET_SECS).expect("+08:00 fixed offset is valid")
 }
 
+fn shanghai_day(at: DateTime<Utc>) -> String {
+    at.with_timezone(&shanghai_offset())
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
 /// Computes `(window_start_utc, window_end_utc, shanghai_dates)` for `range_days`
 /// (`[today - (N - 1), today]` in `+08:00`).
 fn window_bounds(now_utc: DateTime<Utc>, range_days: i64) -> (String, String, Vec<String>) {
@@ -310,18 +388,32 @@ fn round_rate_2(completed: i64, plays: i64) -> f64 {
 }
 
 fn fill_daily(dates: Vec<String>, rows: Vec<(String, i64, i64)>) -> Vec<PlayDailyDto> {
+    fill_daily_with_traffic(dates, rows, Vec::new())
+}
+
+fn fill_daily_with_traffic(
+    dates: Vec<String>,
+    rows: Vec<(String, i64, i64)>,
+    traffic_rows: Vec<(String, i64)>,
+) -> Vec<PlayDailyDto> {
     let mut by_date: HashMap<String, (i64, i64)> = HashMap::with_capacity(rows.len());
     for (date, plays, watched_ms) in rows {
         by_date.insert(date, (plays, watched_ms));
+    }
+    let mut bytes_by_date: HashMap<String, i64> = HashMap::with_capacity(traffic_rows.len());
+    for (date, bytes_sent) in traffic_rows {
+        bytes_by_date.insert(date, bytes_sent);
     }
     dates
         .into_iter()
         .map(|date| {
             let (plays, watched_ms) = by_date.get(&date).copied().unwrap_or((0, 0));
+            let bytes_sent = bytes_by_date.get(&date).copied().unwrap_or(0);
             PlayDailyDto {
                 date,
                 plays,
                 watched_ms,
+                bytes_sent,
             }
         })
         .collect()
@@ -336,7 +428,9 @@ pub(crate) async fn overview(
     db: &Database,
     range_days: i64,
 ) -> Result<PlaybackOverviewDto, ServiceError> {
-    let (start, end, _) = window_bounds(Utc::now(), range_days);
+    let (start, end, dates) = window_bounds(Utc::now(), range_days);
+    let first_day = dates.first().map_or("", String::as_str);
+    let last_day = dates.last().map_or("", String::as_str);
 
     let totals_sql = format!(
         r#"SELECT
@@ -420,6 +514,53 @@ pub(crate) async fn overview(
         });
     }
 
+    let traffic_totals = sqlx::query(
+        r#"SELECT
+             COALESCE(SUM("BytesSent"), 0) AS "TotalBytesSent",
+             COALESCE(SUM("MediaBytesSent"), 0) AS "MediaBytesSent"
+           FROM "FerrofinUserTrafficDaily"
+           WHERE "Day" >= ?1 AND "Day" <= ?2"#,
+    )
+    .bind(first_day)
+    .bind(last_day)
+    .fetch_one(db.pool())
+    .await
+    .map_err(db_err)?;
+    let total_bytes_sent: i64 = traffic_totals.try_get("TotalBytesSent").map_err(db_err)?;
+    let media_bytes_sent: i64 = traffic_totals.try_get("MediaBytesSent").map_err(db_err)?;
+
+    let top_traffic_rows = sqlx::query(
+        r#"SELECT
+             t."UserId" AS "UserId",
+             COALESCE(u."Username", '') AS "Name",
+             COALESCE(SUM(t."BytesSent"), 0) AS "BytesSent",
+             COALESCE(SUM(t."MediaBytesSent"), 0) AS "MediaBytesSent",
+             COALESCE(SUM(t."RequestCount"), 0) AS "RequestCount"
+           FROM "FerrofinUserTrafficDaily" t
+           LEFT JOIN "Users" u ON u."Id" = t."UserId"
+           WHERE t."Day" >= ?1 AND t."Day" <= ?2
+           GROUP BY t."UserId"
+           HAVING SUM(t."BytesSent") > 0
+           ORDER BY "BytesSent" DESC, t."UserId" ASC
+           LIMIT 5"#,
+    )
+    .bind(first_day)
+    .bind(last_day)
+    .fetch_all(db.pool())
+    .await
+    .map_err(db_err)?;
+    let mut top_traffic_users = Vec::with_capacity(top_traffic_rows.len());
+    for r in top_traffic_rows {
+        let user_id: String = r.try_get("UserId").map_err(db_err)?;
+        top_traffic_users.push(TopTrafficUserDto {
+            user_id: parse_uuid_or_nil(&user_id),
+            name: r.try_get("Name").map_err(db_err)?,
+            bytes_sent: r.try_get("BytesSent").map_err(db_err)?,
+            media_bytes_sent: r.try_get("MediaBytesSent").map_err(db_err)?,
+            request_count: r.try_get("RequestCount").map_err(db_err)?,
+        });
+    }
+
     Ok(PlaybackOverviewDto {
         live_sessions: 0,
         live_users: 0,
@@ -429,6 +570,9 @@ pub(crate) async fn overview(
         active_users,
         top_items,
         top_users,
+        total_bytes_sent,
+        media_bytes_sent,
+        top_traffic_users,
     })
 }
 
@@ -437,7 +581,9 @@ pub(crate) async fn users(
     db: &Database,
     q: PlayStatsQuery,
 ) -> Result<PlayUserPageDto, ServiceError> {
-    let (start, end, _) = window_bounds(Utc::now(), q.range_days);
+    let (start, end, dates) = window_bounds(Utc::now(), q.range_days);
+    let first_day = dates.first().map_or("", String::as_str);
+    let last_day = dates.last().map_or("", String::as_str);
     let (limit, offset) = normalize_page(&q);
     let search_pat = q
         .search
@@ -449,47 +595,86 @@ pub(crate) async fn users(
     let order_clause = match q.sort.as_str() {
         "WatchedDesc" => r#""WatchedMs" DESC, "UserId" ASC"#,
         "LastPlayedDesc" => r#""LastPlayedAt" DESC, "UserId" ASC"#,
-        _ => r#""Plays" DESC, "UserId" ASC"#,
+        "BytesDesc" => r#""BytesSent" DESC, "Plays" DESC, "UserId" ASC"#,
+        _ => r#""Plays" DESC, "BytesSent" DESC, "UserId" ASC"#,
     };
+
+    let cte = format!(
+        r#"WITH play_agg AS (
+             SELECT
+               e."UserId" AS "UserId",
+               COUNT(*) AS "Plays",
+               COUNT(DISTINCT e."ItemId") AS "DistinctItems",
+               COALESCE(SUM({WATCHED_MS_EXPR}), 0) AS "WatchedMs",
+               COALESCE(SUM({COMPLETED_EXPR}), 0) AS "CompletedPlays",
+               MAX(e."StartedAt") AS "LastPlayedAt"
+             FROM "FerrofinPlayEvents" e
+             LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
+             WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
+             GROUP BY e."UserId"
+           ),
+           traffic_agg AS (
+             SELECT
+               t."UserId" AS "UserId",
+               COALESCE(SUM(t."BytesSent"), 0) AS "BytesSent",
+               COALESCE(SUM(t."MediaBytesSent"), 0) AS "MediaBytesSent",
+               COALESCE(SUM(t."RequestCount"), 0) AS "RequestCount"
+             FROM "FerrofinUserTrafficDaily" t
+             WHERE t."Day" >= ?3 AND t."Day" <= ?4
+             GROUP BY t."UserId"
+             HAVING SUM(t."BytesSent") > 0
+           ),
+           active_uids AS (
+             SELECT "UserId" FROM play_agg
+             UNION
+             SELECT "UserId" FROM traffic_agg
+           )"#
+    );
 
     let rows_sql = if search_pat.is_some() {
         format!(
-            r#"SELECT
-                 e."UserId" AS "UserId",
+            r#"{cte}
+               SELECT
+                 a."UserId" AS "UserId",
                  COALESCE(u."Username", '') AS "Name",
-                 COUNT(*) AS "Plays",
-                 COUNT(DISTINCT e."ItemId") AS "DistinctItems",
-                 COALESCE(SUM({WATCHED_MS_EXPR}), 0) AS "WatchedMs",
-                 COALESCE(SUM({COMPLETED_EXPR}), 0) AS "CompletedPlays",
-                 MAX(e."StartedAt") AS "LastPlayedAt",
+                 COALESCE(p."Plays", 0) AS "Plays",
+                 COALESCE(p."DistinctItems", 0) AS "DistinctItems",
+                 COALESCE(p."WatchedMs", 0) AS "WatchedMs",
+                 COALESCE(p."CompletedPlays", 0) AS "CompletedPlays",
+                 p."LastPlayedAt" AS "LastPlayedAt",
+                 COALESCE(tr."BytesSent", 0) AS "BytesSent",
+                 COALESCE(tr."MediaBytesSent", 0) AS "MediaBytesSent",
+                 COALESCE(tr."RequestCount", 0) AS "RequestCount",
                  COUNT(*) OVER () AS "Total"
-               FROM "FerrofinPlayEvents" e
-               LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
-               LEFT JOIN "Users" u ON u."Id" = e."UserId"
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
-                 AND LOWER(COALESCE(u."Username", '')) LIKE LOWER(?3) ESCAPE '\'
-               GROUP BY e."UserId"
+               FROM active_uids a
+               LEFT JOIN "Users" u ON u."Id" = a."UserId"
+               LEFT JOIN play_agg p ON p."UserId" = a."UserId"
+               LEFT JOIN traffic_agg tr ON tr."UserId" = a."UserId"
+               WHERE LOWER(COALESCE(u."Username", '')) LIKE LOWER(?5) ESCAPE '\'
                ORDER BY {order_clause}
-               LIMIT ?4 OFFSET ?5"#
+               LIMIT ?6 OFFSET ?7"#
         )
     } else {
         format!(
-            r#"SELECT
-                 e."UserId" AS "UserId",
+            r#"{cte}
+               SELECT
+                 a."UserId" AS "UserId",
                  COALESCE(u."Username", '') AS "Name",
-                 COUNT(*) AS "Plays",
-                 COUNT(DISTINCT e."ItemId") AS "DistinctItems",
-                 COALESCE(SUM({WATCHED_MS_EXPR}), 0) AS "WatchedMs",
-                 COALESCE(SUM({COMPLETED_EXPR}), 0) AS "CompletedPlays",
-                 MAX(e."StartedAt") AS "LastPlayedAt",
+                 COALESCE(p."Plays", 0) AS "Plays",
+                 COALESCE(p."DistinctItems", 0) AS "DistinctItems",
+                 COALESCE(p."WatchedMs", 0) AS "WatchedMs",
+                 COALESCE(p."CompletedPlays", 0) AS "CompletedPlays",
+                 p."LastPlayedAt" AS "LastPlayedAt",
+                 COALESCE(tr."BytesSent", 0) AS "BytesSent",
+                 COALESCE(tr."MediaBytesSent", 0) AS "MediaBytesSent",
+                 COALESCE(tr."RequestCount", 0) AS "RequestCount",
                  COUNT(*) OVER () AS "Total"
-               FROM "FerrofinPlayEvents" e
-               LEFT JOIN "BaseItems" b ON b."Id" = e."ItemId"
-               LEFT JOIN "Users" u ON u."Id" = e."UserId"
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
-               GROUP BY e."UserId"
+               FROM active_uids a
+               LEFT JOIN "Users" u ON u."Id" = a."UserId"
+               LEFT JOIN play_agg p ON p."UserId" = a."UserId"
+               LEFT JOIN traffic_agg tr ON tr."UserId" = a."UserId"
                ORDER BY {order_clause}
-               LIMIT ?3 OFFSET ?4"#
+               LIMIT ?5 OFFSET ?6"#
         )
     };
 
@@ -497,6 +682,8 @@ pub(crate) async fn users(
         sqlx::query(sqlx::AssertSqlSafe(rows_sql))
             .bind(&start)
             .bind(&end)
+            .bind(first_day)
+            .bind(last_day)
             .bind(pat)
             .bind(limit)
             .bind(offset)
@@ -507,6 +694,8 @@ pub(crate) async fn users(
         sqlx::query(sqlx::AssertSqlSafe(rows_sql))
             .bind(&start)
             .bind(&end)
+            .bind(first_day)
+            .bind(last_day)
             .bind(limit)
             .bind(offset)
             .fetch_all(db.pool())
@@ -519,30 +708,32 @@ pub(crate) async fn users(
     } else if offset == 0 {
         0
     } else if let Some(pat) = &search_pat {
-        sqlx::query_scalar(
-            r#"SELECT COUNT(DISTINCT e."UserId")
-               FROM "FerrofinPlayEvents" e
-               LEFT JOIN "Users" u ON u."Id" = e."UserId"
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2
-                 AND LOWER(COALESCE(u."Username", '')) LIKE LOWER(?3) ESCAPE '\'"#,
-        )
-        .bind(&start)
-        .bind(&end)
-        .bind(pat)
-        .fetch_one(db.pool())
-        .await
-        .map_err(db_err)?
+        let count_sql = format!(
+            r#"{cte}
+               SELECT COUNT(*)
+               FROM active_uids a
+               LEFT JOIN "Users" u ON u."Id" = a."UserId"
+               WHERE LOWER(COALESCE(u."Username", '')) LIKE LOWER(?5) ESCAPE '\'"#
+        );
+        sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
+            .bind(&start)
+            .bind(&end)
+            .bind(first_day)
+            .bind(last_day)
+            .bind(pat)
+            .fetch_one(db.pool())
+            .await
+            .map_err(db_err)?
     } else {
-        sqlx::query_scalar(
-            r#"SELECT COUNT(DISTINCT e."UserId")
-               FROM "FerrofinPlayEvents" e
-               WHERE e."StartedAt" >= ?1 AND e."StartedAt" < ?2"#,
-        )
-        .bind(&start)
-        .bind(&end)
-        .fetch_one(db.pool())
-        .await
-        .map_err(db_err)?
+        let count_sql = format!(r#"{cte} SELECT COUNT(*) FROM active_uids"#);
+        sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
+            .bind(&start)
+            .bind(&end)
+            .bind(first_day)
+            .bind(last_day)
+            .fetch_one(db.pool())
+            .await
+            .map_err(db_err)?
     };
 
     let mut items = Vec::with_capacity(raw_rows.len());
@@ -561,6 +752,9 @@ pub(crate) async fn users(
             completed_plays: r.try_get("CompletedPlays").map_err(db_err)?,
             live_now: 0,
             last_played_at: last_str.as_deref().and_then(parse_db_datetime),
+            bytes_sent: r.try_get("BytesSent").map_err(db_err)?,
+            media_bytes_sent: r.try_get("MediaBytesSent").map_err(db_err)?,
+            request_count: r.try_get("RequestCount").map_err(db_err)?,
         });
     }
 
@@ -574,6 +768,8 @@ pub(crate) async fn user_detail(
     range_days: i64,
 ) -> Result<PlayUserDetailDto, ServiceError> {
     let (start, end, dates) = window_bounds(Utc::now(), range_days);
+    let first_day = dates.first().map_or("", String::as_str).to_owned();
+    let last_day = dates.last().map_or("", String::as_str).to_owned();
     let uid_db = guid_to_db(user_id);
 
     let username: Option<String> =
@@ -602,6 +798,21 @@ pub(crate) async fn user_detail(
         .await
         .map_err(db_err)?;
 
+    let trow = sqlx::query(
+        r#"SELECT
+             COALESCE(SUM("BytesSent"), 0) AS "BytesSent",
+             COALESCE(SUM("MediaBytesSent"), 0) AS "MediaBytesSent",
+             COALESCE(SUM("RequestCount"), 0) AS "RequestCount"
+           FROM "FerrofinUserTrafficDaily"
+           WHERE "UserId" = ?1 AND "Day" >= ?2 AND "Day" <= ?3"#,
+    )
+    .bind(&uid_db)
+    .bind(&first_day)
+    .bind(&last_day)
+    .fetch_one(db.pool())
+    .await
+    .map_err(db_err)?;
+
     let plays: i64 = srow.try_get("Plays").map_err(db_err)?;
     let watched_ms: i64 = srow.try_get("WatchedMs").map_err(db_err)?;
     let last_str: Option<String> = srow.try_get("LastPlayedAt").map_err(db_err)?;
@@ -615,6 +826,9 @@ pub(crate) async fn user_detail(
         completed_plays: srow.try_get("CompletedPlays").map_err(db_err)?,
         live_now: 0,
         last_played_at: last_str.as_deref().and_then(parse_db_datetime),
+        bytes_sent: trow.try_get("BytesSent").map_err(db_err)?,
+        media_bytes_sent: trow.try_get("MediaBytesSent").map_err(db_err)?,
+        request_count: trow.try_get("RequestCount").map_err(db_err)?,
     };
 
     let daily_sql = format!(
@@ -634,7 +848,18 @@ pub(crate) async fn user_detail(
         .fetch_all(db.pool())
         .await
         .map_err(db_err)?;
-    let daily = fill_daily(dates, daily_rows);
+    let daily_traffic: Vec<(String, i64)> = sqlx::query_as(
+        r#"SELECT "Day", "BytesSent"
+           FROM "FerrofinUserTrafficDaily"
+           WHERE "UserId" = ?1 AND "Day" >= ?2 AND "Day" <= ?3"#,
+    )
+    .bind(&uid_db)
+    .bind(&first_day)
+    .bind(&last_day)
+    .fetch_all(db.pool())
+    .await
+    .map_err(db_err)?;
+    let daily = fill_daily_with_traffic(dates, daily_rows, daily_traffic);
 
     let recent_sql = format!(
         r#"SELECT
@@ -1431,5 +1656,90 @@ mod tests {
         let id = stats.item_detail(i1, 7).await.unwrap();
         assert_eq!(id.daily.len(), 7);
         assert_eq!(id.per_user.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn traffic_rollups_surface_heavy_users_even_without_play_events() {
+        let db = test_db().await;
+        let u_heavy = Uuid::from_u128(0x101);
+        let u_light = Uuid::from_u128(0x102);
+        let u_ghost = Uuid::from_u128(0x999);
+        seed_user(&db, u_heavy, "heavy_dl").await;
+        seed_user(&db, u_light, "light_viewer").await;
+
+        let stats = FerrofinPlaybackStats::new(db.clone());
+        let now = Utc::now();
+
+        // Heavy user downloads directly without reporting /Sessions/Playing.
+        stats.record_traffic(TrafficSample {
+            user_id: u_heavy,
+            bytes_sent: 5_000_000_000,
+            media_bytes_sent: 4_800_000_000,
+            request_count: 1,
+            at: now,
+        });
+        stats.record_traffic(TrafficSample {
+            user_id: u_heavy,
+            bytes_sent: 2_000_000_000,
+            media_bytes_sent: 2_000_000_000,
+            request_count: 1,
+            at: now,
+        });
+        // Light user generates small traffic.
+        stats.record_traffic(TrafficSample {
+            user_id: u_light,
+            bytes_sent: 50_000_000,
+            media_bytes_sent: 40_000_000,
+            request_count: 3,
+            at: now,
+        });
+        // Non-existent user must be ignored without breaking the batch.
+        stats.record_traffic(TrafficSample {
+            user_id: u_ghost,
+            bytes_sent: 9_999_999,
+            media_bytes_sent: 9_999_999,
+            request_count: 1,
+            at: now,
+        });
+
+        // Wait for async writer batch to persist.
+        for _ in 0..40 {
+            let ov = stats.overview(1).await.unwrap();
+            if ov.total_bytes_sent >= 7_050_000_000 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        let ov = stats.overview(1).await.unwrap();
+        assert_eq!(ov.total_bytes_sent, 7_050_000_000);
+        assert_eq!(ov.media_bytes_sent, 6_840_000_000);
+        assert_eq!(ov.top_traffic_users.len(), 2);
+        assert_eq!(ov.top_traffic_users[0].user_id, u_heavy);
+        assert_eq!(ov.top_traffic_users[0].bytes_sent, 7_000_000_000);
+
+        // Users sorted by BytesDesc must surface traffic-only user first.
+        let page = stats
+            .users(PlayStatsQuery {
+                range_days: 7,
+                sort: "BytesDesc".to_owned(),
+                page: 1,
+                page_size: 50,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.total, 2);
+        assert_eq!(page.items[0].user_id, u_heavy);
+        assert_eq!(page.items[0].plays, 0);
+        assert_eq!(page.items[0].bytes_sent, 7_000_000_000);
+        assert_eq!(page.items[0].media_bytes_sent, 6_800_000_000);
+        assert_eq!(page.items[0].request_count, 2);
+
+        // User detail includes daily bytes_sent for today.
+        let detail = stats.user_detail(u_heavy, 7).await.unwrap();
+        assert_eq!(detail.summary.bytes_sent, 7_000_000_000);
+        assert_eq!(detail.daily.len(), 7);
+        assert_eq!(detail.daily.last().unwrap().bytes_sent, 7_000_000_000);
     }
 }

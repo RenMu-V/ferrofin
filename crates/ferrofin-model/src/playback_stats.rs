@@ -29,6 +29,32 @@ pub struct PlaybackOverviewDto {
     pub top_items: Vec<TopItemDto>,
     /// Top users by play count (at most 5).
     pub top_users: Vec<TopUserDto>,
+    /// Total outbound response bytes served to authenticated users in the window.
+    #[serde(default)]
+    pub total_bytes_sent: i64,
+    /// Outbound bytes served from media streaming / download endpoints in the window.
+    #[serde(default)]
+    pub media_bytes_sent: i64,
+    /// Top users by outbound traffic bytes (at most 5).
+    #[serde(default)]
+    pub top_traffic_users: Vec<TopTrafficUserDto>,
+}
+
+/// One top-traffic user entry inside [`PlaybackOverviewDto`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct TopTrafficUserDto {
+    /// User identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: Uuid,
+    /// Username.
+    pub name: String,
+    /// Total outbound bytes sent to this user in the window.
+    pub bytes_sent: i64,
+    /// Outbound bytes sent from media streaming / download routes.
+    pub media_bytes_sent: i64,
+    /// Number of responses carrying outbound bytes in the window.
+    pub request_count: i64,
 }
 
 /// One top-watched item entry inside [`PlaybackOverviewDto`].
@@ -124,6 +150,15 @@ pub struct PlayUserRowDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>, format = "date-time")]
     pub last_played_at: Option<DateTime<Utc>>,
+    /// Total outbound bytes served to this user in the window.
+    #[serde(default)]
+    pub bytes_sent: i64,
+    /// Outbound bytes served from media streaming / download routes.
+    #[serde(default)]
+    pub media_bytes_sent: i64,
+    /// Number of responses carrying outbound bytes for this user in the window.
+    #[serde(default)]
+    pub request_count: i64,
 }
 
 /// Paginated user playback statistics response.
@@ -146,6 +181,9 @@ pub struct PlayDailyDto {
     pub plays: i64,
     /// Total watched milliseconds for plays starting on that day.
     pub watched_ms: i64,
+    /// Total outbound bytes served on that day (user detail only; `0` for items).
+    #[serde(default)]
+    pub bytes_sent: i64,
 }
 
 /// One recent play entry inside [`PlayUserDetailDto`].

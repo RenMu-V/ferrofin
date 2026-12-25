@@ -89,6 +89,13 @@ pub fn create_router(state: AppState) -> Router {
 
     let outer_state = state.clone();
     let api = api
+        // Runs inside `auth_context_layer` so `AuthorizationInfo` is already
+        // resolved on every request; wraps authenticated user response bodies
+        // to record exact outbound traffic bytes.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::traffic::traffic_accounting_layer,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth_context_layer,

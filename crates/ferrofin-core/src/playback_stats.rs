@@ -25,6 +25,7 @@ use ferrofin_model::playback_stats::{
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::playback_stats::{
     DEFAULT_QUEUE_DEPTH, PlayProgress, PlayStart, PlayStatsQuery, PlayStop, PlaybackStats,
+    TrafficSample,
 };
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -124,6 +125,13 @@ impl PlaybackStats for FerrofinPlaybackStats {
     async fn on_stop(&self, ev: PlayStop) -> Result<(), ServiceError> {
         self.enqueue(Event::Stop(ev));
         Ok(())
+    }
+
+    fn record_traffic(&self, ev: TrafficSample) {
+        if ev.bytes_sent <= 0 || ev.user_id.is_nil() {
+            return;
+        }
+        self.enqueue(Event::Traffic(ev));
     }
 
     async fn overview(&self, range_days: i64) -> Result<PlaybackOverviewDto, ServiceError> {
