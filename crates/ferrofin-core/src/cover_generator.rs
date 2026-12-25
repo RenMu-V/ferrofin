@@ -353,31 +353,15 @@ impl FerrofinCoverGenerator {
         let img_types = artwork_image_types();
 
         let typed_count = self
-            .items
-            .get_count(&InternalItemsQuery {
-                parent_id: plan.library_id,
-                recursive: true,
-                include_item_types: typed_kinds.clone(),
-                image_types: img_types.clone(),
-                exclude_item_ids: vec![plan.library_id],
-                ..InternalItemsQuery::default()
-            })
+            .count_eligible_items(plan.library_id, typed_kinds.clone(), &img_types)
             .await?;
-        let typed_count = usize::try_from(typed_count.max(0)).unwrap_or(0);
 
         let include_untyped = typed_count < plan.target_count.saturating_mul(4);
         let pool_count = if include_untyped {
             let any_count = self
-                .items
-                .get_count(&InternalItemsQuery {
-                    parent_id: plan.library_id,
-                    recursive: true,
-                    image_types: img_types.clone(),
-                    exclude_item_ids: vec![plan.library_id],
-                    ..InternalItemsQuery::default()
-                })
+                .count_eligible_items(plan.library_id, Vec::new(), &img_types)
                 .await?;
-            typed_count.max(usize::try_from(any_count.max(0)).unwrap_or(0))
+            typed_count.max(any_count)
         } else {
             typed_count
         };
@@ -452,6 +436,28 @@ impl FerrofinCoverGenerator {
 
         let effective_pool = pool_count.max(staged_ids.len());
         Ok((staged_ids, effective_pool))
+    }
+
+    async fn count_eligible_items(
+        &self,
+        library_id: Uuid,
+        include_item_types: Vec<BaseItemKind>,
+        image_types: &[ImageType],
+    ) -> Result<usize, ServiceError> {
+        let page = self
+            .items
+            .get_items(&InternalItemsQuery {
+                parent_id: library_id,
+                recursive: true,
+                include_item_types,
+                image_types: image_types.to_vec(),
+                exclude_item_ids: vec![library_id],
+                limit: Some(0),
+                enable_total_record_count: true,
+                ..InternalItemsQuery::default()
+            })
+            .await?;
+        Ok(usize::try_from(page.total_record_count.max(0)).unwrap_or(0))
     }
 
     #[allow(clippy::too_many_arguments)]
