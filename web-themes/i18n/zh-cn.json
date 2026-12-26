@@ -44,7 +44,7 @@
     "FerrofinThemePresetDarkSubtitle": "深色大底 / 经典夜色界面",
     "FerrofinThemePresetActive": "{0} · 当前已启用",
     "FerrofinWebAccessTitle": "客户端访问控制",
-    "FerrofinWebAccessModeDisabled": "名单已停用",
+    "FerrofinWebAccessModeDisabled": "仅统计（不拦截）",
     "FerrofinWebAccessModeBlacklist": "黑名单模式",
     "FerrofinWebAccessModeWhitelist": "白名单模式",
     "FerrofinWebAccessWebAllowed": "允许普通用户网页登录",

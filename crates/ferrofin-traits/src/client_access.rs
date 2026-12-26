@@ -218,13 +218,10 @@ pub fn allows(settings: &ClientAccessSettings, profile: &ClientProfile) -> bool 
             .blacklist
             .iter()
             .any(|rule| matches_rule(rule, profile)),
-        ClientAccessMode::Whitelist => {
-            (settings.allow_unknown && profile.app == "Unknown" && profile.raw_client.is_empty())
-                || settings
-                    .whitelist
-                    .iter()
-                    .any(|rule| matches_rule(rule, profile))
-        }
+        ClientAccessMode::Whitelist => settings
+            .whitelist
+            .iter()
+            .any(|rule| matches_rule(rule, profile)),
     }
 }
 
@@ -302,7 +299,7 @@ mod tests {
         ));
         assert!(!allows(&settings, &ClientProfile::default()));
         settings.allow_unknown = true;
-        assert!(allows(&settings, &ClientProfile::default()));
+        assert!(!allows(&settings, &ClientProfile::default()));
         settings.mode = ClientAccessMode::Blacklist;
         settings.blacklist.push(ClientAccessRule {
             kind: ClientRuleKind::Keyword,

@@ -93,7 +93,8 @@ pub struct ClientAccessSettings {
     pub mode: ClientAccessMode,
     /// Whether browser clients may sign in and use authenticated routes.
     pub allow_web_login: bool,
-    /// Whether unidentified clients are permitted in whitelist mode.
+    /// Deprecated compatibility flag; ignored in whitelist evaluation.
+    #[serde(default)]
     pub allow_unknown: bool,
     /// Rules evaluated in blacklist mode.
     pub blacklist: Vec<ClientAccessRule>,

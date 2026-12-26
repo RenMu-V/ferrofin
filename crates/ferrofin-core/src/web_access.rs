@@ -106,6 +106,7 @@ impl WebAccessPolicy for FerrofinWebAccessPolicy {
         &self,
         mut settings: ClientAccessSettings,
     ) -> Result<ClientAccessSettings, ServiceError> {
+        settings.allow_unknown = false;
         for rules in [&mut settings.blacklist, &mut settings.whitelist] {
             if rules.len() > 100 {
                 return Err(ServiceError::invalid_input("每个名单最多可设置 100 条规则"));
@@ -125,6 +126,11 @@ impl WebAccessPolicy for FerrofinWebAccessPolicy {
                     }
                 }
             }
+        }
+        if settings.mode == ClientAccessMode::Whitelist && settings.whitelist.is_empty() {
+            return Err(ServiceError::invalid_input(
+                "白名单模式至少需要添加 1 条规则；若仅观察客户端分布请切换为「仅统计（不拦截）」",
+            ));
         }
         let _update = self.updates.lock().await;
         self.persist(settings).await
@@ -185,5 +191,37 @@ mod tests {
                 ..saved
             }
         );
+    }
+
+    #[tokio::test]
+    async fn rejects_empty_whitelist_and_clears_allow_unknown() {
+        let db = Database::connect_in_memory().await.unwrap();
+        db.run_migrations().await.unwrap();
+        let policy = FerrofinWebAccessPolicy::load(db).await.unwrap();
+
+        let err = policy
+            .set_client_settings(ClientAccessSettings {
+                mode: ClientAccessMode::Whitelist,
+                allow_unknown: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ServiceError::InvalidInput(_)));
+
+        let saved = policy
+            .set_client_settings(ClientAccessSettings {
+                mode: ClientAccessMode::Whitelist,
+                allow_unknown: true,
+                whitelist: vec![ClientAccessRule {
+                    kind: ClientRuleKind::App,
+                    value: "Infuse".to_owned(),
+                }],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(!saved.allow_unknown);
+        assert!(!policy.allows_client("", "", ""));
     }
 }

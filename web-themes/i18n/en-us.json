@@ -13,7 +13,7 @@
     "FerrofinThemePresetDarkSubtitle": "Dark canvas / Classic night interface",
     "FerrofinThemePresetActive": "{0} · Active",
     "FerrofinWebAccessTitle": "Client Access Control",
-    "FerrofinWebAccessModeDisabled": "List disabled",
+    "FerrofinWebAccessModeDisabled": "Observe only",
     "FerrofinWebAccessModeBlacklist": "Blacklist mode",
     "FerrofinWebAccessModeWhitelist": "Whitelist mode",
     "FerrofinWebAccessWebAllowed": "Web login allowed for regular users",

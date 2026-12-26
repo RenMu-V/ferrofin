@@ -203,13 +203,12 @@
                                 <div class="fpsToolbar">
                                     <label><span data-i18n="accessModeLabel">访问模式</span>
                                         <select class="fpsSelect fpsAccessMode">
-                                            <option value="disabled" data-i18n="modeDisabled">停用名单</option>
+                                            <option value="disabled" data-i18n="modeDisabled">仅统计（不拦截）</option>
                                             <option value="blacklist" data-i18n="modeBlacklist">黑名单 · 拦截匹配客户端</option>
                                             <option value="whitelist" data-i18n="modeWhitelist">白名单 · 仅允许匹配客户端</option>
                                         </select>
                                     </label>
                                     <label><input type="checkbox" class="fpsAllowWeb"> <span data-i18n="allowWebLabel">允许普通用户登录网页端</span></label>
-                                    <label class="fpsAllowUnknownLabel"><input type="checkbox" class="fpsAllowUnknown"> <span data-i18n="allowUnknownLabel">白名单模式允许未知客户端</span></label>
                                 </div>
                                 <form class="fpsToolbar fpsClientRuleForm">
                                     <select class="fpsSelect fpsRuleList" aria-label="添加到名单" data-i18n-aria="ariaRuleList">
@@ -794,11 +793,11 @@
                         clientAccessTitle: '客户端访问控制',
                         clientAccessDesc: '管理员账号和 API 密钥始终放行。规则依据客户端申报的信息判断。',
                         accessModeLabel: '访问模式',
-                        modeDisabled: '停用名单',
+                        modeDisabled: '仅统计（不拦截）',
                         modeBlacklist: '黑名单 · 拦截匹配客户端',
                         modeWhitelist: '白名单 · 仅允许匹配客户端',
                         allowWebLabel: '允许普通用户登录网页端',
-                        allowUnknownLabel: '白名单模式允许未知客户端',
+                        whitelistEmptyErr: '白名单模式至少需要添加 1 条规则；若仅观察客户端请切换为「仅统计（不拦截）」',
                         ariaRuleList: '添加到名单',
                         ariaRuleKind: '规则类型',
                         ariaRuleValue: '规则值',
@@ -1013,11 +1012,11 @@
                         clientAccessTitle: 'Client Access Control',
                         clientAccessDesc: 'Administrator accounts and API keys are always allowed. Rules match the headers reported by clients.',
                         accessModeLabel: 'Access Mode',
-                        modeDisabled: 'List Disabled',
+                        modeDisabled: 'Observe Only · No Blocking',
                         modeBlacklist: 'Blacklist · Block matching clients',
                         modeWhitelist: 'Whitelist · Allow only matching clients',
                         allowWebLabel: 'Allow regular users to sign in on the web client',
-                        allowUnknownLabel: 'Allow unknown clients in whitelist mode',
+                        whitelistEmptyErr: 'Whitelist mode requires at least 1 rule; use "Observe Only" if you do not want to block clients.',
                         ariaRuleList: 'Target list',
                         ariaRuleKind: 'Rule type',
                         ariaRuleValue: 'Rule value',
@@ -1756,7 +1755,6 @@
                         clientState.access = settings;
                         page.querySelector('.fpsAccessMode').value = settings.Mode;
                         page.querySelector('.fpsAllowWeb').checked = settings.AllowWebLogin;
-                        page.querySelector('.fpsAllowUnknown').checked = settings.AllowUnknown;
                         accessFields.disabled = false;
                         accessStatus.textContent = '';
                         renderRules();
@@ -1891,9 +1889,14 @@
                 });
                 page.querySelector('.fpsSaveAccess').addEventListener('click', function () {
                     var settings = clientState.access;
-                    settings.Mode = page.querySelector('.fpsAccessMode').value;
+                    var mode = page.querySelector('.fpsAccessMode').value;
+                    if (mode === 'whitelist' && (!settings.Whitelist || settings.Whitelist.length === 0)) {
+                        accessStatus.textContent = t('whitelistEmptyErr');
+                        return;
+                    }
+                    settings.Mode = mode;
                     settings.AllowWebLogin = page.querySelector('.fpsAllowWeb').checked;
-                    settings.AllowUnknown = page.querySelector('.fpsAllowUnknown').checked;
+                    settings.AllowUnknown = false;
                     accessFields.disabled = true;
                     accessStatus.textContent = t('saving');
                     ApiClient.fetch({
