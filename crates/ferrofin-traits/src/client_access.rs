@@ -1047,7 +1047,13 @@ mod tests {
     #[test]
     fn identifies_app_aliases_independently_of_device() {
         for (client, device, agent, app, platform) in [
-            ("InFuSe-Direct", "AppleTV", "", "Infuse", ClientPlatform::Tvos),
+            (
+                "InFuSe-Direct",
+                "AppleTV",
+                "",
+                "Infuse",
+                ClientPlatform::Tvos,
+            ),
             (
                 "Infuse-Library",
                 "iPad",
