@@ -1979,13 +1979,18 @@ async fn hls1_segments_require_auth_but_legacy_segments_stay_open() {
         );
     }
 
-    let legacy = format!("/Videos/{ITEM_ID}/hls/main/3.ts");
-    let resp = router.oneshot(authed("GET", &legacy)).await.unwrap();
-    assert_ne!(
-        resp.status(),
-        StatusCode::UNAUTHORIZED,
-        "legacy hls segments are anonymous upstream — gating them breaks parity"
-    );
+    for legacy in [
+        format!("/Videos/{ITEM_ID}/hls/main/3.ts"),
+        format!("/Audio/{ITEM_ID}/hls/seg1/stream.mp3"),
+        format!("/Audio/{ITEM_ID}/hls/seg1/stream.aac"),
+    ] {
+        let resp = router.clone().oneshot(authed("GET", &legacy)).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "legacy hls segment {legacy} must require authentication"
+        );
+    }
 }
 
 #[tokio::test]
@@ -2626,9 +2631,8 @@ async fn a_static_stream_reads_the_source_of_its_play_sessions_running_job() {
     }
 }
 
-/// A Blu-ray or DVD folder is never served as a file: a `static=true` video
-/// request for one goes to ffmpeg, so it needs a caller too. Its `HEAD` starts
-/// nothing and stays anonymous; audio has no such exception.
+/// A Blu-ray or DVD folder is never served as a file: both `GET` and `HEAD`
+/// require authentication on `/Videos/{id}/stream` (including `static=true`).
 #[tokio::test]
 async fn a_static_request_for_a_disc_folder_needs_a_caller_to_transcode() {
     let disc = || {
@@ -2650,8 +2654,8 @@ async fn a_static_request_for_a_disc_folder_needs_a_caller_to_transcode() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert!(rec.last.lock().unwrap().is_none());
     let response = app.oneshot(anonymous("HEAD", &path)).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(rec.last.lock().unwrap().as_ref().unwrap().is_head_request);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(rec.last.lock().unwrap().is_none());
 
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("output.ts");
@@ -2662,9 +2666,45 @@ async fn a_static_request_for_a_disc_folder_needs_a_caller_to_transcode() {
         Arc::new(ok_auth()),
         disc(),
     );
+    let response = app.clone().oneshot(authed("HEAD", &path)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(rec.last.lock().unwrap().as_ref().unwrap().is_head_request);
     let response = app.oneshot(authed("GET", &path)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert!(!rec.last.lock().unwrap().as_ref().unwrap().is_head_request);
+}
+
+/// Direct-play (`static=true`) video and audio stream routes must reject
+/// unauthenticated callers for both `GET` and `HEAD`.
+#[tokio::test]
+async fn static_video_and_audio_streams_reject_anonymous_requests() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("movie.mp4");
+    std::fs::write(&file, b"secret media bytes").unwrap();
+    let sources = vec![ferrofin_model::dto::MediaSourceInfo {
+        path: Some(file.to_string_lossy().into_owned()),
+        ..ferrofin_model::dto::MediaSourceInfo::default()
+    }];
+    let app = router_with_sources(
+        ok_hls("/unused", Arc::new(Recorded::default())),
+        Arc::new(DenyAuth),
+        sources,
+    );
+    for path in [
+        format!("/Videos/{ITEM_ID}/stream?static=true"),
+        format!("/Videos/{ITEM_ID}/stream.mp4?static=true"),
+        format!("/Audio/{ITEM_ID}/stream?static=true"),
+        format!("/Audio/{ITEM_ID}/stream.mp3?static=true"),
+    ] {
+        for method in ["GET", "HEAD"] {
+            let response = app.clone().oneshot(anonymous(method, &path)).await.unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path} must require auth"
+            );
+        }
+    }
 }
 
 #[tokio::test]

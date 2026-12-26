@@ -205,5 +205,5 @@ async fn client_rules_apply_to_existing_tokens_and_exempt_both_admin_credentials
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }

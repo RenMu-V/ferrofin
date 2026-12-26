@@ -50,7 +50,9 @@ use ferrofin_traits::options::{DeleteOptions, DtoOptions, InternalItemsQuery};
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::stubs::LiveTvChannelQuery;
 
-use crate::auth::{RequireAdmin, RequireLiveTvAccess, RequireLiveTvManagement};
+use crate::auth::{
+    RequireAdmin, RequireAuthOrLoopback, RequireLiveTvAccess, RequireLiveTvManagement,
+};
 use crate::error::ApiError;
 use crate::extract::{
     DotnetGuid, JsonBody, ProblemDetails, Query, RequiredRouteString, RouteParameter,
@@ -1404,6 +1406,7 @@ impl RouteParameter for RecordingId {
 /// recording readable without a token.
 async fn get_live_recording_stream(
     State(state): State<AppState>,
+    _auth: RequireAuthOrLoopback,
     RequiredRouteString(recording_id, _): RequiredRouteString<RecordingId>,
 ) -> Result<Response, ApiError> {
     let Some(live_tv) = state.live_tv.as_ref() else {
@@ -1570,6 +1573,7 @@ pub(crate) fn progressive_response(
 /// route, a `404`.
 async fn get_live_stream_file(
     State(state): State<AppState>,
+    _auth: RequireAuthOrLoopback,
     Path((stream_id, segment)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let container = stream_route_container(&segment)
@@ -2819,6 +2823,7 @@ mod tests {
         // "no such recording" — never 501, whatever is wired.
         let rec = get_live_recording_stream(
             State(state.clone()),
+            RequireAuthOrLoopback(None),
             RequiredRouteString(Uuid::nil().to_string(), std::marker::PhantomData),
         )
         .await

@@ -1006,6 +1006,7 @@ impl RouteParameter for LegacySegmentId {
 /// binder's 400 for a blank `{itemId}` or `{playlistId}`.
 async fn get_hls_video_segment_legacy(
     State(state): State<AppState>,
+    RequireAuth(_auth): RequireAuth,
     Path((item_id, playlist_id, segment_id)): Path<(String, String, String)>,
     request: Request,
 ) -> Result<Response, ApiError> {
@@ -1061,6 +1062,7 @@ async fn get_hls_playlist_legacy(
 /// `<segmentId>.<aac|mp3>` of the transcode cache, `404` when it does not exist.
 async fn get_hls_audio_segment_legacy(
     State(state): State<AppState>,
+    RequireAuth(_auth): RequireAuth,
     _item_id: RequiredRouteString<LegacyItemId>,
     RequiredRouteString(segment_id, _): RequiredRouteString<LegacySegmentId>,
     request: Request,
