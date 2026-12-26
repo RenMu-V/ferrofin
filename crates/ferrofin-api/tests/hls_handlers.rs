@@ -2249,10 +2249,10 @@ async fn stream_routes_refuse_a_value_failing_its_pattern(
     assert!(rec.last.lock().unwrap().is_none(), "{uri} reached the seam");
 }
 
-/// The stream actions are anonymous upstream, and an anonymous request with a
-/// value outside the pattern gets the same `400`.
+/// Unauthenticated stream requests are rejected with `401` before query
+/// pattern validation runs.
 #[tokio::test]
-async fn an_anonymous_stream_request_gets_the_pattern_400() {
+async fn an_anonymous_stream_request_is_rejected_before_pattern_validation() {
     let rec = Arc::new(Recorded::default());
     let app = router_no_static_with_auth(ok_hls("/unused", Arc::clone(&rec)), Arc::new(DenyAuth));
     let request = Request::builder()
@@ -2260,8 +2260,7 @@ async fn an_anonymous_stream_request_gets_the_pattern_400() {
         .body(Body::empty())
         .unwrap();
     let response = app.oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(body_string(response).await.contains(r#""container":["#));
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     assert!(rec.last.lock().unwrap().is_none());
 }
 
@@ -2290,7 +2289,7 @@ async fn the_subtitle_codec_list_binds_in_any_key_case() {
 }
 
 #[tokio::test]
-async fn ordinary_static_and_progressive_head_allow_anonymous_requests() {
+async fn ordinary_static_and_progressive_head_require_authentication() {
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("missing.mp4");
     let rec = Arc::new(Recorded::default());
@@ -2304,16 +2303,8 @@ async fn ordinary_static_and_progressive_head_allow_anonymous_requests() {
         .body(Body::empty())
         .unwrap();
     let response = app.clone().oneshot(request).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(
-        rec.last
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .playback_permissions
-            .is_none()
-    );
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(rec.last.lock().unwrap().is_none());
     let request = axum::http::Request::builder()
         .method("HEAD")
         .uri(format!("/Audio/{ITEM_ID}/stream?static=true"))
@@ -2322,8 +2313,8 @@ async fn ordinary_static_and_progressive_head_allow_anonymous_requests() {
     let response = app.clone().oneshot(request).await.unwrap();
     assert_eq!(
         response.status(),
-        StatusCode::NOT_FOUND,
-        "anonymous static requests reach source resolution"
+        StatusCode::UNAUTHORIZED,
+        "anonymous static HEAD requests must be rejected"
     );
     let request = axum::http::Request::builder()
         .uri(format!("/Audio/{ITEM_ID}/stream?static=true"))
@@ -2332,8 +2323,8 @@ async fn ordinary_static_and_progressive_head_allow_anonymous_requests() {
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(
         response.status(),
-        StatusCode::NOT_FOUND,
-        "an anonymous static read is not refused"
+        StatusCode::UNAUTHORIZED,
+        "anonymous static GET requests must be rejected"
     );
 }
 
