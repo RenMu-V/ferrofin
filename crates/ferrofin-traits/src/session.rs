@@ -236,13 +236,14 @@ pub trait SessionManager: Send + Sync {
     /// Reports that playback stopped for an item.
     async fn on_playback_stopped(&self, info: &PlaybackStopInfo) -> Result<(), ServiceError>;
 
-    /// Reports that a session has ended.
+    /// Reports that a session has ended, which closes its WebSockets.
     async fn report_session_ended(&self, session_id: &str) -> Result<(), ServiceError>;
 
     /// Ends a session whose last WebSocket closed (C#
     /// `SessionManager.CloseIfNeededAsync`): the live stream it was playing is
     /// released first, which [`report_session_ended`](Self::report_session_ended)
-    /// (a logout) does not do. The default only ends the session.
+    /// (a logout) does not do. A session with a socket again by then is kept.
+    /// The default only ends the session.
     async fn close_if_needed(&self, session_id: &str) -> Result<(), ServiceError> {
         self.report_session_ended(session_id).await
     }
@@ -354,6 +355,8 @@ pub trait SessionManager: Send + Sync {
 
     /// Adds an additional (guest) user to a session. Request handlers must
     /// authorize session control and attachment before calling this operation.
+    /// A user that does not exist is refused with
+    /// [`ServiceError::InvalidInput`], as is the session's primary user.
     async fn add_additional_user(
         &self,
         session_id: &str,

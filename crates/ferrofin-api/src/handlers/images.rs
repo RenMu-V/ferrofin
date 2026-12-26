@@ -1047,15 +1047,18 @@ struct PositionalImageQuery {
 
 /// `GET /Items/{itemId}/Images` — the item's image infos.
 ///
-/// Port of `ImageController.GetItemImageInfos`, projecting each stored image row
-/// into an [`ImageInfo`] DTO. Multi-image types carry a per-type index (mirroring
-/// C#'s `AllowsMultipleImages` grouping); single-image types carry `None`. A
-/// missing item is a `404`.
+/// Port of `ImageController.GetItemImageInfos`: brings the item's images up to
+/// date first (`UpdateImagesAsync`, not forced, through
+/// [`ProviderManager::update_outdated_images`](ferrofin_traits::providers::ProviderManager::update_outdated_images)),
+/// then projects each image row it read into an [`ImageInfo`] DTO. Multi-image
+/// types carry a per-type index (mirroring C#'s `AllowsMultipleImages`
+/// grouping); single-image types carry `None`. A missing item is a `404`.
 #[utoipa::path(
     get,
     path = "/Items/{itemId}/Images",
     params(("itemId" = String, Path, description = "The item id")),
     responses(
+        (status = 400, description = "A nil item id"),
         (status = 200, description = "Item images returned"),
         (status = 404, description = "Item not found"),
     ),
@@ -1066,12 +1069,27 @@ async fn get_item_image_infos(
     RequireAuth(auth): RequireAuth,
     Path(DotnetGuid(item_id)): Path<DotnetGuid>,
 ) -> Result<axum::Json<Vec<ImageInfo>>, ApiError> {
+    super::user_library::reject_nil_item_id(item_id)?;
     let item = state
         .library
         .get_item_by_id_for_user(item_id, auth.user.as_deref())
         .await?
         .ok_or_else(|| ApiError::NotFound(format!("item {item_id}")))?;
-    let images = state.library.get_item_images(item_id).await?;
+    let mut images = state.library.get_item_images(item_id).await?;
+    // `UpdateImagesAsync` (not forced) first, unless there is nothing to list.
+    // The list keeps the rows read before it, each as measured, so a row whose
+    // file is gone is listed this once.
+    if !images.is_empty() && state.providers.update_outdated_images(item_id).await? {
+        let mut updated = state.library.get_item_images(item_id).await?;
+        for image in &mut images {
+            if let Some(at) = updated
+                .iter()
+                .position(|row| row.image_type == image.image_type && row.path == image.path)
+            {
+                *image = updated.remove(at);
+            }
+        }
+    }
     let mut hidden = Vec::new();
     if is_live_tv_item(&item) {
         for image in &images {
@@ -1643,7 +1661,13 @@ async fn delete_user_image_by_index_legacy(
     delete_user_image(state, auth, Query(query)).await
 }
 
-/// Decodes and stores the upload via [`ProviderManager::save_image`].
+/// Decodes the upload body (Jellyfin base64 or raw image bytes) and stores it
+/// via [`ProviderManager::save_image`].
+///
+/// The save runs on a task of its own, as upstream's `CancellationToken.None`
+/// finishes it for a client that hangs up (the file must not go without its
+/// row), and its failure is a throw, answered as `ExceptionMiddleware` answers
+/// it.
 async fn save_item_image(
     state: &AppState,
     item_id: Uuid,
@@ -1651,20 +1675,30 @@ async fn save_item_image(
     image_index: Option<i32>,
     content_type: Option<&str>,
     body: &[u8],
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let (bytes, mime_type) = decode_item_image(content_type, body)
         .map_err(|message| ApiError::BadRequest(message.to_owned()))?;
-    state
-        .providers
-        .save_image(item_id, &bytes, &mime_type, image_type, image_index)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
+    let bytes = bytes.into_owned();
+    let state = state.clone();
+    let saved = run_detached(async move {
+        state
+            .providers
+            .save_image(item_id, &bytes, &mime_type, image_type, image_index)
+            .await
+    })
+    .await;
+    Ok(match saved {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error.into_exception_response(),
+    })
 }
 
 /// `POST /Items/{itemId}/Images/{imageType}` — upload an item's image.
 ///
-/// Accepts Jellyfin Base64 uploads and raw JPEG, PNG, GIF or WebP files.
-/// The library's `ItemId` can be used to upload its Primary cover.
+/// Port of `ImageController.SetItemImage` with support for both Jellyfin Base64
+/// uploads and raw JPEG, PNG, GIF or WebP files. A nil item id is `400`, a
+/// missing item `404`, an invalid `Content-Type` or body `400`, a Chapter the
+/// save's `400`, and on success the image is saved and the handler returns `204`.
 #[utoipa::path(
     post,
     path = "/Items/{itemId}/Images/{imageType}",
@@ -1674,7 +1708,7 @@ async fn save_item_image(
     ),
     responses(
         (status = 204, description = "Image saved"),
-        (status = 400, description = "Invalid image content type or body"),
+        (status = 400, description = "A nil item id, an incorrect content type, invalid body or a Chapter"),
         (status = 404, description = "Item not found"),
     ),
     tag = "ferrofin"
@@ -1685,8 +1719,9 @@ async fn set_item_image(
     Path((DotnetGuid(item_id), image_type)): Path<(DotnetGuid, String)>,
     headers: axum::http::HeaderMap,
     body: Bytes,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let image_type = parse_image_type(&image_type)?;
+    super::user_library::reject_nil_item_id(item_id)?;
     require_item(&state, item_id, auth.user.as_deref()).await?;
     let content_type = headers
         .get(axum::http::header::CONTENT_TYPE)
@@ -1710,7 +1745,7 @@ async fn set_item_image(
     ),
     responses(
         (status = 204, description = "Image saved"),
-        (status = 400, description = "Invalid image content type or body"),
+        (status = 400, description = "A nil item id, an incorrect content type, invalid body or a Chapter"),
         (status = 404, description = "Item not found"),
     ),
     tag = "ferrofin"
@@ -1721,9 +1756,10 @@ async fn set_item_image_by_index(
     Path((DotnetGuid(item_id), image_type, image_index)): Path<(DotnetGuid, String, String)>,
     headers: axum::http::HeaderMap,
     body: Bytes,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let _image_index: i32 = crate::query::bind_route_number(&image_index, "imageIndex")?;
     let image_type = parse_image_type(&image_type)?;
+    super::user_library::reject_nil_item_id(item_id)?;
     require_item(&state, item_id, auth.user.as_deref()).await?;
     let content_type = headers
         .get(axum::http::header::CONTENT_TYPE)
@@ -1825,12 +1861,17 @@ pub(crate) struct UpdateImageIndexQuery {
 /// `POST /Items/{itemId}/Images/{imageType}/{imageIndex}/Index` — reorder an
 /// item image.
 ///
-/// Port of `ImageController.UpdateItemImageIndex`. A missing item is `404`; an
-/// image type that does not allow multiple images (anything but Backdrop and
-/// Chapter, per C# `AllowsMultipleImages`) is a `400`; otherwise the image at
-/// `imageIndex` is swapped with the one at `newIndex` and the handler returns
-/// `204` (an out-of-range index or a URL row is a faithful no-op, still `204`,
-/// and so is a Live TV item's file outside the internal metadata directory).
+/// Port of `ImageController.UpdateItemImageIndex`. A nil item id is `400`, a
+/// missing item `404`; an image type that does not allow multiple images
+/// (anything but Backdrop and Chapter, per C# `AllowsMultipleImages`) is a
+/// `400`; otherwise the image at `imageIndex` is swapped with the one at
+/// `newIndex` (a Chapter's through its chapters' files) and the handler
+/// returns `204` (an out-of-range index or a URL row is a faithful no-op, still
+/// `204`, and so is a Live TV item's file outside the internal metadata
+/// directory). The swap and the item's save run on a task of their own, as
+/// upstream finishes them for a client that hangs up, and a failure is a
+/// throw, answered as `ExceptionMiddleware` answers it: a file or folder that
+/// is gone a `404`.
 #[utoipa::path(
     post,
     path = "/Items/{itemId}/Images/{imageType}/{imageIndex}/Index",
@@ -1842,8 +1883,8 @@ pub(crate) struct UpdateImageIndexQuery {
     ),
     responses(
         (status = 204, description = "Image index updated"),
-        (status = 400, description = "Image type does not allow reordering"),
-        (status = 404, description = "Item not found"),
+        (status = 400, description = "A nil item id or an image type that does not allow reordering"),
+        (status = 404, description = "Item not found, or an image file that is gone"),
     ),
     tag = "ferrofin"
 )]
@@ -1852,24 +1893,32 @@ async fn update_item_image_index(
     RequireAdmin(auth): RequireAdmin,
     Path((DotnetGuid(item_id), image_type, image_index)): Path<(DotnetGuid, String, String)>,
     Query(query): Query<UpdateImageIndexQuery>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let image_index: i32 = crate::query::bind_route_number(&image_index, "imageIndex")?;
     let image_type = parse_image_type(&image_type)?;
+    super::user_library::reject_nil_item_id(item_id)?;
     require_item(&state, item_id, auth.user.as_deref()).await?;
-    let swapped = state
-        .library
-        .swap_images(item_id, image_type, image_index, query.new_index)
-        .await?;
-    if swapped {
-        state
-            .providers
-            .update_to_repository(
-                item_id,
-                ferrofin_traits::providers::ItemUpdateType::ImageUpdate,
-            )
-            .await?;
-    }
-    Ok(StatusCode::NO_CONTENT)
+    let swapped = run_detached(async move {
+        if state
+            .library
+            .swap_images(item_id, image_type, image_index, query.new_index)
+            .await?
+        {
+            state
+                .providers
+                .update_to_repository(
+                    item_id,
+                    ferrofin_traits::providers::ItemUpdateType::ImageUpdate,
+                )
+                .await?;
+        }
+        Ok::<_, ferrofin_traits::error::ServiceError>(())
+    })
+    .await;
+    Ok(match swapped {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error.into_exception_response(),
+    })
 }
 
 /// Resolves an item, mapping a missing one to a `404`.

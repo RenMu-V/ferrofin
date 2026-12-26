@@ -24,6 +24,7 @@ pub enum ClientPlatform {
 
 impl ClientPlatform {
     /// Stable storage and wire label.
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Pc => "pc",
@@ -36,6 +37,7 @@ impl ClientPlatform {
     }
 
     /// Parses the stored platform label.
+    #[must_use]
     pub fn from_key(value: &str) -> Self {
         match value {
             "pc" => Self::Pc,

@@ -41,7 +41,7 @@ branch moves to the newest one (owner decision 2026-10-25). `oracle.py check` co
 with the latest Jellyfin release tag (release candidates excluded). When the pin is behind or
 the lookup fails, it notes so ("measured against Jellyfin v12.2, the release this branch pins;
 v12.3 is out") and nothing is refused: neither `run.sh` nor a release-gate session
-(`gate.py aa|ab|scan|ramp|soak|endpoints`). Only a pin it cannot read is refused. Each run records
+(`gate.py aa|ab|scan|scan-aa|ramp|soak|endpoints`). Only a pin it cannot read is refused. Each run records
 the oracle, note included, in `run.json`, and its `report.html` names the tag, digest and note;
 a gate session records them in `gate.json` and its verdict JSON, and names them in its report.
 A run that boots Jellyfin also stops unless the pinned image reports the `UPSTREAM_TAG` release
@@ -325,6 +325,16 @@ one `k6-ramp-<rate>.json` per step and `ramp.json` (the ceiling, what ended the 
 every step), and the run's `report.html` gets a "Throughput ramp" section with the step
 table. The decisions live in `ramp.py` and are unit-tested in `test_ramp.py`.
 
+Each step also records the peaks of k6's VUs over the step: `vus`, those running an
+iteration, and `vus_max`, those initialised. The gate's per-run table shows both for the
+step that ended the ramp. k6 counts an arrival-rate iteration dropped when no VU is free to
+start it, and initialises an extra VU, up to `maxVUs`, only after such a drop (k6's source,
+v1.1.0, the version the runs record). So an initialised peak above `screens.js`'s
+`preAllocatedVUs` says the pre-allocated pool ran out, and a peak at `maxVUs` that k6 could
+add no more. k6 samples both gauges once a second, so a burst shorter than that, or a VU
+added in a step's last second, can be missing from a peak: a peak at `preAllocatedVUs` does
+not rule out a pool that ran out.
+
 The release gate compares the candidate with the previous release in one window,
 interleaved, exactly as the latency gate does:
 
@@ -336,10 +346,16 @@ The ceiling is a higher-is-better cell, `ramp/ceiling`, judged by the `[ramp]` r
 [`gate.toml`](gate.toml) (15 % and 5 screens/s) and the same rule: the median of the
 candidate's ceilings is below the previous release's by more than both thresholds, in at
 least two of three pairs. A ramp that ended on the client or has no passing step cannot be
-judged, and an unjudgeable gated cell blocks like a regression. These are starting values,
-to be re-derived after the first two ramps. The ramp pushes the shared host harder than any
-other phase: `run.sh` still refuses to start unless the server and client cores are idle,
-and a run that fails stops the session.
+judged, and an unjudgeable gated cell blocks like a regression. The one exception is a pair
+whose previous release passed a step and then stopped on the client at a rate its candidate
+passed on the way to the cap (`ramp.pair_problems`): the candidate held that rate, and every
+one up to the cap, on the same client cores without dropping an iteration, so the drops were
+not the client's own limit. The pair is judged on the candidate's lower bound, which can only
+find it not worse. That assumes both releases make the client send the same requests per
+screen, which the ramp does not check; the A/B session's shape pass does (image sizes are only
+diagnostics there). The thresholds are starting values, to be re-derived after the first two
+ramps. The ramp pushes the shared host harder than any other phase: `run.sh` still refuses to
+start unless the server and client cores are idle, and a run that fails stops the session.
 
 ## Memory soak
 
@@ -520,7 +536,7 @@ renamed directory. `--out` overrides the whole thing.
 
 | Tab | Runs come from |
 |---|---|
-| Benchmark | `RUNS_DIR` (default `$FERROFIN_GATES_DIR/runs`, else `gates/bench/runs`, where runs went before the output root): every directory with a `run.json`, and the runs inside a `gate.py aa`, `ab`, `ramp`, `soak` or `endpoints` session (a directory with a `gate.json`), listed as `<session>/<run>`. A session `gate.py render` has written a `report.html` for is also listed as `<session>`, opening the gate's own report: the only page a `gate.py scan` session has, since its runs hold `scan.json` and are not listed |
+| Benchmark | `RUNS_DIR` (default `$FERROFIN_GATES_DIR/runs`, else `gates/bench/runs`, where runs went before the output root): every directory with a `run.json`, and the runs inside a `gate.py aa`, `ab`, `ramp`, `soak` or `endpoints` session (a directory with a `gate.json`), listed as `<session>/<run>`. A session `gate.py render` has written a `report.html` for is also listed as `<session>`, opening the gate's own report: the only page a `gate.py scan` or `scan-aa` session has, since its runs hold `scan.json` and are not listed |
 | Adoption | `--adoption-dir DIR` or `FERROFIN_ADOPTION_RUNS`, else both `$FERROFIN_GATES_DIR/work` (standalone runs) and `$FERROFIN_GATES_DIR/runs` (each session's `<session>/adoption`): every directory under them holding a `report.html` (or `DIR` itself) |
 | Parity | `--parity-dir DIR` or `FERROFIN_PARITY_RUNS`, else `$FERROFIN_GATES_DIR/runs`: every directory holding a `report.html` or a `result.json`; a run without the page shows its overview from `result.json` |
 | Verify | `--verify-dir DIR` or `FERROFIN_VERIFY_RUNS`, else `$FERROFIN_GATES_DIR/runs`: every directory holding a `report.html` or a `result.json`; a run without the page is rendered from its `result.json` |
@@ -589,7 +605,7 @@ time, threshold table and blocking rules. `gate.py ab PREVIOUS CANDIDATE` runs F
 only: three adjacent pairs of `run.sh --servers ferrofin --only shape,unloaded,loaded`. It
 judges each cell regressed, within noise or improved against the thresholds in
 [`gate.toml`](gate.toml). `gate.py aa IMAGE` measures the noise floor those thresholds are
-re-derived from. `gate.py scan` and `gate.py ramp` are the same interleaved pairs for the
+re-derived from, and `gate.py scan-aa IMAGE` the scan session's. `gate.py scan` and `gate.py ramp` are the same interleaved pairs for the
 [scan and migration](#scan-and-migration) and [throughput ceiling](#throughput-ceiling-the-saturation-ramp)
 phases; RELEASE.md says which of them block. The three-server runs with both Jellyfins are for publication: they produce
 the root README and `docs/BENCHMARKS.md` tables and never decide a release.
@@ -620,6 +636,13 @@ memory limit after the same idle-core check.
 - **Peak anon**: the largest cgroup `anon` sample (`mem_sample.py`, every 100 ms) inside
   each timed span. For migration, sampling starts once `docker start` returns, so the first
   moments of the boot can be missed.
+- **Where the migration time went**: once the container is gone, each migration's own time
+  (`_sqlx_migrations.execution_time` in the run's copy of the database) and the server log's
+  boot steps (adoption, each snapshot, pools opened, database ready, server ready, in seconds
+  from the container's start) go into `scan.json` as `migrations_s` and `boot_markers`. The
+  session report splits each run's migration wall time into the chain's total, its largest
+  migration and the rest of the boot, so a stall shows as one run far above the others there. A
+  run whose database or log cannot be read keeps its measurement and records `breakdown_error`.
 
 After each measurement the movie, series, episode, album and track counts are recorded in
 `scan.json` and must be at least `media/summary.json`'s, so a server that finds or keeps less
@@ -630,3 +653,9 @@ hold at least 10,000 items. Every cell gates: wall time by the `[scan]` row of
 [`gate.toml`](gate.toml), peak anon by the `[memory]` row, with the A/B verdict rule. The
 session directory holds `report.md`, `report.html`, `verdict.json` and `result.json`; each run directory
 holds `scan.json`, and each measurement's `server.log`, `mem.csv` and data dir.
+
+`gate.py scan-aa IMAGE` (`--runs`, default 6) runs `scan.py` on one image every time: the noise
+table of those four cells, their interleaved halves judged as an A/B would judge them, and the
+per-cell `[cells."…"]` band it suggests for any cell whose runs alone spanned more than its band,
+which `gate.toml` takes only by the owner's reviewed commit. It writes `noise.json` instead of
+`verdict.json`, and blocks nothing.
