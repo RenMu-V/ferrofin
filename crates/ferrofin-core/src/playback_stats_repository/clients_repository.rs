@@ -91,18 +91,29 @@ async fn for_each_observation(
             let raw_client: String = row.try_get("RawClient")?;
             let device: String = row.try_get("Device")?;
             let user_agent: String = row.try_get("UserAgent")?;
-            let profile = match (
-                row.try_get::<Option<String>, _>("Platform")?,
-                row.try_get::<Option<String>, _>("ClientApp")?,
-            ) {
-                (Some(platform), Some(app)) => ClientProfile {
-                    platform: ClientPlatform::from_key(&platform),
-                    app,
-                    raw_client,
-                    device,
-                    user_agent,
-                },
-                _ => classify_client(&raw_client, &device, &user_agent),
+            let reclassified = classify_client(&raw_client, &device, &user_agent);
+            let stored_platform = row
+                .try_get::<Option<String>, _>("Platform")?
+                .map(|platform| ClientPlatform::from_key(&platform));
+            let stored_app = row
+                .try_get::<Option<String>, _>("ClientApp")?
+                .filter(|app| !app.is_empty());
+            let platform = if reclassified.platform != ClientPlatform::Other {
+                reclassified.platform
+            } else {
+                stored_platform.unwrap_or(ClientPlatform::Other)
+            };
+            let app = if !raw_client.is_empty() || !user_agent.is_empty() {
+                reclassified.app
+            } else {
+                stored_app.unwrap_or(reclassified.app)
+            };
+            let profile = ClientProfile {
+                platform,
+                app,
+                raw_client,
+                device,
+                user_agent,
             };
             Ok(Observation {
                 user_id: parse_uuid_or_nil(row.try_get("UserId")?),

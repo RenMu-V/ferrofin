@@ -7,16 +7,24 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ClientPlatform {
-    /// Desktop or laptop computer.
-    Pc,
-    /// Apple phone or tablet.
+    /// Apple iPhone or iPod running iOS.
     Ios,
-    /// Android mobile device.
+    /// Apple iPad running iPadOS.
+    Ipados,
+    /// Apple Mac running macOS.
+    Macos,
+    /// Microsoft Windows desktop or laptop.
+    Windows,
+    /// Linux desktop, handheld, or ChromeOS device.
+    Linux,
+    /// Android phone or tablet (including HarmonyOS Android-compatible clients).
     Android,
-    /// Television or streaming box.
+    /// Television, set-top box, or smart projector.
     Tv,
     /// Browser frontend.
     Web,
+    /// Generic desktop computer when the specific OS cannot be determined.
+    Pc,
     /// Another or unidentified type of device.
     #[default]
     Other,
@@ -27,11 +35,15 @@ impl ClientPlatform {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Pc => "pc",
             Self::Ios => "ios",
+            Self::Ipados => "ipados",
+            Self::Macos => "macos",
+            Self::Windows => "windows",
+            Self::Linux => "linux",
             Self::Android => "android",
             Self::Tv => "tv",
             Self::Web => "web",
+            Self::Pc => "pc",
             Self::Other => "other",
         }
     }
@@ -40,13 +52,35 @@ impl ClientPlatform {
     #[must_use]
     pub fn from_key(value: &str) -> Self {
         match value {
-            "pc" => Self::Pc,
             "ios" => Self::Ios,
+            "ipados" => Self::Ipados,
+            "macos" => Self::Macos,
+            "windows" => Self::Windows,
+            "linux" => Self::Linux,
             "android" => Self::Android,
             "tv" => Self::Tv,
             "web" => Self::Web,
+            "pc" => Self::Pc,
             _ => Self::Other,
         }
+    }
+
+    /// Returns `true` when `value` is a recognized lowercase platform key.
+    #[must_use]
+    pub fn is_valid_key(value: &str) -> bool {
+        matches!(
+            value,
+            "ios"
+                | "ipados"
+                | "macos"
+                | "windows"
+                | "linux"
+                | "android"
+                | "tv"
+                | "web"
+                | "pc"
+                | "other"
+        )
     }
 }
 

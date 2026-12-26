@@ -4,7 +4,9 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use ferrofin_db::Database;
-use ferrofin_model::client_access::{ClientAccessMode, ClientAccessSettings, ClientRuleKind};
+use ferrofin_model::client_access::{
+    ClientAccessMode, ClientAccessSettings, ClientPlatform, ClientRuleKind,
+};
 use ferrofin_traits::client_access::{allows, classify_client};
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::web_access::{ALLOW_WEB_LOGIN_META_KEY, WebAccessPolicy};
@@ -118,10 +120,7 @@ impl WebAccessPolicy for FerrofinWebAccessPolicy {
                 }
                 if rule.kind == ClientRuleKind::Platform {
                     rule.value.make_ascii_lowercase();
-                    if !matches!(
-                        rule.value.as_str(),
-                        "pc" | "ios" | "android" | "tv" | "web" | "other"
-                    ) {
+                    if !ClientPlatform::is_valid_key(&rule.value) {
                         return Err(ServiceError::invalid_input("未知客户端平台"));
                     }
                 }

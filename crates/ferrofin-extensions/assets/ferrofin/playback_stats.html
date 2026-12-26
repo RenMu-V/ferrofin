@@ -1179,7 +1179,7 @@
                         emptyClients: '所选时段内暂无客户端活动',
                         loadClientsErr: '无法读取客户端分布，请刷新重试',
                         placeholderApp: '如 Infuse',
-                        placeholderPlatform: '如 tv',
+                        placeholderPlatform: '如 android / ios / ipados / macos',
                         placeholderKeyword: '如 aria2',
                         selectValidPlatform: '请选择列表中的平台',
                         saving: '正在保存…',
@@ -1204,11 +1204,15 @@
                         dailyTip: '{0}：{1} 次 · {2}',
                         dailyTipTraffic: ' · 流量 {0}',
                         userDetailPlayRow: '{0} · {1} · {2} 次播放 · {3}',
-                        platPc: 'PC',
-                        platIos: 'iOS / iPadOS',
                         platAndroid: 'Android',
+                        platIos: 'iOS',
+                        platIpados: 'iPadOS',
+                        platMacos: 'macOS',
+                        platWindows: 'Windows',
+                        platLinux: 'Linux',
                         platTv: 'TV',
                         platWeb: '网页',
+                        platPc: 'PC（全部桌面）',
                         platOther: '其他 / 未知',
                         accessAllowed: '允许',
                         accessBlocked: '限制',
@@ -1468,7 +1472,7 @@
                         emptyClients: 'No client activity in the selected window',
                         loadClientsErr: 'Unable to load client breakdown. Please refresh.',
                         placeholderApp: 'e.g. Infuse',
-                        placeholderPlatform: 'e.g. tv',
+                        placeholderPlatform: 'e.g. android / ios / ipados / macos',
                         placeholderKeyword: 'e.g. aria2',
                         selectValidPlatform: 'Please select a platform from the list',
                         saving: 'Saving…',
@@ -1493,11 +1497,15 @@
                         dailyTip: '{0}: {1} plays · {2}',
                         dailyTipTraffic: ' · Traffic {0}',
                         userDetailPlayRow: '{0} · {1} · {2} plays · {3}',
-                        platPc: 'PC',
-                        platIos: 'iOS / iPadOS',
                         platAndroid: 'Android',
+                        platIos: 'iOS',
+                        platIpados: 'iPadOS',
+                        platMacos: 'macOS',
+                        platWindows: 'Windows',
+                        platLinux: 'Linux',
                         platTv: 'TV',
                         platWeb: 'Web',
+                        platPc: 'PC (All Desktop)',
                         platOther: 'Other / Unknown',
                         accessAllowed: 'Allowed',
                         accessBlocked: 'Blocked',
@@ -2026,12 +2034,18 @@
                     });
                 }
 
-                var platformKeyMap = { pc: 'platPc', ios: 'platIos', android: 'platAndroid', tv: 'platTv', web: 'platWeb', other: 'platOther' };
+                var platformKeyMap = {
+                    android: 'platAndroid', ios: 'platIos', ipados: 'platIpados',
+                    macos: 'platMacos', windows: 'platWindows', linux: 'platLinux',
+                    tv: 'platTv', web: 'platWeb', pc: 'platPc', other: 'platOther'
+                };
                 var accessKeyMap = { allowed: 'accessAllowed', blocked: 'accessBlocked', mixed: 'accessMixed' };
                 var ruleKeyMap = { app: 'ruleTagApp', platform: 'ruleTagPlatform', keyword: 'ruleTagKeyword' };
-                var commonApps = ['Yamby', 'Hills', 'Infuse', 'VidHub', 'SenPlayer', 'Fileball', 'Forward',
-                    'AfuseKt', 'Swiftfin', 'Findroid', 'Jellyfin Web', 'Jellyfin Android',
-                    'Jellyfin Android TV', 'Jellyfin iOS', 'Jellyfin Media Player', 'Kodi', 'Emby', 'Unknown'];
+                var commonApps = ['Yamby', 'Hills', 'CapyPlayer', 'FloePlayer', 'Infuse', 'VidHub', 'SenPlayer',
+                    'Fileball', 'Forward', 'AfuseKt', 'Swiftfin', 'Findroid', 'Streamyfin', 'Fladder',
+                    'Symfonium', 'Feishin', 'Tsukimi', 'Finamp', 'IINA', 'PotPlayer', 'VLC',
+                    'Jellyfin Web', 'Jellyfin Android', 'Jellyfin Android TV', 'Jellyfin iOS',
+                    'Jellyfin Media Player', 'Kodi', 'Emby', 'Unknown'];
                 var clientState = state.clients;
                 var accessStatus = page.querySelector('.fpsAccessStatus');
                 var accessFields = page.querySelector('.fpsClientSettings');
