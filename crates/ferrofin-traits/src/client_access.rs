@@ -55,7 +55,11 @@ const KNOWN_APPS: &[(&str, &str, ClientPlatform)] = &[
         "Jellyfin Android TV",
         ClientPlatform::Tv,
     ),
-    ("jellyfin android", "Jellyfin Android", ClientPlatform::Android),
+    (
+        "jellyfin android",
+        "Jellyfin Android",
+        ClientPlatform::Android,
+    ),
     ("jellyfin ios", "Jellyfin iOS", ClientPlatform::Ios),
     ("jellyfin mobile (ios)", "Jellyfin iOS", ClientPlatform::Ios),
     ("jellyfin mobile", "Jellyfin Mobile", ClientPlatform::Other),
@@ -119,7 +123,11 @@ const KNOWN_APPS: &[(&str, &str, ClientPlatform)] = &[
     ("potplayer", "PotPlayer", ClientPlatform::Windows),
     ("dandanplay", "Dandanplay", ClientPlatform::Other),
     ("nplayer", "nPlayer", ClientPlatform::Other),
-    ("nova video player", "Nova Video Player", ClientPlatform::Android),
+    (
+        "nova video player",
+        "Nova Video Player",
+        ClientPlatform::Android,
+    ),
     ("kodi", "Kodi", ClientPlatform::Other),
     ("finamp", "Finamp", ClientPlatform::Other),
     ("vlc", "VLC", ClientPlatform::Other),
@@ -813,10 +821,7 @@ fn is_android_model_token(b: &[u8], from_device: bool) -> bool {
         return true;
     }
     // Sharp AQUOS: SH-51E, SH-M25, SHG12
-    if (b.len() == 6
-        && b.starts_with(b"SH-")
-        && is_digits(&b[3..5])
-        && b[5].is_ascii_uppercase())
+    if (b.len() == 6 && b.starts_with(b"SH-") && is_digits(&b[3..5]) && b[5].is_ascii_uppercase())
         || (b.len() == 6 && b.starts_with(b"SH-M") && is_digits(&b[4..6]))
         || (b.len() == 5 && b.starts_with(b"SHG") && is_digits(&b[3..5]))
     {
@@ -1061,10 +1066,20 @@ mod tests {
     fn reverse_infers_platforms_from_device_models_and_hostnames() {
         for (client, device, agent, platform) in [
             // Android OEM hardware model codes without any Android UA header.
-            ("CapyPlayer", "RMX5010", "CapyPlayer/1.2.1", ClientPlatform::Android),
+            (
+                "CapyPlayer",
+                "RMX5010",
+                "CapyPlayer/1.2.1",
+                ClientPlatform::Android,
+            ),
             ("Hills", "SM-S9280", "Hills/2.0", ClientPlatform::Android),
             ("Hills", "SM-X910", "", ClientPlatform::Android),
-            ("CapyPlayer", "23127PN0CC", "CapyPlayer/1.2.1", ClientPlatform::Android),
+            (
+                "CapyPlayer",
+                "23127PN0CC",
+                "CapyPlayer/1.2.1",
+                ClientPlatform::Android,
+            ),
             ("CapyPlayer", "2407FRK8EC", "", ClientPlatform::Android),
             ("CapyPlayer", "2211133C", "", ClientPlatform::Android),
             ("CapyPlayer", "M2102K1C", "", ClientPlatform::Android),
@@ -1088,9 +1103,19 @@ mod tests {
             ("CapyPlayer", "A065", "", ClientPlatform::Android),
             ("CapyPlayer", "酥酥的RMX5010", "", ClientPlatform::Android),
             ("CapyPlayer", "小米14 Pro", "", ClientPlatform::Android),
-            ("SomePlayer", "Unknown", "okhttp/4.12.0", ClientPlatform::Android),
+            (
+                "SomePlayer",
+                "Unknown",
+                "okhttp/4.12.0",
+                ClientPlatform::Android,
+            ),
             // Apple iOS / iPadOS / macOS / Apple TV.
-            ("CapyPlayer", "iPhone17,1", "CapyPlayer/1.2.1", ClientPlatform::Ios),
+            (
+                "CapyPlayer",
+                "iPhone17,1",
+                "CapyPlayer/1.2.1",
+                ClientPlatform::Ios,
+            ),
             ("CapyPlayer", "张三的iPhone", "", ClientPlatform::Ios),
             ("CapyPlayer", "iPad16,3", "", ClientPlatform::Ipados),
             (
@@ -1104,15 +1129,30 @@ mod tests {
             ("Infuse", "张三的Mac", "", ClientPlatform::Macos),
             ("Infuse", "AppleTV14,1", "", ClientPlatform::Tv),
             // Windows laptops/hostnames must not be misclassified as Android.
-            ("FloePlayer", "DESKTOP-8K2P9Q1", "FloePlayer/1.0", ClientPlatform::Windows),
+            (
+                "FloePlayer",
+                "DESKTOP-8K2P9Q1",
+                "FloePlayer/1.0",
+                ClientPlatform::Windows,
+            ),
             ("FloePlayer", "LAPTOP-AB12CD3", "", ClientPlatform::Windows),
             ("FloePlayer", "MateBook X Pro", "", ClientPlatform::Windows),
-            ("FloePlayer", "RedmiBook Pro 16", "", ClientPlatform::Windows),
+            (
+                "FloePlayer",
+                "RedmiBook Pro 16",
+                "",
+                ClientPlatform::Windows,
+            ),
             ("FloePlayer", "VivoBook 15", "", ClientPlatform::Windows),
             ("FloePlayer", "Galaxy Book4", "", ClientPlatform::Windows),
             // Linux & TV boxes.
             ("Kodi", "SteamDeck", "", ClientPlatform::Linux),
-            ("Kodi", "CoreELEC", "Kodi/21.0 (X11; Linux aarch64)", ClientPlatform::Tv),
+            (
+                "Kodi",
+                "CoreELEC",
+                "Kodi/21.0 (X11; Linux aarch64)",
+                ClientPlatform::Tv,
+            ),
             ("Kodi", "AFTMM", "", ClientPlatform::Tv),
             ("Kodi", "XR-65A95L", "", ClientPlatform::Tv),
             ("Kodi", "MDZ-22-AB", "", ClientPlatform::Tv),
@@ -1138,11 +1178,23 @@ mod tests {
             }],
             ..Default::default()
         };
-        assert!(allows(&settings, &classify_client("FloePlayer", "DESKTOP-8K2P9Q1", "")));
-        assert!(allows(&settings, &classify_client("Infuse", "Mac15,10", "")));
+        assert!(allows(
+            &settings,
+            &classify_client("FloePlayer", "DESKTOP-8K2P9Q1", "")
+        ));
+        assert!(allows(
+            &settings,
+            &classify_client("Infuse", "Mac15,10", "")
+        ));
         assert!(allows(&settings, &classify_client("Kodi", "SteamDeck", "")));
-        assert!(!allows(&settings, &classify_client("CapyPlayer", "RMX5010", "")));
-        assert!(!allows(&settings, &classify_client("Infuse", "iPad16,3", "")));
+        assert!(!allows(
+            &settings,
+            &classify_client("CapyPlayer", "RMX5010", "")
+        ));
+        assert!(!allows(
+            &settings,
+            &classify_client("Infuse", "iPad16,3", "")
+        ));
     }
 
     #[test]
