@@ -46,6 +46,7 @@ fn bounded(value: &str) -> String {
 
 /// Classifies the application and device independently from reported attributes.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn classify_client(client: &str, device: &str, user_agent: &str) -> ClientProfile {
     let raw_client = bounded(client);
     let device = bounded(device);

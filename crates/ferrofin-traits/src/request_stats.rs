@@ -117,7 +117,6 @@ pub fn classify_request(
     // 1. Images & artwork (`/{Scope}/{id}/Images/{Type}...`).
     if let Some(img_pos) = segs.iter().position(|s| s.eq_ignore_ascii_case("images")) {
         let scope = match s0.as_str() {
-            "items" => "Items",
             "users" => "Users",
             "artists" => "Artists",
             "genres" | "musicgenres" => "Genres",
@@ -153,23 +152,19 @@ pub fn classify_request(
             });
         }
         let sub = s2.as_deref().unwrap_or("");
-        let last = segs
+        let ext = segs
             .last()
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default();
+            .and_then(|s| s.rsplit_once('.'))
+            .map(|(_, ext)| ext.to_ascii_lowercase());
         let endpoint = if segs.iter().any(|s| s.eq_ignore_ascii_case("subtitles")) {
             format!("{method_upper} /Videos/{{id}}/Subtitles")
         } else if sub == "additionalparts" {
             format!("{method_upper} /Videos/{{id}}/AdditionalParts")
         } else if sub.starts_with("stream") {
             format!("{method_upper} /Videos/{{id}}/stream")
-        } else if last.ends_with(".m3u8") {
+        } else if ext.as_deref() == Some("m3u8") {
             format!("{method_upper} /Videos/{{id}}/hls.m3u8")
-        } else if sub.starts_with("hls")
-            || last.ends_with(".ts")
-            || last.ends_with(".m4s")
-            || last.ends_with(".mp4")
-        {
+        } else if sub.starts_with("hls") || matches!(ext.as_deref(), Some("ts" | "m4s" | "mp4")) {
             format!("{method_upper} /Videos/{{id}}/hls-segment")
         } else {
             format!("{method_upper} /Videos/{{id}}/stream")
@@ -214,11 +209,10 @@ pub fn classify_request(
     if s0 == "sessions" {
         if s1.as_deref() == Some("playing") {
             let endpoint = match s2.as_deref() {
-                None => format!("{method_upper} /Sessions/Playing"),
                 Some("progress") => format!("{method_upper} /Sessions/Playing/Progress"),
                 Some("stopped") => format!("{method_upper} /Sessions/Playing/Stopped"),
                 Some("ping") => format!("{method_upper} /Sessions/Playing/Ping"),
-                Some(_) => format!("{method_upper} /Sessions/Playing"),
+                None | Some(_) => format!("{method_upper} /Sessions/Playing"),
             };
             return Some(ClassifiedRequest {
                 category: RequestCategory::Playback,
@@ -523,6 +517,7 @@ pub fn classify_request(
     })
 }
 
+#[allow(clippy::too_many_lines)]
 fn classify_items_subpath(
     method_upper: &str,
     rest: &[&str],

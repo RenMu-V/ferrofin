@@ -4,7 +4,7 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use ferrofin_db::Database;
-use ferrofin_model::client_access::{ClientAccessSettings, ClientRuleKind};
+use ferrofin_model::client_access::{ClientAccessMode, ClientAccessSettings, ClientRuleKind};
 use ferrofin_traits::client_access::{allows, classify_client};
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::web_access::{ALLOW_WEB_LOGIN_META_KEY, WebAccessPolicy};
@@ -91,12 +91,12 @@ impl WebAccessPolicy for FerrofinWebAccessPolicy {
             .read()
             .expect("client access settings lock")
             .mode
-            != Default::default()
+            != ClientAccessMode::default()
     }
 
     fn allows_client(&self, client: &str, device: &str, agent: &str) -> bool {
         let settings = self.settings.read().expect("client access settings lock");
-        if settings.allow_web_login && settings.mode == Default::default() {
+        if settings.allow_web_login && settings.mode == ClientAccessMode::default() {
             return true;
         }
         allows(&settings, &classify_client(client, device, agent))

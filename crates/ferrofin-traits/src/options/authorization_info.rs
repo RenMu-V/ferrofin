@@ -67,6 +67,7 @@ pub struct AuthorizationInfo {
 
 impl AuthorizationInfo {
     /// Classifies the reported app, device and HTTP user agent.
+    #[must_use]
     pub fn client_profile(&self) -> crate::client_access::ClientProfile {
         crate::client_access::classify_client(
             self.client.as_deref().unwrap_or(""),

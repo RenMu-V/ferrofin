@@ -6,7 +6,7 @@
 //! SenPlayer, etc.) and administrator accounts continue to work normally.
 
 use async_trait::async_trait;
-use ferrofin_model::client_access::ClientAccessSettings;
+use ferrofin_model::client_access::{ClientAccessMode, ClientAccessSettings};
 
 use crate::client_access::{allows, classify_client};
 use crate::error::ServiceError;
@@ -54,7 +54,7 @@ pub trait WebAccessPolicy: Send + Sync {
 
     /// Whether the selected mode requires signed-in traffic on media endpoints.
     fn client_rules_enabled(&self) -> bool {
-        self.client_settings().mode != Default::default()
+        self.client_settings().mode != ClientAccessMode::default()
     }
 
     /// Evaluates the current rules for a regular user.
@@ -63,7 +63,7 @@ pub trait WebAccessPolicy: Send + Sync {
         if !settings.allow_web_login && is_web_client(client) {
             return false;
         }
-        if settings.allow_web_login && settings.mode == Default::default() {
+        if settings.allow_web_login && settings.mode == ClientAccessMode::default() {
             return true;
         }
         allows(&settings, &classify_client(client, device, user_agent))
