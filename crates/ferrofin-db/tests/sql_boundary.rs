@@ -146,6 +146,8 @@ const BOUND_LIMITS: &[(&str, usize)] = &[
     ("crates/ferrofin-core/src/item_persistence_service.rs", 6),
     // Next Up's series keys.
     ("crates/ferrofin-core/src/next_up_service.rs", 1),
+    // Admin playback stats top-N queries.
+    ("crates/ferrofin-core/src/playback_stats_repository.rs", 4),
     // The similar-items scores.
     ("crates/ferrofin-core/src/similar_items_repository.rs", 1),
     // The trickplay list.

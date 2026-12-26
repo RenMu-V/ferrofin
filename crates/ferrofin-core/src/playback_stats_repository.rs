@@ -90,6 +90,7 @@ pub(crate) async fn sweep_stale_at(db: &Database, now: DateTime<Utc>) -> Result<
     Ok(res.rows_affected())
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) async fn apply_batch(db: &Database, batch: &[Event]) -> Result<(), sqlx::Error> {
     let mut tx = db.writer().begin().await?;
     let mut traffic_rollups = HashMap::<(Uuid, String), TrafficRollup>::new();
@@ -821,7 +822,7 @@ pub(crate) async fn users(
             .await
             .map_err(db_err)?
     } else {
-        let count_sql = format!(r#"{cte} SELECT COUNT(*) FROM active_uids"#);
+        let count_sql = format!("{cte} SELECT COUNT(*) FROM active_uids");
         sqlx::query_scalar(sqlx::AssertSqlSafe(count_sql))
             .bind(&start)
             .bind(&end)

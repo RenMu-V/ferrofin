@@ -759,7 +759,7 @@ async fn client_access_applies_before_session_creation_and_exempts_admin() {
         .get_sessions(Uuid::nil(), None, None, None, true)
         .await
         .unwrap();
-    assert!(sessions.is_empty());
+    assert!(sessions.is_empty(), "{sessions:?}");
 
     set_permission(&db, &user.id, PermissionKind::IsAdministrator, true)
         .await

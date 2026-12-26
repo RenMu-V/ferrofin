@@ -321,7 +321,7 @@ impl QuickConnect for FerrofinQuickConnect {
                 .current_requests
                 .lock()
                 .map_err(|_| ServiceError::backend("quick connect state poisoned"))?;
-            let pending = &mut requests
+            let pending = requests
                 .get_mut(code)
                 .ok_or_else(|| ServiceError::not_found("unable to find request"))?;
             if pending.result.authenticated {

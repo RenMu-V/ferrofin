@@ -247,11 +247,13 @@ pub(crate) async fn detail(
         }
         let allowed = allows(settings, profile);
         group.add(&profile.app, &observation, allowed);
-        let user = users.entry(observation.user_id).or_insert(ClientUserDto {
-            user_id: observation.user_id,
-            name: observation.username,
-            metrics: ClientMetricsDto::default(),
-        });
+        let user = users
+            .entry(observation.user_id)
+            .or_insert_with(|| ClientUserDto {
+                user_id: observation.user_id,
+                name: observation.username,
+                metrics: ClientMetricsDto::default(),
+            });
         accumulate(&mut user.metrics, &observation.metrics);
         variants.insert(observation.profile);
     })
