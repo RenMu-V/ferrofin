@@ -1179,7 +1179,7 @@
                         emptyClients: '所选时段内暂无客户端活动',
                         loadClientsErr: '无法读取客户端分布，请刷新重试',
                         placeholderApp: '如 Infuse',
-                        placeholderPlatform: '如 android / ios / ipados / macos',
+                        placeholderPlatform: '如 android / ios / ipados / tvos / androidtv',
                         placeholderKeyword: '如 aria2',
                         selectValidPlatform: '请选择列表中的平台',
                         saving: '正在保存…',
@@ -1210,7 +1210,9 @@
                         platMacos: 'macOS',
                         platWindows: 'Windows',
                         platLinux: 'Linux',
-                        platTv: 'TV',
+                        platTvos: 'Apple TV',
+                        platAndroidtv: 'Android TV',
+                        platTv: 'TV（其他/全部）',
                         platWeb: '网页',
                         platPc: 'PC（全部桌面）',
                         platOther: '其他 / 未知',
@@ -1472,7 +1474,7 @@
                         emptyClients: 'No client activity in the selected window',
                         loadClientsErr: 'Unable to load client breakdown. Please refresh.',
                         placeholderApp: 'e.g. Infuse',
-                        placeholderPlatform: 'e.g. android / ios / ipados / macos',
+                        placeholderPlatform: 'e.g. android / ios / ipados / tvos / androidtv',
                         placeholderKeyword: 'e.g. aria2',
                         selectValidPlatform: 'Please select a platform from the list',
                         saving: 'Saving…',
@@ -1503,7 +1505,9 @@
                         platMacos: 'macOS',
                         platWindows: 'Windows',
                         platLinux: 'Linux',
-                        platTv: 'TV',
+                        platTvos: 'Apple TV',
+                        platAndroidtv: 'Android TV',
+                        platTv: 'TV (Other / All)',
                         platWeb: 'Web',
                         platPc: 'PC (All Desktop)',
                         platOther: 'Other / Unknown',
@@ -2037,7 +2041,8 @@
                 var platformKeyMap = {
                     android: 'platAndroid', ios: 'platIos', ipados: 'platIpados',
                     macos: 'platMacos', windows: 'platWindows', linux: 'platLinux',
-                    tv: 'platTv', web: 'platWeb', pc: 'platPc', other: 'platOther'
+                    tvos: 'platTvos', androidtv: 'platAndroidtv', tv: 'platTv',
+                    web: 'platWeb', pc: 'platPc', other: 'platOther'
                 };
                 var accessKeyMap = { allowed: 'accessAllowed', blocked: 'accessBlocked', mixed: 'accessMixed' };
                 var ruleKeyMap = { app: 'ruleTagApp', platform: 'ruleTagPlatform', keyword: 'ruleTagKeyword' };

@@ -1888,7 +1888,7 @@ mod tests {
         assert_eq!(distribution.apps[0].active_users, 1);
         assert_eq!(distribution.apps[0].metrics.bytes_sent, 7_000_000_000);
         assert_eq!(distribution.apps[0].metrics.plays, 0);
-        assert_eq!(distribution.platforms[1].name, "tv");
+        assert_eq!(distribution.platforms[1].name, "tvos");
         let client = stats.client_detail("INFUSE", 1, &settings).await.unwrap();
         assert_eq!(client.users[0].user_id, u_light);
         assert_eq!(client.variants[0].device, "Apple TV");

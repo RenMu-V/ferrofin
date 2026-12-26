@@ -19,7 +19,11 @@ pub enum ClientPlatform {
     Linux,
     /// Android phone or tablet (including HarmonyOS Android-compatible clients).
     Android,
-    /// Television, set-top box, or smart projector.
+    /// Apple TV running tvOS.
+    Tvos,
+    /// Android TV / Google TV / Fire TV streaming box or television.
+    Androidtv,
+    /// Other smart TV or set-top box (webOS, Tizen, Roku, CoreELEC, etc.).
     Tv,
     /// Browser frontend.
     Web,
@@ -41,6 +45,8 @@ impl ClientPlatform {
             Self::Windows => "windows",
             Self::Linux => "linux",
             Self::Android => "android",
+            Self::Tvos => "tvos",
+            Self::Androidtv => "androidtv",
             Self::Tv => "tv",
             Self::Web => "web",
             Self::Pc => "pc",
@@ -58,6 +64,8 @@ impl ClientPlatform {
             "windows" => Self::Windows,
             "linux" => Self::Linux,
             "android" => Self::Android,
+            "tvos" => Self::Tvos,
+            "androidtv" => Self::Androidtv,
             "tv" => Self::Tv,
             "web" => Self::Web,
             "pc" => Self::Pc,
@@ -76,6 +84,8 @@ impl ClientPlatform {
                 | "windows"
                 | "linux"
                 | "android"
+                | "tvos"
+                | "androidtv"
                 | "tv"
                 | "web"
                 | "pc"

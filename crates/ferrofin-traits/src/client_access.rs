@@ -48,12 +48,12 @@ const KNOWN_APPS: &[(&str, &str, ClientPlatform)] = &[
     (
         "jellyfin android tv",
         "Jellyfin Android TV",
-        ClientPlatform::Tv,
+        ClientPlatform::Androidtv,
     ),
     (
         "jellyfin androidtv",
         "Jellyfin Android TV",
-        ClientPlatform::Tv,
+        ClientPlatform::Androidtv,
     ),
     (
         "jellyfin android",
@@ -80,8 +80,16 @@ const KNOWN_APPS: &[(&str, &str, ClientPlatform)] = &[
     ("jellyfin vue", "Jellyfin Vue", ClientPlatform::Web),
     ("emby web", "Emby Web", ClientPlatform::Web),
     ("emby theater", "Emby Theater", ClientPlatform::Pc),
-    ("emby for android tv", "Emby Android TV", ClientPlatform::Tv),
-    ("emby android tv", "Emby Android TV", ClientPlatform::Tv),
+    (
+        "emby for android tv",
+        "Emby Android TV",
+        ClientPlatform::Androidtv,
+    ),
+    (
+        "emby android tv",
+        "Emby Android TV",
+        ClientPlatform::Androidtv,
+    ),
     ("emby for android", "Emby Android", ClientPlatform::Android),
     ("emby android", "Emby Android", ClientPlatform::Android),
     ("emby for ios", "Emby iOS", ClientPlatform::Ios),
@@ -90,16 +98,16 @@ const KNOWN_APPS: &[(&str, &str, ClientPlatform)] = &[
     ("emby macos", "Emby macOS", ClientPlatform::Macos),
     ("emby for windows", "Emby Windows", ClientPlatform::Windows),
     ("emby windows", "Emby Windows", ClientPlatform::Windows),
-    ("emby for apple tv", "Emby Apple TV", ClientPlatform::Tv),
-    ("emby appletv", "Emby Apple TV", ClientPlatform::Tv),
+    ("emby for apple tv", "Emby Apple TV", ClientPlatform::Tvos),
+    ("emby appletv", "Emby Apple TV", ClientPlatform::Tvos),
     ("emby", "Emby", ClientPlatform::Other),
-    ("yambytv", "Yamby", ClientPlatform::Tv),
-    ("yamby tv", "Yamby", ClientPlatform::Tv),
+    ("yambytv", "Yamby", ClientPlatform::Androidtv),
+    ("yamby tv", "Yamby", ClientPlatform::Androidtv),
     ("yamby", "Yamby", ClientPlatform::Android),
-    ("hillstv", "Hills", ClientPlatform::Tv),
-    ("hills tv", "Hills", ClientPlatform::Tv),
+    ("hillstv", "Hills", ClientPlatform::Androidtv),
+    ("hills tv", "Hills", ClientPlatform::Androidtv),
     ("hills", "Hills", ClientPlatform::Other),
-    ("capyplayer tv", "CapyPlayer", ClientPlatform::Tv),
+    ("capyplayer tv", "CapyPlayer", ClientPlatform::Androidtv),
     ("capyplayer", "CapyPlayer", ClientPlatform::Other),
     ("floeplayer", "FloePlayer", ClientPlatform::Other),
     ("infuse", "Infuse", ClientPlatform::Other),
@@ -108,14 +116,14 @@ const KNOWN_APPS: &[(&str, &str, ClientPlatform)] = &[
     ("fileball", "Fileball", ClientPlatform::Ios),
     ("forward", "Forward", ClientPlatform::Ios),
     ("swiftfin", "Swiftfin", ClientPlatform::Ios),
-    ("afusekt tv", "AfuseKt", ClientPlatform::Tv),
+    ("afusekt tv", "AfuseKt", ClientPlatform::Androidtv),
     ("afusekt", "AfuseKt", ClientPlatform::Android),
     ("findroid", "Findroid", ClientPlatform::Android),
     ("streamyfin", "Streamyfin", ClientPlatform::Other),
     ("fladder", "Fladder", ClientPlatform::Other),
-    ("moonfin", "Moonfin", ClientPlatform::Tv),
-    ("wholphin", "Wholphin", ClientPlatform::Tv),
-    ("dune", "Dune", ClientPlatform::Tv),
+    ("moonfin", "Moonfin", ClientPlatform::Androidtv),
+    ("wholphin", "Wholphin", ClientPlatform::Androidtv),
+    ("dune", "Dune", ClientPlatform::Androidtv),
     ("symfonium", "Symfonium", ClientPlatform::Android),
     ("feishin", "Feishin", ClientPlatform::Pc),
     ("tsukimi", "Tsukimi", ClientPlatform::Pc),
@@ -202,10 +210,9 @@ fn two_digits(bytes: &[u8]) -> Option<u8> {
     }
 }
 
-const TV_MARKERS: &[&str] = &[
-    "apple tv",
-    "appletv",
-    "tvos",
+const TVOS_MARKERS: &[&str] = &["apple tv", "appletv", "tvos"];
+
+const ANDROID_TV_MARKERS: &[&str] = &[
     "android tv",
     "androidtv",
     "google tv",
@@ -220,18 +227,10 @@ const TV_MARKERS: &[&str] = &[
     "bravia",
     "fire tv",
     "firetv",
-    "webos",
-    "tizen",
-    "vidaa",
-    "roku",
     "hills tv",
     "yamby tv",
     "capyplayer tv",
     "afusekt tv",
-    "vidhub tv",
-    "coreelec",
-    "libreelec",
-    "osmc",
     "zidoo",
     "ugoos",
     "homatics",
@@ -250,6 +249,17 @@ const TV_MARKERS: &[&str] = &[
     "hisense tv",
     "tcl tv",
     "skyworth",
+];
+
+const OTHER_TV_MARKERS: &[&str] = &[
+    "webos",
+    "tizen",
+    "vidaa",
+    "roku",
+    "vidhub tv",
+    "coreelec",
+    "libreelec",
+    "osmc",
     "huawei vision",
     "honor vision",
     "智慧屏",
@@ -460,7 +470,7 @@ const ANDROID_BRAND_MARKERS: &[&str] = &[
     "小新平板",
 ];
 
-fn is_tv_model_token(b: &[u8]) -> bool {
+fn is_android_tv_model_token(b: &[u8]) -> bool {
     if matches!(
         b,
         b"Z9X"
@@ -481,7 +491,6 @@ fn is_tv_model_token(b: &[u8]) -> bool {
             | b"MIBOX4"
             | b"MIBOXS"
             | b"CCWGTV"
-            | b"ROKU"
     ) {
         return true;
     }
@@ -508,6 +517,13 @@ fn is_tv_model_token(b: &[u8]) -> bool {
         {
             return true;
         }
+    }
+    false
+}
+
+fn is_other_tv_model_token(b: &[u8]) -> bool {
+    if b == b"ROKU" {
+        return true;
     }
     // LG Smart TV: OLED65C3, QNED80
     if let Some(rest) = b.strip_prefix(b"OLED")
@@ -861,13 +877,23 @@ fn detect_platform(
     if is_web_client(claim) || default_platform == ClientPlatform::Web || browser {
         return ClientPlatform::Web;
     }
+    if default_platform == ClientPlatform::Tvos || has(TVOS_MARKERS) {
+        return ClientPlatform::Tvos;
+    }
+    if default_platform == ClientPlatform::Androidtv
+        || has(ANDROID_TV_MARKERS)
+        || any_ascii_token(device_key, is_android_tv_model_token)
+        || any_ascii_token(agent, is_android_tv_model_token)
+    {
+        return ClientPlatform::Androidtv;
+    }
     if default_platform == ClientPlatform::Tv
         || claim.ends_with(" tv")
         || claim.ends_with("-tv")
         || claim.ends_with("_tv")
-        || has(TV_MARKERS)
-        || any_ascii_token(device_key, is_tv_model_token)
-        || any_ascii_token(agent, is_tv_model_token)
+        || has(OTHER_TV_MARKERS)
+        || any_ascii_token(device_key, is_other_tv_model_token)
+        || any_ascii_token(agent, is_other_tv_model_token)
     {
         return ClientPlatform::Tv;
     }
@@ -974,6 +1000,11 @@ fn matches_rule(rule: &ClientAccessRule, profile: &ClientProfile) -> bool {
                         | ClientPlatform::Macos
                         | ClientPlatform::Linux
                 )
+            } else if value.eq_ignore_ascii_case("tv") {
+                matches!(
+                    profile.platform,
+                    ClientPlatform::Tv | ClientPlatform::Tvos | ClientPlatform::Androidtv
+                )
             } else {
                 profile.platform.as_str().eq_ignore_ascii_case(value)
             }
@@ -1016,7 +1047,7 @@ mod tests {
     #[test]
     fn identifies_app_aliases_independently_of_device() {
         for (client, device, agent, app, platform) in [
-            ("InFuSe-Direct", "AppleTV", "", "Infuse", ClientPlatform::Tv),
+            ("InFuSe-Direct", "AppleTV", "", "Infuse", ClientPlatform::Tvos),
             (
                 "Infuse-Library",
                 "iPad",
@@ -1032,7 +1063,13 @@ mod tests {
                 "Yamby",
                 ClientPlatform::Android,
             ),
-            ("Hills TV", "Chromecast", "", "Hills", ClientPlatform::Tv),
+            (
+                "Hills TV",
+                "Chromecast",
+                "",
+                "Hills",
+                ClientPlatform::Androidtv,
+            ),
             (
                 "SomePlayer",
                 "iPhone",
@@ -1127,7 +1164,7 @@ mod tests {
             ("Infuse", "Mac15,10", "", ClientPlatform::Macos),
             ("Infuse", "张三的MacBook Pro", "", ClientPlatform::Macos),
             ("Infuse", "张三的Mac", "", ClientPlatform::Macos),
-            ("Infuse", "AppleTV14,1", "", ClientPlatform::Tv),
+            ("Infuse", "AppleTV14,1", "", ClientPlatform::Tvos),
             // Windows laptops/hostnames must not be misclassified as Android.
             (
                 "FloePlayer",
@@ -1153,9 +1190,10 @@ mod tests {
                 "Kodi/21.0 (X11; Linux aarch64)",
                 ClientPlatform::Tv,
             ),
-            ("Kodi", "AFTMM", "", ClientPlatform::Tv),
-            ("Kodi", "XR-65A95L", "", ClientPlatform::Tv),
-            ("Kodi", "MDZ-22-AB", "", ClientPlatform::Tv),
+            ("Kodi", "AFTMM", "", ClientPlatform::Androidtv),
+            ("Kodi", "XR-65A95L", "", ClientPlatform::Androidtv),
+            ("Kodi", "MDZ-22-AB", "", ClientPlatform::Androidtv),
+            ("Kodi", "OLED65C3", "", ClientPlatform::Tv),
             // Guard against false positives on generic words / version strings.
             ("MyApp", "emacs-host", "MyApp/v2024", ClientPlatform::Other),
             ("MyApp", "machine-01", "MyApp/1.0", ClientPlatform::Other),
@@ -1194,6 +1232,28 @@ mod tests {
         assert!(!allows(
             &settings,
             &classify_client("Infuse", "iPad16,3", "")
+        ));
+
+        let tv_settings = ClientAccessSettings {
+            mode: ClientAccessMode::Whitelist,
+            whitelist: vec![ClientAccessRule {
+                kind: ClientRuleKind::Platform,
+                value: "tv".to_owned(),
+            }],
+            ..Default::default()
+        };
+        assert!(allows(
+            &tv_settings,
+            &classify_client("Infuse", "AppleTV14,1", "")
+        ));
+        assert!(allows(&tv_settings, &classify_client("Kodi", "AFTMM", "")));
+        assert!(allows(
+            &tv_settings,
+            &classify_client("Kodi", "OLED65C3", "")
+        ));
+        assert!(!allows(
+            &tv_settings,
+            &classify_client("CapyPlayer", "RMX5010", "")
         ));
     }
 
