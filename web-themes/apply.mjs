@@ -203,7 +203,7 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
         serverDrawer = replaceOrFail(
             serverDrawer,
             `            <Collapse in={isPlaybackSectionOpen} timeout='auto' unmountOnExit>\n                <List component='div' disablePadding>\n                    <ListItemLink to='/dashboard/playback/transcoding' sx={{ pl: 4 }}>`,
-            `            <Collapse in={isPlaybackSectionOpen} timeout='auto' unmountOnExit>\n                <List component='div' disablePadding>\n                    <ListItemLink to={PLAYBACK_STATS_PATH} sx={{ pl: 4 }}>\n                        <ListItemText inset primary='播放统计' />\n                    </ListItemLink>\n                    <ListItemLink to='/dashboard/playback/transcoding' sx={{ pl: 4 }}>`,
+            `            <Collapse in={isPlaybackSectionOpen} timeout='auto' unmountOnExit>\n                <List component='div' disablePadding>\n                    <ListItemLink to={PLAYBACK_STATS_PATH} sx={{ pl: 4 }}>\n                        <ListItemText inset primary={globalize.translate('FerrofinPlaybackStats')} />\n                    </ListItemLink>\n                    <ListItemLink to='/dashboard/playback/transcoding' sx={{ pl: 4 }}>`,
             serverDrawerRel
         );
         write(serverDrawerRel, serverDrawer);
@@ -305,7 +305,7 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
         card = replaceOrFail(
             card,
             '                <MenuItem onClick={showImageEditor}>',
-            `                <MenuItem onClick={showCoverGenerator}>\n                    <ListItemIcon>\n                        <AutoAwesomeIcon />\n                    </ListItemIcon>\n                    <ListItemText>动态生成封面</ListItemText>\n                </MenuItem>\n                <MenuItem onClick={showImageEditor}>`,
+            `                <MenuItem onClick={showCoverGenerator}>\n                    <ListItemIcon>\n                        <AutoAwesomeIcon />\n                    </ListItemIcon>\n                    <ListItemText>{globalize.translate('FerrofinCoverGenerateMenu')}</ListItemText>\n                </MenuItem>\n                <MenuItem onClick={showImageEditor}>`,
             cardRel
         );
         write(cardRel, card);
@@ -336,7 +336,7 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
         libs = replaceOrFail(
             libs,
             `                            {(librariesTask && librariesTask.State == TaskState.Running) && (\n                                <TaskProgress task={librariesTask} />\n                            )}`,
-            `                            <Button\n                                variant='outlined'\n                                startIcon={<AutoAwesomeIcon />}\n                                disabled={coverTargets.length === 0}\n                                onClick={() => setIsCoverDialogOpen(true)}\n                            >\n                                动态生成封面\n                            </Button>\n                            {(librariesTask && librariesTask.State == TaskState.Running) && (\n                                <TaskProgress task={librariesTask} />\n                            )}`,
+            `                            <Button\n                                variant='outlined'\n                                startIcon={<AutoAwesomeIcon />}\n                                disabled={coverTargets.length === 0}\n                                onClick={() => setIsCoverDialogOpen(true)}\n                            >\n                                {globalize.translate('FerrofinCoverGenerateMenu')}\n                            </Button>\n                            {(librariesTask && librariesTask.State == TaskState.Running) && (\n                                <TaskProgress task={librariesTask} />\n                            )}`,
             libsRel
         );
         libs = replaceOrFail(
@@ -382,4 +382,21 @@ console.log(`[web-themes] copied ${THEME_ID} -> ${dstThemeDir}`);
         write(keysRel, keysSrc);
     }
     console.log(`[web-themes] patched ${keysRel}`);
+}
+
+// 13. Merge Ferrofin i18n overlays (Simplified Chinese polish + bilingual custom feature strings)
+{
+    const overlayDir = path.join(__dirname, 'i18n');
+    for (const locale of [ 'zh-cn', 'en-us' ]) {
+        const overlayPath = path.join(overlayDir, `${locale}.json`);
+        if (!fs.existsSync(overlayPath)) {
+            throw new Error(`Missing i18n overlay: ${overlayPath}`);
+        }
+        const targetRel = `src/strings/${locale}.json`;
+        const base = JSON.parse(read(targetRel));
+        const overlay = JSON.parse(fs.readFileSync(overlayPath, 'utf8'));
+        const merged = { ...base, ...overlay };
+        write(targetRel, `${JSON.stringify(merged, null, 4)}\n`);
+        console.log(`[web-themes] merged ${Object.keys(overlay).length} i18n keys into ${targetRel}`);
+    }
 }

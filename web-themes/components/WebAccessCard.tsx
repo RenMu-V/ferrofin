@@ -11,6 +11,7 @@ import Typography from '@mui/material/Typography';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import globalize from 'lib/globalize';
 import { ServerConnections } from 'lib/jellyfin-apiclient';
 
 interface WebAccessResponse {
@@ -21,7 +22,11 @@ interface ClientAccessResponse extends WebAccessResponse {
     Mode: 'disabled' | 'blacklist' | 'whitelist';
 }
 
-const CLIENT_ACCESS_MODE_LABELS = { disabled: '名单已停用', blacklist: '黑名单模式', whitelist: '白名单模式' };
+const CLIENT_ACCESS_MODE_KEYS: Record<ClientAccessResponse['Mode'], string> = {
+    disabled: 'FerrofinWebAccessModeDisabled',
+    blacklist: 'FerrofinWebAccessModeBlacklist',
+    whitelist: 'FerrofinWebAccessModeWhitelist'
+};
 
 export default function WebAccessCard() {
     const [ allowWebLogin, setAllowWebLogin ] = useState<boolean | null>(null);
@@ -50,7 +55,7 @@ export default function WebAccessCard() {
                 }))
             .catch(() => {
                 if (!cancelled) {
-                    setError('无法读取客户端访问设置');
+                    setError(globalize.translate('FerrofinWebAccessLoadError'));
                 }
             });
         return () => {
@@ -76,7 +81,7 @@ export default function WebAccessCard() {
             }) as WebAccessResponse;
             setAllowWebLogin(Boolean(data.AllowWebLogin));
         } catch {
-            setError('保存网页端登录控制开关失败，请重试');
+            setError(globalize.translate('FerrofinWebAccessSaveError'));
         } finally {
             setSaving(false);
         }
@@ -94,33 +99,37 @@ export default function WebAccessCard() {
                         flexWrap='wrap'
                     >
                         <Typography variant='h2'>
-                            客户端访问控制
+                            {globalize.translate('FerrofinWebAccessTitle')}
                         </Typography>
                         {allowWebLogin !== null && (
                             <Chip
                                 size='small'
                                 color={allowWebLogin ? 'primary' : 'secondary'}
-                                label={allowWebLogin ? '允许普通用户网页登录' : '禁止普通用户网页登录'}
+                                label={
+                                    allowWebLogin
+                                        ? globalize.translate('FerrofinWebAccessWebAllowed')
+                                        : globalize.translate('FerrofinWebAccessWebDenied')
+                                }
                             />
                         )}
                     </Stack>
 
                     {mode !== null ? (
                         <Stack direction='row' spacing={1} alignItems='center' flexWrap='wrap'>
-                            <Chip size='small' label={CLIENT_ACCESS_MODE_LABELS[mode]} />
+                            <Chip size='small' label={globalize.translate(CLIENT_ACCESS_MODE_KEYS[mode])} />
                             <Button component={Link} to='/configurationpage?name=FerrofinPlaybackStats&tab=clients'>
-                                管理访问规则
+                                {globalize.translate('FerrofinWebAccessManageRules')}
                             </Button>
                         </Stack>
                     ) : allowWebLogin !== null && (
                         <>
                             <FormControlLabel
                                 control={<Switch checked={allowWebLogin} disabled={saving} onChange={onToggle} />}
-                                label='允许普通用户登录网页端'
+                                label={globalize.translate('FerrofinWebAccessToggleLabel')}
                             />
                             <Box>
                                 <Typography variant='body2' color='text.secondary'>
-                                    关闭后普通用户只能使用客户端登录，管理员仍可登录网页控制台。
+                                    {globalize.translate('FerrofinWebAccessToggleDesc')}
                                 </Typography>
                             </Box>
                         </>

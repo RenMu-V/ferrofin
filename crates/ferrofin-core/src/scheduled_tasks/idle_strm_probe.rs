@@ -254,19 +254,19 @@ impl ScheduledTask for IdleStrmProbeTask {
     }
 
     fn name(&self) -> &str {
-        "空闲探测 .strm 媒体信息"
+        "TaskIdleStrmProbe"
     }
 
     fn description(&self) -> &str {
-        "扫库完成且无播放、无扫库空闲时，以 4 并发 × 单条双线程预热并调用 ffprobe 缓存未探测 .strm 影片的流信息（峰值 8 路，为 115 留 2 路冗余）。"
+        "TaskIdleStrmProbeDescription"
     }
 
     fn category(&self) -> &str {
-        "媒体库"
+        "TasksLibraryCategory"
     }
 
     fn is_localized(&self) -> bool {
-        false
+        true
     }
 
     fn default_triggers(&self) -> Vec<TaskTriggerInfo> {

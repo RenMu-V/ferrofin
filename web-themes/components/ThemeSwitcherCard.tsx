@@ -17,8 +17,8 @@ import themeManager from 'scripts/themeManager';
 
 interface QuickPreset {
     id: string;
-    title: string;
-    subtitle: string;
+    titleKey: string;
+    subtitleKey: string;
     swatches: [string, string, string];
     previewBg: string;
     previewText: string;
@@ -28,8 +28,8 @@ interface QuickPreset {
 const QUICK_PRESETS: QuickPreset[] = [
     {
         id: 'cyanrose',
-        title: '青灰粉 · 浅白',
-        subtitle: '浅白大底 / 矿物青 / 柔樱粉',
+        titleKey: 'FerrofinThemePresetCyanRoseTitle',
+        subtitleKey: 'FerrofinThemePresetCyanRoseSubtitle',
         swatches: ['#f6f8f9', '#1496a8', '#e06b92'],
         previewBg: 'linear-gradient(135deg, #f6f8f9 0%, #eaf6f8 55%, #fcebf1 100%)',
         previewText: '#1f2933',
@@ -37,8 +37,8 @@ const QUICK_PRESETS: QuickPreset[] = [
     },
     {
         id: 'dark',
-        title: '经典深黑',
-        subtitle: '深色大底 / 经典夜色界面',
+        titleKey: 'FerrofinThemePresetDarkTitle',
+        subtitleKey: 'FerrofinThemePresetDarkSubtitle',
         swatches: ['#101010', '#202020', '#00a4dc'],
         previewBg: 'linear-gradient(135deg, #101010 0%, #1c2228 60%, #102a36 100%)',
         previewText: '#f3f6f8',
@@ -77,10 +77,10 @@ export default function ThemeSwitcherCard() {
                 <Stack spacing={2.5}>
                     <Box>
                         <Typography variant='h2' sx={{ mb: 0.5 }}>
-                            界面主题切换
+                            {globalize.translate('FerrofinThemeSwitcherTitle')}
                         </Typography>
                         <Typography variant='body2' color='text.secondary'>
-                            点击下方卡片一键切换全部界面，或在下方分别为「主界面」与「控制台」选择主题，选中后即时生效并自动保存。
+                            {globalize.translate('FerrofinThemeSwitcherDesc')}
                         </Typography>
                     </Box>
 
@@ -123,7 +123,7 @@ export default function ThemeSwitcherCard() {
                                 >
                                     <Stack direction='row' alignItems='center' justifyContent='space-between' spacing={1}>
                                         <Typography variant='subtitle1' sx={{ fontWeight: 700, color: 'inherit' }}>
-                                            {preset.title}
+                                            {globalize.translate(preset.titleKey)}
                                         </Typography>
                                         <Stack direction='row' spacing={0.75} alignItems='center'>
                                             {preset.swatches.map((hex) => (
@@ -148,7 +148,9 @@ export default function ThemeSwitcherCard() {
                                             color: 'inherit'
                                         }}
                                     >
-                                        {isActive ? `${preset.subtitle} · 当前已启用` : preset.subtitle}
+                                        {isActive
+                                            ? globalize.translate('FerrofinThemePresetActive', globalize.translate(preset.subtitleKey))
+                                            : globalize.translate(preset.subtitleKey)}
                                     </Typography>
                                 </Box>
                             );

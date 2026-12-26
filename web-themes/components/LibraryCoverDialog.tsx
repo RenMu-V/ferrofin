@@ -25,6 +25,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import ShuffleIcon from '@mui/icons-material/Shuffle';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import globalize from 'lib/globalize';
 import { ServerConnections } from 'lib/jellyfin-apiclient';
 
 export interface LibraryCoverTarget {
@@ -107,6 +108,40 @@ const DEFAULT_CONFIG: CoverGenerateRequestDto = {
     ColorRatio: 0.8
 };
 
+const FONT_I18N_KEYS: Record<string, string> = {
+    auto: 'FerrofinCoverFontAuto',
+    glowbold: 'FerrofinCoverFontGlowBold',
+    glowheavy: 'FerrofinCoverFontGlowHeavy',
+    serifblack: 'FerrofinCoverFontSerifBlack',
+    smiley: 'FerrofinCoverFontSmiley',
+    interbold: 'FerrofinCoverFontInterBold',
+    interblack: 'FerrofinCoverFontInterBlack',
+    intersemi: 'FerrofinCoverFontInterSemi',
+    dmserif: 'FerrofinCoverFontDmSerif'
+};
+
+function translateOrFallback(key: string, fallback: string): string {
+    const translated = globalize.translate(key);
+    return translated && translated !== key ? translated : fallback;
+}
+
+function getStyleName(index: number, fallback: string): string {
+    return translateOrFallback(`FerrofinCoverStyle${index}Name`, fallback);
+}
+
+function getStyleDesc(index: number, fallback: string): string {
+    return translateOrFallback(`FerrofinCoverStyle${index}Desc`, fallback);
+}
+
+function getStyleMotion(index: number, fallback: string): string {
+    return translateOrFallback(`FerrofinCoverStyle${index}Motion`, fallback);
+}
+
+function getFontLabel(key: string, fallback: string): string {
+    const i18nKey = FONT_I18N_KEYS[key];
+    return i18nKey ? translateOrFallback(i18nKey, fallback) : fallback;
+}
+
 function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -170,7 +205,7 @@ export default function LibraryCoverDialog({
             })
             .catch(() => {
                 if (!cancelled) {
-                    setError('无法加载封面风格目录，请确认已以管理员身份登录');
+                    setError(globalize.translate('FerrofinCoverCatalogLoadError'));
                 }
             })
             .finally(() => {
@@ -303,19 +338,26 @@ export default function LibraryCoverDialog({
             setResult(data);
             setConfig((prev) => ({ ...prev, Seed: data.Seed }));
             if (action === 'generate' && data.Applied) {
+                const styleDisplayName = getStyleName(data.StyleIndex, data.StyleName);
                 setNotice(
-                    `已生成并应用「${data.StyleName}」${data.Animated ? '动态' : '静态'}封面`
-                    + `（${data.MimeType.replace('image/', '').toUpperCase()} · ${formatBytes(data.SizeBytes)}）`
+                    globalize.translate(
+                        data.Animated ? 'FerrofinCoverAppliedNoticeAnimated' : 'FerrofinCoverAppliedNoticeStatic',
+                        styleDisplayName,
+                        data.MimeType.replace('image/', '').toUpperCase(),
+                        formatBytes(data.SizeBytes)
+                    )
                 );
                 onApplied?.(selectedLibraryId);
             }
         } catch (err) {
-            let msg = action === 'preview' ? '预览生成失败' : '封面生成并应用失败';
+            let msg = globalize.translate(
+                action === 'preview' ? 'FerrofinCoverPreviewFailed' : 'FerrofinCoverGenerateFailed'
+            );
             if (err && typeof err === 'object' && 'text' in err && typeof (err as Response).text === 'function') {
                 try {
                     const body = await (err as Response).text();
                     if (body && body.length < 300) {
-                        msg = `${msg}：${body}`;
+                        msg = globalize.translate('FerrofinCoverErrorDetail', msg, body);
                     }
                 } catch {
                     /* ignore body parse error */
@@ -347,7 +389,7 @@ export default function LibraryCoverDialog({
                     <Stack direction='row' alignItems='center' spacing={1}>
                         <AutoAwesomeIcon color='primary' />
                         <Typography variant='h2' component='span'>
-                            动态媒体库封面生成器
+                            {globalize.translate('FerrofinCoverDialogTitle')}
                         </Typography>
                     </Stack>
                     {activeLibrary && libraries.length <= 1 && (
@@ -360,11 +402,13 @@ export default function LibraryCoverDialog({
                 <Stack spacing={2.5}>
                     {libraries.length > 1 && (
                         <FormControl fullWidth size='small'>
-                            <InputLabel id='cover-library-select-label'>目标媒体库</InputLabel>
+                            <InputLabel id='cover-library-select-label'>
+                                {globalize.translate('FerrofinCoverTargetLibrary')}
+                            </InputLabel>
                             <Select
                                 labelId='cover-library-select-label'
                                 value={selectedLibraryId}
-                                label='目标媒体库'
+                                label={globalize.translate('FerrofinCoverTargetLibrary')}
                                 disabled={Boolean(rendering)}
                                 onChange={(e) => setSelectedLibraryId(String(e.target.value))}
                             >
@@ -381,11 +425,14 @@ export default function LibraryCoverDialog({
                     <Box>
                         <Stack direction='row' alignItems='center' justifyContent='space-between' mb={1}>
                             <Typography variant='subtitle1' fontWeight={600}>
-                                选择封面风格（共 {catalog?.Styles.length ?? 16} 套）
+                                {globalize.translate('FerrofinCoverStyleHeading', catalog?.Styles.length ?? 16)}
                             </Typography>
                             {activeStyle && (
                                 <Typography variant='caption' color='text.secondary'>
-                                    动效：{activeStyle.Motion}
+                                    {globalize.translate(
+                                        'FerrofinCoverMotionLabel',
+                                        getStyleMotion(activeStyle.Index, activeStyle.Motion)
+                                    )}
                                 </Typography>
                             )}
                         </Stack>
@@ -393,7 +440,9 @@ export default function LibraryCoverDialog({
                         {loadingMeta ? (
                             <Stack direction='row' alignItems='center' spacing={1} py={2}>
                                 <CircularProgress size={20} />
-                                <Typography variant='body2' color='text.secondary'>正在加载风格目录…</Typography>
+                                <Typography variant='body2' color='text.secondary'>
+                                    {globalize.translate('FerrofinCoverLoadingCatalog')}
+                                </Typography>
                             </Stack>
                         ) : (
                             <Box
@@ -431,11 +480,15 @@ export default function LibraryCoverDialog({
                                             <Stack spacing={0.5}>
                                                 <Stack direction='row' alignItems='center' justifyContent='space-between'>
                                                     <Typography variant='body2' fontWeight={700} noWrap>
-                                                        {style.Index}. {style.Name}
+                                                        {style.Index}. {getStyleName(style.Index, style.Name)}
                                                     </Typography>
                                                 </Stack>
                                                 <Typography variant='caption' color='text.secondary' noWrap>
-                                                    {style.Poster ? '竖版海报' : '横版剧照'} · {style.Slots}图
+                                                    {globalize.translate(
+                                                        'FerrofinCoverSlotsMeta',
+                                                        globalize.translate(style.Poster ? 'FerrofinCoverPosterTag' : 'FerrofinCoverBackdropTag'),
+                                                        style.Slots
+                                                    )}
                                                 </Typography>
                                             </Stack>
                                         </Paper>
@@ -445,7 +498,11 @@ export default function LibraryCoverDialog({
                         )}
                         {activeStyle && (
                             <Typography variant='caption' color='text.secondary' sx={{ display: 'block', mt: 0.75 }}>
-                                「{activeStyle.Name}」：{activeStyle.Description}
+                                {globalize.translate(
+                                    'FerrofinCoverStyleSummary',
+                                    getStyleName(activeStyle.Index, activeStyle.Name),
+                                    getStyleDesc(activeStyle.Index, activeStyle.Description)
+                                )}
                             </Typography>
                         )}
                     </Box>
@@ -481,7 +538,7 @@ export default function LibraryCoverDialog({
                                     <Box
                                         component='img'
                                         src={previewSrc}
-                                        alt='封面预览'
+                                        alt={globalize.translate('FerrofinCoverPreviewAlt')}
                                         sx={{
                                             width: '100%',
                                             height: '100%',
@@ -493,7 +550,9 @@ export default function LibraryCoverDialog({
                                     <Stack alignItems='center' spacing={1} px={2} textAlign='center'>
                                         <AutoAwesomeIcon sx={{ fontSize: 40, opacity: 0.5 }} />
                                         <Typography variant='body2' color='text.secondary'>
-                                            点击「快速预览」查看构图，或直接点击「生成并应用」生成最终{config.Animated ? '动态' : '静态'}封面
+                                            {globalize.translate(
+                                                config.Animated ? 'FerrofinCoverEmptyHintAnimated' : 'FerrofinCoverEmptyHintStatic'
+                                            )}
                                         </Typography>
                                     </Stack>
                                 )}
@@ -517,10 +576,10 @@ export default function LibraryCoverDialog({
                                         <CircularProgress color='inherit' size={36} />
                                         <Typography variant='body2'>
                                             {rendering === 'preview'
-                                                ? '正在采样库内海报并渲染预览帧…'
+                                                ? globalize.translate('FerrofinCoverRenderingPreview')
                                                 : config.Animated
-                                                    ? '正在渲染动态封面帧并编码，可能需要 15–45 秒…'
-                                                    : '正在渲染 1080p 高清静态封面…'}
+                                                    ? globalize.translate('FerrofinCoverRenderingAnimated')
+                                                    : globalize.translate('FerrofinCoverRenderingStatic')}
                                         </Typography>
                                     </Box>
                                 )}
@@ -534,7 +593,7 @@ export default function LibraryCoverDialog({
                                     disabled={Boolean(rendering) || !selectedLibraryId}
                                     onClick={() => void runAction('preview')}
                                 >
-                                    快速预览
+                                    {globalize.translate('FerrofinCoverPreviewButton')}
                                 </Button>
                                 <Button
                                     size='small'
@@ -543,17 +602,19 @@ export default function LibraryCoverDialog({
                                     disabled={Boolean(rendering) || !selectedLibraryId}
                                     onClick={onShufflePreview}
                                 >
-                                    换一批素材
+                                    {globalize.translate('FerrofinCoverShuffleButton')}
                                 </Button>
                                 {result && (
                                     <Chip
                                         size='small'
                                         variant='outlined'
-                                        label={
-                                            `${result.StyleName} · ${result.MimeType.replace('image/', '').toUpperCase()}`
-                                            + ` · ${formatBytes(result.SizeBytes)}`
-                                            + ` · 采样 ${result.SourceCount}${result.PoolCount ? `/${result.PoolCount}` : ''} 部`
-                                        }
+                                        label={globalize.translate(
+                                            'FerrofinCoverSampleChip',
+                                            getStyleName(result.StyleIndex, result.StyleName),
+                                            result.MimeType.replace('image/', '').toUpperCase(),
+                                            formatBytes(result.SizeBytes),
+                                            `${result.SourceCount}${result.PoolCount ? `/${result.PoolCount}` : ''}`
+                                        )}
                                     />
                                 )}
                             </Stack>
@@ -579,33 +640,35 @@ export default function LibraryCoverDialog({
                                             onChange={(e) => setConfig((prev) => ({ ...prev, Animated: e.target.checked }))}
                                         />
                                     }
-                                    label='生成动态封面（关闭则为 1080p 静态图）'
+                                    label={globalize.translate('FerrofinCoverAnimatedSwitch')}
                                 />
                             </Stack>
 
                             {config.Animated && (
                                 <Stack spacing={1.5} sx={{ pl: 1, borderLeft: '2px solid', borderColor: 'divider' }}>
                                     <FormControl size='small' fullWidth>
-                                        <InputLabel id='cover-anim-format-label'>动图格式</InputLabel>
+                                        <InputLabel id='cover-anim-format-label'>
+                                            {globalize.translate('FerrofinCoverFormatLabel')}
+                                        </InputLabel>
                                         <Select
                                             labelId='cover-anim-format-label'
                                             value={config.AnimationFormat}
-                                            label='动图格式'
+                                            label={globalize.translate('FerrofinCoverFormatLabel')}
                                             disabled={Boolean(rendering)}
                                             onChange={(e) => setConfig((prev) => ({
                                                 ...prev,
                                                 AnimationFormat: String(e.target.value)
                                             }))}
                                         >
-                                            <MenuItem value='webp'>Animated WebP（推荐 · 高画质小体积）</MenuItem>
-                                            <MenuItem value='gif'>GIF 动图（全客户端通用）</MenuItem>
+                                            <MenuItem value='webp'>{globalize.translate('FerrofinCoverFormatWebp')}</MenuItem>
+                                            <MenuItem value='gif'>{globalize.translate('FerrofinCoverFormatGif')}</MenuItem>
                                         </Select>
                                     </FormControl>
 
                                     <Stack direction='row' spacing={2}>
                                         <Box flex={1}>
                                             <Typography variant='caption' color='text.secondary'>
-                                                循环时长：{config.AnimationDuration} 秒
+                                                {globalize.translate('FerrofinCoverDurationLabel', config.AnimationDuration)}
                                             </Typography>
                                             <Slider
                                                 size='small'
@@ -622,7 +685,7 @@ export default function LibraryCoverDialog({
                                         </Box>
                                         <Box flex={1}>
                                             <Typography variant='caption' color='text.secondary'>
-                                                帧率：{config.AnimationFps} FPS
+                                                {globalize.translate('FerrofinCoverFpsLabel', config.AnimationFps)}
                                             </Typography>
                                             <Slider
                                                 size='small'
@@ -645,8 +708,8 @@ export default function LibraryCoverDialog({
                                 <TextField
                                     size='small'
                                     fullWidth
-                                    label='主标题（留空使用媒体库名）'
-                                    placeholder={activeLibrary?.name || '媒体库'}
+                                    label={globalize.translate('FerrofinCoverTitleZhLabel')}
+                                    placeholder={activeLibrary?.name || globalize.translate('FerrofinCoverTitleZhPlaceholder')}
                                     disabled={Boolean(rendering)}
                                     value={config.TitleZh || ''}
                                     onChange={(e) => setConfig((prev) => ({ ...prev, TitleZh: e.target.value }))}
@@ -654,8 +717,8 @@ export default function LibraryCoverDialog({
                                 <TextField
                                     size='small'
                                     fullWidth
-                                    label='副标题 / 英文名（可选）'
-                                    placeholder='例如 MOVIES / ANIME'
+                                    label={globalize.translate('FerrofinCoverTitleEnLabel')}
+                                    placeholder={globalize.translate('FerrofinCoverTitleEnPlaceholder')}
                                     disabled={Boolean(rendering)}
                                     value={config.TitleEn || ''}
                                     onChange={(e) => setConfig((prev) => ({ ...prev, TitleEn: e.target.value }))}
@@ -664,39 +727,43 @@ export default function LibraryCoverDialog({
 
                             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                                 <FormControl size='small' fullWidth>
-                                    <InputLabel id='cover-main-font-label'>主标题字体</InputLabel>
+                                    <InputLabel id='cover-main-font-label'>
+                                        {globalize.translate('FerrofinCoverMainFontLabel')}
+                                    </InputLabel>
                                     <Select
                                         labelId='cover-main-font-label'
                                         value={config.MainFont}
-                                        label='主标题字体'
+                                        label={globalize.translate('FerrofinCoverMainFontLabel')}
                                         disabled={Boolean(rendering)}
                                         onChange={(e) => setConfig((prev) => ({
                                             ...prev,
                                             MainFont: String(e.target.value)
                                         }))}
                                     >
-                                        {(catalog?.Fonts || [ { Key: 'auto', Label: '跟随风格默认', Cjk: true } ]).map((f) => (
+                                        {(catalog?.Fonts || [ { Key: 'auto', Label: globalize.translate('FerrofinCoverFontAuto'), Cjk: true } ]).map((f) => (
                                             <MenuItem key={f.Key} value={f.Key}>
-                                                {f.Label}
+                                                {getFontLabel(f.Key, f.Label)}
                                             </MenuItem>
                                         ))}
                                     </Select>
                                 </FormControl>
                                 <FormControl size='small' fullWidth>
-                                    <InputLabel id='cover-sub-font-label'>副标题字体</InputLabel>
+                                    <InputLabel id='cover-sub-font-label'>
+                                        {globalize.translate('FerrofinCoverSubFontLabel')}
+                                    </InputLabel>
                                     <Select
                                         labelId='cover-sub-font-label'
                                         value={config.SubFont}
-                                        label='副标题字体'
+                                        label={globalize.translate('FerrofinCoverSubFontLabel')}
                                         disabled={Boolean(rendering)}
                                         onChange={(e) => setConfig((prev) => ({
                                             ...prev,
                                             SubFont: String(e.target.value)
                                         }))}
                                     >
-                                        {(catalog?.Fonts || [ { Key: 'auto', Label: '跟随风格默认', Cjk: true } ]).map((f) => (
+                                        {(catalog?.Fonts || [ { Key: 'auto', Label: globalize.translate('FerrofinCoverFontAuto'), Cjk: true } ]).map((f) => (
                                             <MenuItem key={f.Key} value={f.Key}>
-                                                {f.Label}
+                                                {getFontLabel(f.Key, f.Label)}
                                             </MenuItem>
                                         ))}
                                     </Select>
@@ -707,8 +774,8 @@ export default function LibraryCoverDialog({
                                 <TextField
                                     size='small'
                                     fullWidth
-                                    label='主题色（可选 #RRGGBB，留空自动取图配色）'
-                                    placeholder='自动配色'
+                                    label={globalize.translate('FerrofinCoverAccentLabel')}
+                                    placeholder={globalize.translate('FerrofinCoverAccentPlaceholder')}
                                     disabled={Boolean(rendering)}
                                     value={config.AccentColor || ''}
                                     onChange={(e) => setConfig((prev) => ({ ...prev, AccentColor: e.target.value }))}
@@ -739,7 +806,7 @@ export default function LibraryCoverDialog({
                                         disabled={Boolean(rendering)}
                                         onClick={() => setConfig((prev) => ({ ...prev, AccentColor: '' }))}
                                     >
-                                        自动
+                                        {globalize.translate('FerrofinCoverAutoButton')}
                                     </Button>
                                 )}
                             </Stack>
@@ -747,7 +814,7 @@ export default function LibraryCoverDialog({
                             <Stack direction='row' spacing={2}>
                                 <Box flex={1}>
                                     <Typography variant='caption' color='text.secondary'>
-                                        背景模糊：{config.BlurSize}
+                                        {globalize.translate('FerrofinCoverBlurLabel', config.BlurSize)}
                                     </Typography>
                                     <Slider
                                         size='small'
@@ -761,7 +828,7 @@ export default function LibraryCoverDialog({
                                 </Box>
                                 <Box flex={1}>
                                     <Typography variant='caption' color='text.secondary'>
-                                        色调融合：{Math.round(config.ColorRatio * 100)}%
+                                        {globalize.translate('FerrofinCoverColorRatioLabel', Math.round(config.ColorRatio * 100))}
                                     </Typography>
                                     <Slider
                                         size='small'
@@ -781,7 +848,7 @@ export default function LibraryCoverDialog({
 
             <DialogActions sx={{ px: 3, py: 1.75 }}>
                 <Button onClick={onClose} disabled={Boolean(rendering)}>
-                    关闭
+                    {globalize.translate('FerrofinCoverCloseButton')}
                 </Button>
                 <Button
                     variant='contained'
@@ -790,10 +857,10 @@ export default function LibraryCoverDialog({
                     onClick={() => void runAction('generate')}
                 >
                     {rendering === 'generate'
-                        ? '正在生成并应用…'
+                        ? globalize.translate('FerrofinCoverGeneratingButton')
                         : config.Animated
-                            ? '生成动态封面并应用'
-                            : '生成静态封面并应用'}
+                            ? globalize.translate('FerrofinCoverGenerateAnimatedButton')
+                            : globalize.translate('FerrofinCoverGenerateStaticButton')}
                 </Button>
             </DialogActions>
         </Dialog>

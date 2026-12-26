@@ -12,13 +12,13 @@
             <div class="content-primary">
                 <div class="fpsHeader">
                     <div>
-                        <h2 class="sectionTitle" style="margin:0;">播放统计</h2>
-                        <p class="fieldDescription" style="margin:0.35em 0 0;">
+                        <h2 class="sectionTitle" style="margin:0;" data-i18n="pageTitle">播放统计</h2>
+                        <p class="fieldDescription" style="margin:0.35em 0 0;" data-i18n="pageDesc">
                             实时在播监控、今日概览、用户出站流量、客户端分布、请求频率及单部影片观看时长统计（+08:00 切日，进度 ≥ 90% 记完播）。
                         </p>
                     </div>
                     <button is="emby-button" type="button" class="raised fpsRefreshBtn">
-                        <span>立即刷新</span>
+                        <span data-i18n="refreshNow">立即刷新</span>
                     </button>
                 </div>
 
@@ -29,47 +29,47 @@
                 <!-- 1. 今日概览 4 个核心指标 -->
                 <div class="fpsSection">
                     <div class="fpsSectionHead">
-                        <h3 class="fpsSectionTitle">今日概览</h3>
-                        <span class="fpsMuted fpsOverviewUpdated">每 30 秒自动刷新</span>
+                        <h3 class="fpsSectionTitle" data-i18n="todayOverview">今日概览</h3>
+                        <span class="fpsMuted fpsOverviewUpdated" data-i18n="autoRefresh30s">每 30 秒自动刷新</span>
                     </div>
                     <div class="fpsKpiGrid">
                         <div class="fpsKpiCard">
-                            <div class="fpsKpiLabel">在播会话数</div>
+                            <div class="fpsKpiLabel" data-i18n="kpiLiveSessions">在播会话数</div>
                             <div class="fpsKpiValue fpsNum" data-kpi="liveSessions">0</div>
                             <div class="fpsKpiSub" data-kpi-sub="liveUsers">活跃在播用户 0</div>
                         </div>
                         <div class="fpsKpiCard">
-                            <div class="fpsKpiLabel">今日播放次数</div>
+                            <div class="fpsKpiLabel" data-i18n="kpiPlaysToday">今日播放次数</div>
                             <div class="fpsKpiValue fpsNum" data-kpi="plays">0</div>
                             <div class="fpsKpiSub" data-kpi-sub="avgWatched">平均单次 0</div>
                         </div>
                         <div class="fpsKpiCard">
-                            <div class="fpsKpiLabel">今日观看时长</div>
+                            <div class="fpsKpiLabel" data-i18n="kpiWatchedToday">今日观看时长</div>
                             <div class="fpsKpiValue fpsNum" data-kpi="watched">0</div>
-                            <div class="fpsKpiSub">按进度法口径统计</div>
+                            <div class="fpsKpiSub" data-i18n="kpiWatchedSub">按进度法口径统计</div>
                         </div>
                         <div class="fpsKpiCard">
-                            <div class="fpsKpiLabel">今日活跃用户数</div>
+                            <div class="fpsKpiLabel" data-i18n="kpiActiveUsers">今日活跃用户数</div>
                             <div class="fpsKpiValue fpsNum" data-kpi="activeUsers">0</div>
-                            <div class="fpsKpiSub">今日至少播过 1 次</div>
+                            <div class="fpsKpiSub" data-i18n="kpiActiveUsersSub">今日至少播过 1 次</div>
                         </div>
                         <div class="fpsKpiCard">
-                            <div class="fpsKpiLabel">今日出站流量</div>
+                            <div class="fpsKpiLabel" data-i18n="kpiTrafficToday">今日出站流量</div>
                             <div class="fpsKpiValue fpsNum fpsTrafficValue" data-kpi="traffic">0 B</div>
                             <div class="fpsKpiSub" data-kpi-sub="mediaTraffic">媒体流 0 B</div>
                         </div>
                     </div>
                     <div class="fpsTopGrid">
                         <div class="fpsPanel">
-                            <div class="fpsPanelTitle">今日热门影片 Top 5</div>
+                            <div class="fpsPanelTitle" data-i18n="topItemsToday">今日热门影片 Top 5</div>
                             <div class="fpsTopItems"></div>
                         </div>
                         <div class="fpsPanel">
-                            <div class="fpsPanelTitle">今日活跃用户 Top 5</div>
+                            <div class="fpsPanelTitle" data-i18n="topUsersToday">今日活跃用户 Top 5</div>
                             <div class="fpsTopUsers"></div>
                         </div>
                         <div class="fpsPanel">
-                            <div class="fpsPanelTitle">今日流量消耗 Top 5</div>
+                            <div class="fpsPanelTitle" data-i18n="topTrafficToday">今日流量消耗 Top 5</div>
                             <div class="fpsTopTrafficUsers"></div>
                         </div>
                     </div>
@@ -78,77 +78,77 @@
                 <!-- 2. 实时在播面板 -->
                 <div class="fpsSection">
                     <div class="fpsSectionHead">
-                        <h3 class="fpsSectionTitle">实时在播</h3>
-                        <span class="fpsMuted fpsLiveUpdated">每 5 秒自动刷新</span>
+                        <h3 class="fpsSectionTitle" data-i18n="liveNowTitle">实时在播</h3>
+                        <span class="fpsMuted fpsLiveUpdated" data-i18n="autoRefresh5s">每 5 秒自动刷新</span>
                     </div>
                     <div class="fpsTableWrap">
                         <table class="fpsTable fpsLiveTable">
                             <thead>
                                 <tr>
-                                    <th>用户</th>
-                                    <th>影片</th>
-                                    <th>进度</th>
-                                    <th>状态</th>
-                                    <th>播放方式</th>
-                                    <th>客户端</th>
-                                    <th class="fpsNum">已播时长</th>
+                                    <th data-i18n="colUser">用户</th>
+                                    <th data-i18n="colItem">影片</th>
+                                    <th data-i18n="colProgress">进度</th>
+                                    <th data-i18n="colStatus">状态</th>
+                                    <th data-i18n="colPlayMethod">播放方式</th>
+                                    <th data-i18n="colClient">客户端</th>
+                                    <th class="fpsNum" data-i18n="colPosition">已播时长</th>
                                 </tr>
                             </thead>
                             <tbody class="fpsLiveBody"></tbody>
                         </table>
-                        <div class="fpsEmpty fpsLiveEmpty hide">当前没有人在播放</div>
+                        <div class="fpsEmpty fpsLiveEmpty hide" data-i18n="emptyLive">当前没有人在播放</div>
                     </div>
                 </div>
 
                 <!-- 3 & 4. 用户榜 / 单部榜 -->
                 <div class="fpsSection">
                     <div class="fpsTabs" role="tablist">
-                        <button type="button" class="fpsTab fpsTabActive" data-tab="users" role="tab" aria-selected="true">用户榜</button>
-                        <button type="button" class="fpsTab" data-tab="items" role="tab" aria-selected="false">单部榜</button>
-                        <button type="button" class="fpsTab" data-tab="clients" role="tab" aria-selected="false">客户端分布</button>
-                        <button type="button" class="fpsTab" data-tab="requests" role="tab" aria-selected="false">请求频率</button>
+                        <button type="button" class="fpsTab fpsTabActive" data-tab="users" role="tab" aria-selected="true" data-i18n="tabUsers">用户榜</button>
+                        <button type="button" class="fpsTab" data-tab="items" role="tab" aria-selected="false" data-i18n="tabItems">单部榜</button>
+                        <button type="button" class="fpsTab" data-tab="clients" role="tab" aria-selected="false" data-i18n="tabClients">客户端分布</button>
+                        <button type="button" class="fpsTab" data-tab="requests" role="tab" aria-selected="false" data-i18n="tabRequests">请求频率</button>
                     </div>
 
                     <!-- 用户榜面板 -->
                     <div class="fpsTabPanel" data-panel="users">
                         <div class="fpsToolbar">
                             <div class="fpsRangeGroup" data-range-for="users">
-                                <button type="button" class="fpsPill" data-days="1">1 天</button>
-                                <button type="button" class="fpsPill" data-days="7">7 天</button>
-                                <button type="button" class="fpsPill fpsPillActive" data-days="30">30 天</button>
-                                <button type="button" class="fpsPill" data-days="90">90 天</button>
+                                <button type="button" class="fpsPill" data-days="1" data-i18n="days1">1 天</button>
+                                <button type="button" class="fpsPill" data-days="7" data-i18n="days7">7 天</button>
+                                <button type="button" class="fpsPill fpsPillActive" data-days="30" data-i18n="days30">30 天</button>
+                                <button type="button" class="fpsPill" data-days="90" data-i18n="days90">90 天</button>
                             </div>
-                            <select class="fpsSelect fpsUsersSort" aria-label="用户排序">
-                                <option value="PlaysDesc">按播放次数</option>
-                                <option value="BytesDesc">按消耗流量</option>
-                                <option value="WatchedDesc">按总观看时长</option>
-                                <option value="LastPlayedDesc">按最近播放</option>
+                            <select class="fpsSelect fpsUsersSort" aria-label="用户排序" data-i18n-aria="ariaUserSort">
+                                <option value="PlaysDesc" data-i18n="sortPlays">按播放次数</option>
+                                <option value="BytesDesc" data-i18n="sortBytes">按消耗流量</option>
+                                <option value="WatchedDesc" data-i18n="sortWatched">按总观看时长</option>
+                                <option value="LastPlayedDesc" data-i18n="sortLastPlayed">按最近播放</option>
                             </select>
-                            <input type="search" class="fpsInput fpsUsersSearch" placeholder="搜索用户名…" autocomplete="off" />
+                            <input type="search" class="fpsInput fpsUsersSearch" placeholder="搜索用户名…" data-i18n-placeholder="searchUsers" autocomplete="off" />
                         </div>
                         <div class="fpsTableWrap">
                             <table class="fpsTable">
                                 <thead>
                                     <tr>
-                                        <th>用户</th>
-                                        <th class="fpsNum">消耗流量</th>
-                                        <th class="fpsNum">播放次数</th>
-                                        <th class="fpsNum">播放部数</th>
-                                        <th class="fpsNum">总时长</th>
-                                        <th class="fpsNum">平均单次</th>
-                                        <th class="fpsNum">完播数</th>
-                                        <th class="fpsNum">当前在播</th>
-                                        <th class="fpsNum">最近播放</th>
+                                        <th data-i18n="colUser">用户</th>
+                                        <th class="fpsNum" data-i18n="colTraffic">消耗流量</th>
+                                        <th class="fpsNum" data-i18n="colPlays">播放次数</th>
+                                        <th class="fpsNum" data-i18n="colDistinctItems">播放部数</th>
+                                        <th class="fpsNum" data-i18n="colTotalWatched">总时长</th>
+                                        <th class="fpsNum" data-i18n="colAvgWatched">平均单次</th>
+                                        <th class="fpsNum" data-i18n="colCompleted">完播数</th>
+                                        <th class="fpsNum" data-i18n="colLiveNow">当前在播</th>
+                                        <th class="fpsNum" data-i18n="colLastPlayed">最近播放</th>
                                     </tr>
                                 </thead>
                                 <tbody class="fpsUsersBody"></tbody>
                             </table>
-                            <div class="fpsEmpty fpsUsersEmpty hide">所选时间窗口内暂无播放记录</div>
+                            <div class="fpsEmpty fpsUsersEmpty hide" data-i18n="emptyPlayback">所选时间窗口内暂无播放记录</div>
                         </div>
                         <div class="fpsPager fpsUsersPager">
-                            <button type="button" class="fpsPageBtn fpsUsersPrev">上一页</button>
+                            <button type="button" class="fpsPageBtn fpsUsersPrev" data-i18n="prevPage">上一页</button>
                             <span class="fpsMuted fpsUsersPageInfo">第 1 页</span>
-                            <button type="button" class="fpsPageBtn fpsUsersNext">下一页</button>
+                            <button type="button" class="fpsPageBtn fpsUsersNext" data-i18n="nextPage">下一页</button>
                         </div>
                         <div class="fpsDetailBox fpsUserDetail hide"></div>
                     </div>
@@ -157,93 +157,93 @@
                     <div class="fpsTabPanel hide" data-panel="items">
                         <div class="fpsToolbar">
                             <div class="fpsRangeGroup" data-range-for="items">
-                                <button type="button" class="fpsPill" data-days="1">1 天</button>
-                                <button type="button" class="fpsPill" data-days="7">7 天</button>
-                                <button type="button" class="fpsPill fpsPillActive" data-days="30">30 天</button>
-                                <button type="button" class="fpsPill" data-days="90">90 天</button>
+                                <button type="button" class="fpsPill" data-days="1" data-i18n="days1">1 天</button>
+                                <button type="button" class="fpsPill" data-days="7" data-i18n="days7">7 天</button>
+                                <button type="button" class="fpsPill fpsPillActive" data-days="30" data-i18n="days30">30 天</button>
+                                <button type="button" class="fpsPill" data-days="90" data-i18n="days90">90 天</button>
                             </div>
-                            <select class="fpsSelect fpsItemsSort" aria-label="影片排序">
-                                <option value="WatchedDesc">按总观看时长</option>
-                                <option value="PlaysDesc">按播放次数</option>
-                                <option value="AvgWatchedDesc">按平均单次时长</option>
+                            <select class="fpsSelect fpsItemsSort" aria-label="影片排序" data-i18n-aria="ariaItemSort">
+                                <option value="WatchedDesc" data-i18n="sortWatched">按总观看时长</option>
+                                <option value="PlaysDesc" data-i18n="sortPlays">按播放次数</option>
+                                <option value="AvgWatchedDesc" data-i18n="sortAvgWatched">按平均单次时长</option>
                             </select>
-                            <input type="search" class="fpsInput fpsItemsSearch" placeholder="搜索影片名…" autocomplete="off" />
+                            <input type="search" class="fpsInput fpsItemsSearch" placeholder="搜索影片名…" data-i18n-placeholder="searchItems" autocomplete="off" />
                         </div>
                         <div class="fpsTableWrap">
                             <table class="fpsTable">
                                 <thead>
                                     <tr>
-                                        <th>影片</th>
-                                        <th class="fpsNum">片长</th>
-                                        <th class="fpsNum">播放次数</th>
-                                        <th class="fpsNum">观看人数</th>
-                                        <th class="fpsNum">总时长</th>
-                                        <th class="fpsNum">平均单次时长</th>
-                                        <th class="fpsNum">完播率</th>
-                                        <th class="fpsNum">当前在播</th>
+                                        <th data-i18n="colItem">影片</th>
+                                        <th class="fpsNum" data-i18n="colRuntime">片长</th>
+                                        <th class="fpsNum" data-i18n="colPlays">播放次数</th>
+                                        <th class="fpsNum" data-i18n="colUniqueUsers">观看人数</th>
+                                        <th class="fpsNum" data-i18n="colTotalWatched">总时长</th>
+                                        <th class="fpsNum" data-i18n="colAvgWatchedFull">平均单次时长</th>
+                                        <th class="fpsNum" data-i18n="colCompletionRate">完播率</th>
+                                        <th class="fpsNum" data-i18n="colLiveNow">当前在播</th>
                                     </tr>
                                 </thead>
                                 <tbody class="fpsItemsBody"></tbody>
                             </table>
-                            <div class="fpsEmpty fpsItemsEmpty hide">所选时间窗口内暂无播放记录</div>
+                            <div class="fpsEmpty fpsItemsEmpty hide" data-i18n="emptyPlayback">所选时间窗口内暂无播放记录</div>
                         </div>
                         <div class="fpsPager fpsItemsPager">
-                            <button type="button" class="fpsPageBtn fpsItemsPrev">上一页</button>
+                            <button type="button" class="fpsPageBtn fpsItemsPrev" data-i18n="prevPage">上一页</button>
                             <span class="fpsMuted fpsItemsPageInfo">第 1 页</span>
-                            <button type="button" class="fpsPageBtn fpsItemsNext">下一页</button>
+                            <button type="button" class="fpsPageBtn fpsItemsNext" data-i18n="nextPage">下一页</button>
                         </div>
                         <div class="fpsDetailBox fpsItemDetail hide"></div>
                     </div>
 
                     <div class="fpsTabPanel hide" data-panel="clients">
                         <div class="fpsPanel">
-                            <h3 class="fpsPanelTitle">客户端访问控制</h3>
-                            <p class="fpsMuted">管理员账号和 API 密钥始终放行。规则依据客户端申报的信息判断。</p>
+                            <h3 class="fpsPanelTitle" data-i18n="clientAccessTitle">客户端访问控制</h3>
+                            <p class="fpsMuted" data-i18n="clientAccessDesc">管理员账号和 API 密钥始终放行。规则依据客户端申报的信息判断。</p>
                             <fieldset class="fpsClientSettings" disabled>
                                 <div class="fpsToolbar">
-                                    <label>访问模式
+                                    <label><span data-i18n="accessModeLabel">访问模式</span>
                                         <select class="fpsSelect fpsAccessMode">
-                                            <option value="disabled">停用名单</option>
-                                            <option value="blacklist">黑名单 · 拦截匹配客户端</option>
-                                            <option value="whitelist">白名单 · 仅允许匹配客户端</option>
+                                            <option value="disabled" data-i18n="modeDisabled">停用名单</option>
+                                            <option value="blacklist" data-i18n="modeBlacklist">黑名单 · 拦截匹配客户端</option>
+                                            <option value="whitelist" data-i18n="modeWhitelist">白名单 · 仅允许匹配客户端</option>
                                         </select>
                                     </label>
-                                    <label><input type="checkbox" class="fpsAllowWeb"> 允许普通用户登录网页端</label>
-                                    <label class="fpsAllowUnknownLabel"><input type="checkbox" class="fpsAllowUnknown"> 白名单模式允许未知客户端</label>
+                                    <label><input type="checkbox" class="fpsAllowWeb"> <span data-i18n="allowWebLabel">允许普通用户登录网页端</span></label>
+                                    <label class="fpsAllowUnknownLabel"><input type="checkbox" class="fpsAllowUnknown"> <span data-i18n="allowUnknownLabel">白名单模式允许未知客户端</span></label>
                                 </div>
                                 <form class="fpsToolbar fpsClientRuleForm">
-                                    <select class="fpsSelect fpsRuleList" aria-label="添加到名单">
-                                        <option value="Blacklist">黑名单</option>
-                                        <option value="Whitelist">白名单</option>
+                                    <select class="fpsSelect fpsRuleList" aria-label="添加到名单" data-i18n-aria="ariaRuleList">
+                                        <option value="Blacklist" data-i18n="blacklist">黑名单</option>
+                                        <option value="Whitelist" data-i18n="whitelist">白名单</option>
                                     </select>
-                                    <select class="fpsSelect fpsRuleKind" aria-label="规则类型">
-                                        <option value="app">客户端名称</option>
-                                        <option value="platform">平台</option>
-                                        <option value="keyword">标识关键词</option>
+                                    <select class="fpsSelect fpsRuleKind" aria-label="规则类型" data-i18n-aria="ariaRuleKind">
+                                        <option value="app" data-i18n="ruleKindApp">客户端名称</option>
+                                        <option value="platform" data-i18n="ruleKindPlatform">平台</option>
+                                        <option value="keyword" data-i18n="ruleKindKeyword">标识关键词</option>
                                     </select>
-                                    <input class="fpsInput fpsRuleValue" aria-label="规则值" maxlength="160" required list="fpsClientApps">
+                                    <input class="fpsInput fpsRuleValue" aria-label="规则值" data-i18n-aria="ariaRuleValue" maxlength="160" required list="fpsClientApps">
                                     <datalist id="fpsClientApps"></datalist>
-                                    <button type="submit" class="fpsPageBtn">添加规则</button>
+                                    <button type="submit" class="fpsPageBtn" data-i18n="addRule">添加规则</button>
                                 </form>
                                 <div class="fpsAccessRules"></div>
-                                <button type="button" class="fpsPageBtn fpsSaveAccess">保存并生效</button>
+                                <button type="button" class="fpsPageBtn fpsSaveAccess" data-i18n="saveApply">保存并生效</button>
                             </fieldset>
                             <p class="fpsAccessStatus fpsMuted" role="status"></p>
                         </div>
                         <div class="fpsToolbar">
-                            <label>统计时段
+                            <label><span data-i18n="rangeLabel">统计时段</span>
                                 <select class="fpsSelect fpsClientRange">
-                                    <option value="1">1 天</option>
-                                    <option value="7">7 天</option>
-                                    <option value="30" selected>30 天</option>
-                                    <option value="90">90 天</option>
+                                    <option value="1" data-i18n="days1">1 天</option>
+                                    <option value="7" data-i18n="days7">7 天</option>
+                                    <option value="30" selected data-i18n="days30">30 天</option>
+                                    <option value="90" data-i18n="days90">90 天</option>
                                 </select>
                             </label>
                         </div>
                         <div class="fpsTopGrid fpsClientPlatforms"></div>
                         <div class="fpsTableWrap">
                             <table class="fpsTable">
-                                <thead><tr><th>客户端</th><th>平台</th><th>用户</th><th>播放</th><th>观看时长</th><th>出站流量</th><th>最近活动</th><th>普通用户访问</th><th>名单操作</th></tr></thead>
+                                <thead><tr><th data-i18n="colClient">客户端</th><th data-i18n="colPlatform">平台</th><th data-i18n="colUsersShort">用户</th><th data-i18n="colPlaysShort">播放</th><th data-i18n="colWatchedTime">观看时长</th><th data-i18n="colOutboundTraffic">出站流量</th><th data-i18n="colLastActive">最近活动</th><th data-i18n="colUserAccess">普通用户访问</th><th data-i18n="colListActions">名单操作</th></tr></thead>
                                 <tbody class="fpsClientApps"></tbody>
                             </table>
                         </div>
@@ -253,96 +253,96 @@
 
                     <div class="fpsTabPanel hide" data-panel="requests">
                         <div class="fpsToolbar">
-                            <label>统计时段
+                            <label><span data-i18n="rangeLabel">统计时段</span>
                                 <select class="fpsSelect fpsReqRange">
-                                    <option value="1">1 天</option>
-                                    <option value="7" selected>7 天</option>
-                                    <option value="30">30 天</option>
-                                    <option value="90">90 天</option>
+                                    <option value="1" data-i18n="days1">1 天</option>
+                                    <option value="7" selected data-i18n="days7">7 天</option>
+                                    <option value="30" data-i18n="days30">30 天</option>
+                                    <option value="90" data-i18n="days90">90 天</option>
                                 </select>
                             </label>
-                            <label>客户端筛选
+                            <label><span data-i18n="clientFilterLabel">客户端筛选</span>
                                 <select class="fpsSelect fpsReqClient">
-                                    <option value="">全部客户端</option>
+                                    <option value="" data-i18n="allClients">全部客户端</option>
                                 </select>
                             </label>
-                            <label>实录场景
+                            <label><span data-i18n="traceActionLabel">实录场景</span>
                                 <select class="fpsSelect fpsReqAction">
-                                    <option value="">全部动作</option>
-                                    <option value="playback">播放影片</option>
-                                    <option value="library">打开媒体库</option>
-                                    <option value="login">登录客户端</option>
+                                    <option value="" data-i18n="allActions">全部动作</option>
+                                    <option value="playback" data-i18n="actionPlayback">播放影片</option>
+                                    <option value="library" data-i18n="actionLibrary">打开媒体库</option>
+                                    <option value="login" data-i18n="actionLogin">登录客户端</option>
                                 </select>
                             </label>
                         </div>
 
                         <div class="fpsKpiGrid">
                             <div class="fpsKpiCard">
-                                <div class="fpsKpiLabel">总请求次数</div>
+                                <div class="fpsKpiLabel" data-i18n="kpiTotalReq">总请求次数</div>
                                 <div class="fpsKpiValue fpsNum" data-req-kpi="total">0</div>
                                 <div class="fpsKpiSub" data-req-sub="errors">错误请求 0</div>
                             </div>
                             <div class="fpsKpiCard">
-                                <div class="fpsKpiLabel">峰值频率（每分钟）</div>
+                                <div class="fpsKpiLabel" data-i18n="kpiPeakRpm">峰值频率（每分钟）</div>
                                 <div class="fpsKpiValue fpsNum fpsTrafficValue" data-req-kpi="peakRpm">0</div>
-                                <div class="fpsKpiSub">窗口内单分钟最高请求</div>
+                                <div class="fpsKpiSub" data-i18n="kpiPeakRpmSub">窗口内单分钟最高请求</div>
                             </div>
                             <div class="fpsKpiCard">
-                                <div class="fpsKpiLabel">均次播放请求</div>
+                                <div class="fpsKpiLabel" data-i18n="kpiReqPerPlay">均次播放请求</div>
                                 <div class="fpsKpiValue fpsNum" data-req-kpi="perPlay">0</div>
                                 <div class="fpsKpiSub" data-req-sub="plays">累计播放 0 次</div>
                             </div>
                             <div class="fpsKpiCard">
-                                <div class="fpsKpiLabel">图片与封面请求</div>
+                                <div class="fpsKpiLabel" data-i18n="kpiImageShare">图片与封面请求</div>
                                 <div class="fpsKpiValue fpsNum" data-req-kpi="imageShare">0%</div>
                                 <div class="fpsKpiSub" data-req-sub="imageCount">0 次图片请求</div>
                             </div>
                         </div>
 
-                        <div class="fpsPanelTitle" style="margin-top:1em;">按场景分类分布</div>
+                        <div class="fpsPanelTitle" style="margin-top:1em;" data-i18n="reqByCategory">按场景分类分布</div>
                         <div class="fpsTopGrid fpsReqCategories"></div>
 
-                        <div class="fpsPanelTitle" style="margin-top:1.1em;">客户端请求频率对比（点击客户端可向下细查接口与实录）</div>
+                        <div class="fpsPanelTitle" style="margin-top:1.1em;" data-i18n="reqClientCompare">客户端请求频率对比（点击客户端可向下细查接口与实录）</div>
                         <div class="fpsTableWrap">
                             <table class="fpsTable">
                                 <thead>
                                     <tr>
-                                        <th>客户端</th>
-                                        <th>平台</th>
-                                        <th class="fpsNum">总请求</th>
-                                        <th class="fpsNum">峰值/分</th>
-                                        <th class="fpsNum">登录</th>
-                                        <th class="fpsNum">媒体库</th>
-                                        <th class="fpsNum">详情</th>
-                                        <th class="fpsNum">播放</th>
-                                        <th class="fpsNum">图片</th>
-                                        <th class="fpsNum">错误</th>
-                                        <th class="fpsNum">均次播放</th>
+                                        <th data-i18n="colClient">客户端</th>
+                                        <th data-i18n="colPlatform">平台</th>
+                                        <th class="fpsNum" data-i18n="colTotalReq">总请求</th>
+                                        <th class="fpsNum" data-i18n="colPeakRpm">峰值/分</th>
+                                        <th class="fpsNum" data-i18n="colCatLogin">登录</th>
+                                        <th class="fpsNum" data-i18n="colCatLibrary">媒体库</th>
+                                        <th class="fpsNum" data-i18n="colCatDetail">详情</th>
+                                        <th class="fpsNum" data-i18n="colCatPlayback">播放</th>
+                                        <th class="fpsNum" data-i18n="colCatImages">图片</th>
+                                        <th class="fpsNum" data-i18n="colErrors">错误</th>
+                                        <th class="fpsNum" data-i18n="colReqPerPlay">均次播放</th>
                                     </tr>
                                 </thead>
                                 <tbody class="fpsReqClients"></tbody>
                             </table>
                         </div>
 
-                        <div class="fpsPanelTitle" style="margin-top:1.1em;">高频请求接口明细（Top 30）</div>
+                        <div class="fpsPanelTitle" style="margin-top:1.1em;" data-i18n="reqTopEndpoints">高频请求接口明细（Top 30）</div>
                         <div class="fpsTableWrap">
                             <table class="fpsTable">
                                 <thead>
                                     <tr>
-                                        <th>场景</th>
-                                        <th>请求接口</th>
-                                        <th class="fpsNum">请求次数</th>
-                                        <th class="fpsNum">占比</th>
-                                        <th class="fpsNum">错误(4xx/5xx)</th>
-                                        <th class="fpsNum">出站流量</th>
-                                        <th>主要客户端</th>
+                                        <th data-i18n="colCategory">场景</th>
+                                        <th data-i18n="colEndpoint">请求接口</th>
+                                        <th class="fpsNum" data-i18n="colReqCount">请求次数</th>
+                                        <th class="fpsNum" data-i18n="colShare">占比</th>
+                                        <th class="fpsNum" data-i18n="colErr45xx">错误(4xx/5xx)</th>
+                                        <th class="fpsNum" data-i18n="colOutboundTraffic">出站流量</th>
+                                        <th data-i18n="colTopClient">主要客户端</th>
                                     </tr>
                                 </thead>
                                 <tbody class="fpsReqEndpoints"></tbody>
                             </table>
                         </div>
 
-                        <div class="fpsPanelTitle" style="margin-top:1.1em;">近期单次行为请求实录（登录 / 打开媒体库 / 播放影片）</div>
+                        <div class="fpsPanelTitle" style="margin-top:1.1em;" data-i18n="reqRecentTraces">近期单次行为请求实录（登录 / 打开媒体库 / 播放影片）</div>
                         <div class="fpsReqTraces"></div>
                         <p class="fpsReqStatus fpsMuted" role="status"></p>
                     </div>
@@ -732,6 +732,489 @@
                 var page = document.querySelector('.ferrofinPlaybackStatsPage');
                 if (!page) return;
 
+                var I18N = {
+                    zh: {
+                        pageTitle: '播放统计',
+                        pageDesc: '实时在播监控、今日概览、用户出站流量、客户端分布、请求频率及单部影片观看时长统计（+08:00 切日，进度 ≥ 90% 记完播）。',
+                        refreshNow: '立即刷新',
+                        todayOverview: '今日概览',
+                        autoRefresh30s: '每 30 秒自动刷新',
+                        kpiLiveSessions: '在播会话数',
+                        kpiPlaysToday: '今日播放次数',
+                        kpiWatchedToday: '今日观看时长',
+                        kpiWatchedSub: '按进度法口径统计',
+                        kpiActiveUsers: '今日活跃用户数',
+                        kpiActiveUsersSub: '今日至少播过 1 次',
+                        kpiTrafficToday: '今日出站流量',
+                        topItemsToday: '今日热门影片 Top 5',
+                        topUsersToday: '今日活跃用户 Top 5',
+                        topTrafficToday: '今日流量消耗 Top 5',
+                        liveNowTitle: '实时在播',
+                        autoRefresh5s: '每 5 秒自动刷新',
+                        colUser: '用户',
+                        colItem: '影片',
+                        colProgress: '进度',
+                        colStatus: '状态',
+                        colPlayMethod: '播放方式',
+                        colClient: '客户端',
+                        colPosition: '已播时长',
+                        emptyLive: '当前没有人在播放',
+                        tabUsers: '用户榜',
+                        tabItems: '单部榜',
+                        tabClients: '客户端分布',
+                        tabRequests: '请求频率',
+                        days1: '1 天',
+                        days7: '7 天',
+                        days30: '30 天',
+                        days90: '90 天',
+                        ariaUserSort: '用户排序',
+                        ariaItemSort: '影片排序',
+                        sortPlays: '按播放次数',
+                        sortBytes: '按消耗流量',
+                        sortWatched: '按总观看时长',
+                        sortLastPlayed: '按最近播放',
+                        sortAvgWatched: '按平均单次时长',
+                        searchUsers: '搜索用户名…',
+                        searchItems: '搜索影片名…',
+                        colTraffic: '消耗流量',
+                        colPlays: '播放次数',
+                        colDistinctItems: '播放部数',
+                        colTotalWatched: '总时长',
+                        colAvgWatched: '平均单次',
+                        colAvgWatchedFull: '平均单次时长',
+                        colCompleted: '完播数',
+                        colLiveNow: '当前在播',
+                        colLastPlayed: '最近播放',
+                        colRuntime: '片长',
+                        colUniqueUsers: '观看人数',
+                        colCompletionRate: '完播率',
+                        emptyPlayback: '所选时间窗口内暂无播放记录',
+                        prevPage: '上一页',
+                        nextPage: '下一页',
+                        clientAccessTitle: '客户端访问控制',
+                        clientAccessDesc: '管理员账号和 API 密钥始终放行。规则依据客户端申报的信息判断。',
+                        accessModeLabel: '访问模式',
+                        modeDisabled: '停用名单',
+                        modeBlacklist: '黑名单 · 拦截匹配客户端',
+                        modeWhitelist: '白名单 · 仅允许匹配客户端',
+                        allowWebLabel: '允许普通用户登录网页端',
+                        allowUnknownLabel: '白名单模式允许未知客户端',
+                        ariaRuleList: '添加到名单',
+                        ariaRuleKind: '规则类型',
+                        ariaRuleValue: '规则值',
+                        blacklist: '黑名单',
+                        whitelist: '白名单',
+                        ruleKindApp: '客户端名称',
+                        ruleKindPlatform: '平台',
+                        ruleKindKeyword: '标识关键词',
+                        addRule: '添加规则',
+                        saveApply: '保存并生效',
+                        rangeLabel: '统计时段',
+                        colPlatform: '平台',
+                        colUsersShort: '用户',
+                        colPlaysShort: '播放',
+                        colWatchedTime: '观看时长',
+                        colOutboundTraffic: '出站流量',
+                        colLastActive: '最近活动',
+                        colUserAccess: '普通用户访问',
+                        colListActions: '名单操作',
+                        clientFilterLabel: '客户端筛选',
+                        allClients: '全部客户端',
+                        traceActionLabel: '实录场景',
+                        allActions: '全部动作',
+                        actionPlayback: '播放影片',
+                        actionLibrary: '打开媒体库',
+                        actionLogin: '登录客户端',
+                        kpiTotalReq: '总请求次数',
+                        kpiPeakRpm: '峰值频率（每分钟）',
+                        kpiPeakRpmSub: '窗口内单分钟最高请求',
+                        kpiReqPerPlay: '均次播放请求',
+                        kpiImageShare: '图片与封面请求',
+                        reqByCategory: '按场景分类分布',
+                        reqClientCompare: '客户端请求频率对比（点击客户端可向下细查接口与实录）',
+                        colTotalReq: '总请求',
+                        colPeakRpm: '峰值/分',
+                        colCatLogin: '登录',
+                        colCatLibrary: '媒体库',
+                        colCatDetail: '详情',
+                        colCatPlayback: '播放',
+                        colCatImages: '图片',
+                        colErrors: '错误',
+                        colReqPerPlay: '均次播放',
+                        reqTopEndpoints: '高频请求接口明细（Top 30）',
+                        colCategory: '场景',
+                        colEndpoint: '请求接口',
+                        colReqCount: '请求次数',
+                        colShare: '占比',
+                        colErr45xx: '错误(4xx/5xx)',
+                        colTopClient: '主要客户端',
+                        reqRecentTraces: '近期单次行为请求实录（登录 / 打开媒体库 / 播放影片）',
+                        noDataToday: '今日暂无数据',
+                        noTrafficToday: '今日暂无流量数据',
+                        liveUsersSub: '活跃在播用户 {0}',
+                        avgWatchedSub: '平均单次 {0}',
+                        mediaTrafficSub: '媒体流 {0}',
+                        updatedAt: '更新于 {0}',
+                        loadOverviewErr: '加载概览失败：{0}',
+                        adminPermissionHint: '请确认管理员权限',
+                        statusPaused: '已暂停',
+                        statusPlaying: '播放中',
+                        liveRefreshAt: '每 5 秒刷新 · {0}',
+                        loadingUserDetail: '正在加载用户详情…',
+                        userDetailTitle: '用户详情：{0}（近 {1} 天）',
+                        collapse: '收起',
+                        totalTrafficBadge: '总流量 {0}',
+                        mediaTrafficBadge: '媒体流 {0}',
+                        requestCountBadge: '请求数 {0}',
+                        dailyTrafficHint: '每日流量趋势（鼠标悬停查看日期、流量与时长）',
+                        dailyWatchHint: '每日观看趋势（鼠标悬停查看日期、流量与时长）',
+                        dailyTrafficTab: '每日流量',
+                        dailyWatchTab: '观看时长',
+                        recentPlaysTitle: '最近播放记录（最多 50 条）',
+                        noRecentPlays: '暂无最近播放',
+                        colStartedAt: '开始时间',
+                        colCompletedShort: '完播',
+                        yes: '是',
+                        no: '否',
+                        loadUserDetailErr: '加载用户详情失败',
+                        mediaPrefix: '媒体 {0}',
+                        usersPageInfo: '第 {0} / {1} 页（共 {2} 人）',
+                        loadingItemDetail: '正在加载影片详情…',
+                        itemDetailTitle: '影片详情：{0}（近 {1} 天）',
+                        dailyWatchShort: '每日观看趋势',
+                        perUserTitle: '按用户观看分布（最多 50 人）',
+                        noPerUser: '暂无用户观看记录',
+                        loadItemDetailErr: '加载影片详情失败',
+                        itemsPageInfo: '第 {0} / {1} 页（共 {2} 部）',
+                        noRules: '暂无规则',
+                        ruleModified: '规则已修改，保存后生效',
+                        removeRuleAria: '从{0}移除 {1}',
+                        ruleExists: '该规则已在名单中',
+                        ruleLimit: '每个名单最多可设置 100 条规则',
+                        ruleAdded: '规则已添加，保存后生效',
+                        loadAccessErr: '无法读取客户端访问设置，请刷新重试',
+                        loadingName: '正在加载 {0}',
+                        close: '关闭',
+                        activeUsersHeading: '活跃用户',
+                        rawIdentifiersHeading: '客户端原始标识',
+                        noClientHeader: '无 Client',
+                        loadClientDetailErr: '无法读取客户端详情',
+                        loadingClients: '正在加载客户端分布…',
+                        trafficShareText: '{0} · 流量占比 {1}',
+                        trafficShareAria: '{0} 流量占比',
+                        platformSummary: '{0} 人 · {1} 次播放（{2}） · {3}',
+                        actionBlock: '拉黑',
+                        actionAllow: '加白',
+                        emptyClients: '所选时段内暂无客户端活动',
+                        loadClientsErr: '无法读取客户端分布，请刷新重试',
+                        placeholderApp: '如 Infuse',
+                        placeholderPlatform: '如 tv',
+                        placeholderKeyword: '如 aria2',
+                        selectValidPlatform: '请选择列表中的平台',
+                        saving: '正在保存…',
+                        accessSaved: '访问设置已生效',
+                        accessSaveErr: '保存失败，请检查规则后重试',
+                        loadingRequests: '正在加载请求频率统计…',
+                        errRequestsSub: '错误请求 {0} 次',
+                        peakRpmUnit: '{0} /分',
+                        totalPlaysSub: '累计播放 {0} 次',
+                        imageReqSub: '{0} 次图片请求',
+                        catSummary: '{0} 次 · 占比 {1}',
+                        catFooter: '流量 {0} · 错误 {1}',
+                        emptyTraces: '当前运行周期内暂无匹配的登录 / 打开媒体库 / 播放影片实录',
+                        traceMeta: '共 {0} 次请求{1} · 耗时 {2}{3} · {4}',
+                        traceErrPart: '（错误 {0}）',
+                        traceEndpointErr: ' (错 {0})',
+                        emptyRequests: '所选时段内暂无请求频率记录（上线后随客户端访问自动累积）',
+                        loadRequestsErr: '无法读取请求频率统计，请刷新重试',
+                        userMetricRow: '{0} 次 · {1}',
+                        itemMetricRow: '{0} · {1} 次',
+                        trafficMetricRow: '{0}（媒体 {1}）',
+                        dailyTip: '{0}：{1} 次 · {2}',
+                        dailyTipTraffic: ' · 流量 {0}',
+                        userDetailPlayRow: '{0} · {1} · {2} 次播放 · {3}',
+                        platPc: 'PC',
+                        platIos: 'iOS / iPadOS',
+                        platAndroid: 'Android',
+                        platTv: 'TV',
+                        platWeb: '网页',
+                        platOther: '其他 / 未知',
+                        accessAllowed: '允许',
+                        accessBlocked: '限制',
+                        accessMixed: '部分限制',
+                        ruleTagApp: '客户端',
+                        ruleTagPlatform: '平台',
+                        ruleTagKeyword: '关键词',
+                        catLogin: '登录与会话',
+                        catLibrary: '媒体库浏览',
+                        catItemDetail: '影片详情',
+                        catPlayback: '影片播放与进度',
+                        catImages: '图片与封面',
+                        catOther: '其他接口'
+                    },
+                    en: {
+                        pageTitle: 'Playback Stats',
+                        pageDesc: 'Live playback sessions, daily overview, outbound traffic, client breakdown, request frequency, and per-title watch time (+08:00 day boundary; >= 90% counts as completed).',
+                        refreshNow: 'Refresh Now',
+                        todayOverview: 'Today\'s Overview',
+                        autoRefresh30s: 'Auto-refreshes every 30s',
+                        kpiLiveSessions: 'Active Streams',
+                        kpiPlaysToday: 'Plays Today',
+                        kpiWatchedToday: 'Watch Time Today',
+                        kpiWatchedSub: 'Measured by playback progress',
+                        kpiActiveUsers: 'Active Users Today',
+                        kpiActiveUsersSub: 'At least 1 play today',
+                        kpiTrafficToday: 'Outbound Traffic Today',
+                        topItemsToday: 'Top 5 Titles Today',
+                        topUsersToday: 'Top 5 Users Today',
+                        topTrafficToday: 'Top 5 Traffic Consumers Today',
+                        liveNowTitle: 'Now Playing',
+                        autoRefresh5s: 'Auto-refreshes every 5s',
+                        colUser: 'User',
+                        colItem: 'Title',
+                        colProgress: 'Progress',
+                        colStatus: 'Status',
+                        colPlayMethod: 'Play Method',
+                        colClient: 'Client',
+                        colPosition: 'Position',
+                        emptyLive: 'No active playback right now',
+                        tabUsers: 'Users',
+                        tabItems: 'Titles',
+                        tabClients: 'Clients',
+                        tabRequests: 'Request Frequency',
+                        days1: '1d',
+                        days7: '7d',
+                        days30: '30d',
+                        days90: '90d',
+                        ariaUserSort: 'Sort users',
+                        ariaItemSort: 'Sort titles',
+                        sortPlays: 'By Plays',
+                        sortBytes: 'By Traffic',
+                        sortWatched: 'By Watch Time',
+                        sortLastPlayed: 'By Last Played',
+                        sortAvgWatched: 'By Avg Session',
+                        searchUsers: 'Search username…',
+                        searchItems: 'Search title…',
+                        colTraffic: 'Traffic',
+                        colPlays: 'Plays',
+                        colDistinctItems: 'Titles',
+                        colTotalWatched: 'Watch Time',
+                        colAvgWatched: 'Avg Session',
+                        colAvgWatchedFull: 'Avg Watch Time',
+                        colCompleted: 'Completed',
+                        colLiveNow: 'Live',
+                        colLastPlayed: 'Last Played',
+                        colRuntime: 'Runtime',
+                        colUniqueUsers: 'Viewers',
+                        colCompletionRate: 'Completion',
+                        emptyPlayback: 'No playback records in the selected window',
+                        prevPage: 'Previous',
+                        nextPage: 'Next',
+                        clientAccessTitle: 'Client Access Control',
+                        clientAccessDesc: 'Administrator accounts and API keys are always allowed. Rules match the headers reported by clients.',
+                        accessModeLabel: 'Access Mode',
+                        modeDisabled: 'List Disabled',
+                        modeBlacklist: 'Blacklist · Block matching clients',
+                        modeWhitelist: 'Whitelist · Allow only matching clients',
+                        allowWebLabel: 'Allow regular users to sign in on the web client',
+                        allowUnknownLabel: 'Allow unknown clients in whitelist mode',
+                        ariaRuleList: 'Target list',
+                        ariaRuleKind: 'Rule type',
+                        ariaRuleValue: 'Rule value',
+                        blacklist: 'Blacklist',
+                        whitelist: 'Whitelist',
+                        ruleKindApp: 'Client App',
+                        ruleKindPlatform: 'Platform',
+                        ruleKindKeyword: 'Keyword',
+                        addRule: 'Add Rule',
+                        saveApply: 'Save & Apply',
+                        rangeLabel: 'Time Range',
+                        colPlatform: 'Platform',
+                        colUsersShort: 'Users',
+                        colPlaysShort: 'Plays',
+                        colWatchedTime: 'Watch Time',
+                        colOutboundTraffic: 'Traffic',
+                        colLastActive: 'Last Active',
+                        colUserAccess: 'User Access',
+                        colListActions: 'Actions',
+                        clientFilterLabel: 'Client',
+                        allClients: 'All Clients',
+                        traceActionLabel: 'Action',
+                        allActions: 'All Actions',
+                        actionPlayback: 'Play Title',
+                        actionLibrary: 'Open Library',
+                        actionLogin: 'Client Login',
+                        kpiTotalReq: 'Total Requests',
+                        kpiPeakRpm: 'Peak Rate (RPM)',
+                        kpiPeakRpmSub: 'Highest single-minute count in window',
+                        kpiReqPerPlay: 'Requests / Play',
+                        kpiImageShare: 'Image & Artwork Share',
+                        reqByCategory: 'Breakdown by Category',
+                        reqClientCompare: 'Client Request Comparison (click a client to inspect endpoints & traces)',
+                        colTotalReq: 'Requests',
+                        colPeakRpm: 'Peak/min',
+                        colCatLogin: 'Login',
+                        colCatLibrary: 'Library',
+                        colCatDetail: 'Detail',
+                        colCatPlayback: 'Playback',
+                        colCatImages: 'Images',
+                        colErrors: 'Errors',
+                        colReqPerPlay: 'Req/Play',
+                        reqTopEndpoints: 'Top Request Endpoints (Top 30)',
+                        colCategory: 'Category',
+                        colEndpoint: 'Endpoint',
+                        colReqCount: 'Requests',
+                        colShare: 'Share',
+                        colErr45xx: 'Errors (4xx/5xx)',
+                        colTopClient: 'Top Client',
+                        reqRecentTraces: 'Recent Action Traces (Login / Open Library / Play Title)',
+                        noDataToday: 'No data yet today',
+                        noTrafficToday: 'No traffic data yet today',
+                        liveUsersSub: '{0} active viewers',
+                        avgWatchedSub: 'Avg {0}',
+                        mediaTrafficSub: 'Media {0}',
+                        updatedAt: 'Updated {0}',
+                        loadOverviewErr: 'Failed to load overview: {0}',
+                        adminPermissionHint: 'Please verify administrator permissions',
+                        statusPaused: 'Paused',
+                        statusPlaying: 'Playing',
+                        liveRefreshAt: '5s refresh · {0}',
+                        loadingUserDetail: 'Loading user details…',
+                        userDetailTitle: 'User Details: {0} (Last {1}d)',
+                        collapse: 'Collapse',
+                        totalTrafficBadge: 'Total {0}',
+                        mediaTrafficBadge: 'Media {0}',
+                        requestCountBadge: 'Requests {0}',
+                        dailyTrafficHint: 'Daily traffic trend (hover bars for date, traffic, and watch time)',
+                        dailyWatchHint: 'Daily watch time trend (hover bars for date, traffic, and watch time)',
+                        dailyTrafficTab: 'Daily Traffic',
+                        dailyWatchTab: 'Watch Time',
+                        recentPlaysTitle: 'Recent Plays (up to 50)',
+                        noRecentPlays: 'No recent plays',
+                        colStartedAt: 'Started At',
+                        colCompletedShort: 'Done',
+                        yes: 'Yes',
+                        no: 'No',
+                        loadUserDetailErr: 'Failed to load user details',
+                        mediaPrefix: 'Media {0}',
+                        usersPageInfo: 'Page {0} / {1} ({2} users)',
+                        loadingItemDetail: 'Loading title details…',
+                        itemDetailTitle: 'Title Details: {0} (Last {1}d)',
+                        dailyWatchShort: 'Daily watch trend',
+                        perUserTitle: 'Watch Breakdown by User (up to 50)',
+                        noPerUser: 'No viewer records',
+                        loadItemDetailErr: 'Failed to load title details',
+                        itemsPageInfo: 'Page {0} / {1} ({2} titles)',
+                        noRules: 'No rules',
+                        ruleModified: 'Rules updated — click Save & Apply to take effect',
+                        removeRuleAria: 'Remove {1} from {0}',
+                        ruleExists: 'Rule already exists in this list',
+                        ruleLimit: 'Up to 100 rules per list',
+                        ruleAdded: 'Rule added — click Save & Apply to take effect',
+                        loadAccessErr: 'Unable to load client access settings. Please refresh.',
+                        loadingName: 'Loading {0}…',
+                        close: 'Close',
+                        activeUsersHeading: 'Active Users',
+                        rawIdentifiersHeading: 'Raw Client Identifiers',
+                        noClientHeader: 'No Client Header',
+                        loadClientDetailErr: 'Unable to load client details',
+                        loadingClients: 'Loading client breakdown…',
+                        trafficShareText: '{0} · {1} of traffic',
+                        trafficShareAria: '{0} traffic share',
+                        platformSummary: '{0} users · {1} plays ({2}) · {3}',
+                        actionBlock: 'Block',
+                        actionAllow: 'Allow',
+                        emptyClients: 'No client activity in the selected window',
+                        loadClientsErr: 'Unable to load client breakdown. Please refresh.',
+                        placeholderApp: 'e.g. Infuse',
+                        placeholderPlatform: 'e.g. tv',
+                        placeholderKeyword: 'e.g. aria2',
+                        selectValidPlatform: 'Please select a platform from the list',
+                        saving: 'Saving…',
+                        accessSaved: 'Client access settings saved and applied',
+                        accessSaveErr: 'Save failed. Please check the rules and try again.',
+                        loadingRequests: 'Loading request frequency stats…',
+                        errRequestsSub: '{0} error requests',
+                        peakRpmUnit: '{0} /min',
+                        totalPlaysSub: '{0} total plays',
+                        imageReqSub: '{0} image requests',
+                        catSummary: '{0} reqs · {1} share',
+                        catFooter: 'Traffic {0} · Errors {1}',
+                        emptyTraces: 'No matching login / library / playback traces in this server uptime',
+                        traceMeta: '{0} requests{1} · {2}{3} · {4}',
+                        traceErrPart: ' ({0} err)',
+                        traceEndpointErr: ' ({0} err)',
+                        emptyRequests: 'No request frequency records in the selected window yet',
+                        loadRequestsErr: 'Unable to load request frequency stats. Please refresh.',
+                        userMetricRow: '{0} plays · {1}',
+                        itemMetricRow: '{0} · {1} plays',
+                        trafficMetricRow: '{0} (Media {1})',
+                        dailyTip: '{0}: {1} plays · {2}',
+                        dailyTipTraffic: ' · Traffic {0}',
+                        userDetailPlayRow: '{0} · {1} · {2} plays · {3}',
+                        platPc: 'PC',
+                        platIos: 'iOS / iPadOS',
+                        platAndroid: 'Android',
+                        platTv: 'TV',
+                        platWeb: 'Web',
+                        platOther: 'Other / Unknown',
+                        accessAllowed: 'Allowed',
+                        accessBlocked: 'Blocked',
+                        accessMixed: 'Partial',
+                        ruleTagApp: 'App',
+                        ruleTagPlatform: 'Platform',
+                        ruleTagKeyword: 'Keyword',
+                        catLogin: 'Login & Session',
+                        catLibrary: 'Library Browse',
+                        catItemDetail: 'Item Details',
+                        catPlayback: 'Playback & Progress',
+                        catImages: 'Images & Artwork',
+                        catOther: 'Other APIs'
+                    }
+                };
+
+                function detectLocale() {
+                    var lang = '';
+                    try {
+                        var uid = window.ApiClient && typeof ApiClient.getCurrentUserId === 'function' ? ApiClient.getCurrentUserId() : '';
+                        if (uid && window.localStorage) lang = localStorage.getItem(uid + '-language') || '';
+                    } catch (e) {}
+                    if (!lang && document.documentElement) lang = document.documentElement.lang || '';
+                    if (!lang && typeof navigator !== 'undefined') lang = navigator.language || '';
+                    if (!lang) return 'zh';
+                    return /^zh/i.test(lang) ? 'zh' : 'en';
+                }
+
+                var currentLang = detectLocale();
+
+                function t(key) {
+                    var pack = I18N[currentLang] || I18N.zh;
+                    var tpl = (pack[key] !== undefined ? pack[key] : I18N.zh[key]) || key;
+                    for (var i = 1; i < arguments.length; i += 1) {
+                        tpl = tpl.replace(new RegExp('\\{' + (i - 1) + '\\}', 'g'), String(arguments[i]));
+                    }
+                    return tpl;
+                }
+
+                function applyStaticI18n() {
+                    currentLang = detectLocale();
+                    page.querySelectorAll('[data-i18n]').forEach(function (node) {
+                        node.textContent = t(node.getAttribute('data-i18n'));
+                    });
+                    page.querySelectorAll('[data-i18n-placeholder]').forEach(function (node) {
+                        node.setAttribute('placeholder', t(node.getAttribute('data-i18n-placeholder')));
+                    });
+                    page.querySelectorAll('[data-i18n-aria]').forEach(function (node) {
+                        node.setAttribute('aria-label', t(node.getAttribute('data-i18n-aria')));
+                    });
+                    if (typeof updateRuleSuggestions === 'function') {
+                        updateRuleSuggestions();
+                    }
+                    if (clientState && clientState.access) {
+                        renderRules();
+                    }
+                }
+
                 var state = {
                     tab: 'users',
                     users: { rangeDays: 30, sort: 'PlaysDesc', search: '', page: 1, pageSize: 50, total: 0, selectedId: null },
@@ -762,6 +1245,13 @@
                     if (!Number.isFinite(n)) return '—';
                     if (n <= 0) return '0';
                     var totalSec = Math.floor(n / 1000);
+                    if (currentLang === 'en') {
+                        if (totalSec < 60) return totalSec + 's';
+                        var eMin = Math.floor(totalSec / 60);
+                        var eSec = totalSec % 60;
+                        if (eMin < 60) return eSec > 0 ? (eMin + 'm ' + eSec + 's') : (eMin + 'm');
+                        return Math.floor(eMin / 60) + 'h ' + (eMin % 60) + 'm';
+                    }
                     if (totalSec < 60) return totalSec + ' 秒';
                     var totalMin = Math.floor(totalSec / 60);
                     var sec = totalSec % 60;
@@ -790,7 +1280,11 @@
                     if (!iso) return '—';
                     var d = new Date(iso);
                     if (Number.isNaN(d.getTime())) return '—';
-                    return d.toLocaleString('zh-CN', { hour12: false });
+                    return d.toLocaleString(currentLang === 'en' ? 'en-US' : 'zh-CN', { hour12: false });
+                }
+
+                function fmtClock() {
+                    return new Date().toLocaleTimeString(currentLang === 'en' ? 'en-US' : 'zh-CN', { hour12: false });
                 }
 
                 function fmtBytes(bytes) {
@@ -830,15 +1324,15 @@
                 function renderTopList(container, rows, isUsers) {
                     clear(container);
                     if (!rows || rows.length === 0) {
-                        container.appendChild(el('div', 'fpsEmpty', '今日暂无数据'));
+                        container.appendChild(el('div', 'fpsEmpty', t('noDataToday')));
                         return;
                     }
                     rows.forEach(function (r, idx) {
                         var row = el('div', 'fpsTopRow');
                         row.appendChild(el('span', 'fpsTopName', (idx + 1) + '. ' + (r.Name || '—')));
                         var metric = isUsers
-                            ? (fmtInt(r.Plays) + ' 次 · ' + fmtDuration(r.WatchedMs))
-                            : (fmtDuration(r.WatchedMs) + ' · ' + fmtInt(r.Plays) + ' 次');
+                            ? t('userMetricRow', fmtInt(r.Plays), fmtDuration(r.WatchedMs))
+                            : t('itemMetricRow', fmtDuration(r.WatchedMs), fmtInt(r.Plays));
                         row.appendChild(el('span', 'fpsNum fpsMuted', metric));
                         container.appendChild(row);
                     });
@@ -847,13 +1341,13 @@
                 function renderTopTrafficList(container, rows) {
                     clear(container);
                     if (!rows || rows.length === 0) {
-                        container.appendChild(el('div', 'fpsEmpty', '今日暂无流量数据'));
+                        container.appendChild(el('div', 'fpsEmpty', t('noTrafficToday')));
                         return;
                     }
                     rows.forEach(function (r, idx) {
                         var row = el('div', 'fpsTopRow fpsTopRowClickable');
                         row.appendChild(el('span', 'fpsTopName', (idx + 1) + '. ' + (r.Name || '—')));
-                        var metric = fmtBytes(r.BytesSent) + '（媒体 ' + fmtBytes(r.MediaBytesSent) + '）';
+                        var metric = t('trafficMetricRow', fmtBytes(r.BytesSent), fmtBytes(r.MediaBytesSent));
                         var cls = (Number(r.BytesSent) >= 30 * 1024 * 1024 * 1024) ? 'fpsNum fpsTrafficWarn' : 'fpsNum fpsMuted';
                         row.appendChild(el('span', cls, metric));
                         row.addEventListener('click', function () {
@@ -869,19 +1363,19 @@
                     return fetchJson('Ferrofin/Playback/Overview', { RangeDays: 1 }).then(function (data) {
                         showError(null);
                         page.querySelector('[data-kpi="liveSessions"]').textContent = fmtInt(data.LiveSessions);
-                        page.querySelector('[data-kpi-sub="liveUsers"]').textContent = '活跃在播用户 ' + fmtInt(data.LiveUsers);
+                        page.querySelector('[data-kpi-sub="liveUsers"]').textContent = t('liveUsersSub', fmtInt(data.LiveUsers));
                         page.querySelector('[data-kpi="plays"]').textContent = fmtInt(data.Plays);
-                        page.querySelector('[data-kpi-sub="avgWatched"]').textContent = '平均单次 ' + fmtDuration(data.AvgWatchedMs);
+                        page.querySelector('[data-kpi-sub="avgWatched"]').textContent = t('avgWatchedSub', fmtDuration(data.AvgWatchedMs));
                         page.querySelector('[data-kpi="watched"]').textContent = fmtDuration(data.WatchedMs);
                         page.querySelector('[data-kpi="activeUsers"]').textContent = fmtInt(data.ActiveUsers);
                         page.querySelector('[data-kpi="traffic"]').textContent = fmtBytes(data.TotalBytesSent);
-                        page.querySelector('[data-kpi-sub="mediaTraffic"]').textContent = '媒体流 ' + fmtBytes(data.MediaBytesSent);
+                        page.querySelector('[data-kpi-sub="mediaTraffic"]').textContent = t('mediaTrafficSub', fmtBytes(data.MediaBytesSent));
                         renderTopList(page.querySelector('.fpsTopItems'), data.TopItems, false);
                         renderTopList(page.querySelector('.fpsTopUsers'), data.TopUsers, true);
                         renderTopTrafficList(page.querySelector('.fpsTopTrafficUsers'), data.TopTrafficUsers);
-                        page.querySelector('.fpsOverviewUpdated').textContent = '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+                        page.querySelector('.fpsOverviewUpdated').textContent = t('updatedAt', fmtClock());
                     }).catch(function (err) {
-                        showError('加载概览失败：' + (err && err.status ? ('HTTP ' + err.status) : '请确认管理员权限'));
+                        showError(t('loadOverviewErr', err && err.status ? ('HTTP ' + err.status) : t('adminPermissionHint')));
                     });
                 }
 
@@ -912,7 +1406,7 @@
                                 tr.appendChild(progTd);
 
                                 var stTd = el('td');
-                                stTd.appendChild(el('span', s.IsPaused ? 'fpsBadge fpsBadgePaused' : 'fpsBadge', s.IsPaused ? '已暂停' : '播放中'));
+                                stTd.appendChild(el('span', s.IsPaused ? 'fpsBadge fpsBadgePaused' : 'fpsBadge', s.IsPaused ? t('statusPaused') : t('statusPlaying')));
                                 tr.appendChild(stTd);
 
                                 tr.appendChild(el('td', '', s.PlayMethod || '—'));
@@ -922,7 +1416,7 @@
                                 tbody.appendChild(tr);
                             });
                         }
-                        page.querySelector('.fpsLiveUpdated').textContent = '每 5 秒刷新 · ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+                        page.querySelector('.fpsLiveUpdated').textContent = t('liveRefreshAt', fmtClock());
                     }).catch(function () {
                         /* keep previous live snapshot on transient poll blip */
                     });
@@ -943,9 +1437,9 @@
                         var pct = v > 0 ? Math.max(4, Math.round((v / maxVal) * 100)) : 2;
                         bar.style.height = pct + '%';
                         if (v <= 0) bar.style.opacity = '0.2';
-                        var tip = d.Date + '：' + fmtInt(d.Plays) + ' 次 · ' + fmtDuration(d.WatchedMs);
+                        var tip = t('dailyTip', d.Date, fmtInt(d.Plays), fmtDuration(d.WatchedMs));
                         if (d.BytesSent !== undefined) {
-                            tip += ' · 流量 ' + fmtBytes(d.BytesSent);
+                            tip += t('dailyTipTraffic', fmtBytes(d.BytesSent));
                         }
                         bar.title = tip;
                         col.appendChild(bar);
@@ -958,12 +1452,12 @@
                     var box = page.querySelector('.fpsUserDetail');
                     box.classList.remove('hide');
                     clear(box);
-                    box.appendChild(el('div', 'fpsMuted', '正在加载用户详情…'));
+                    box.appendChild(el('div', 'fpsMuted', t('loadingUserDetail')));
                     fetchJson('Ferrofin/Playback/Users/' + encodeURIComponent(userId), { RangeDays: state.users.rangeDays }).then(function (data) {
                         clear(box);
                         var head = el('div', 'fpsDetailHead');
-                        head.appendChild(el('strong', '', '用户详情：' + (data.Summary.Name || userId) + '（近 ' + state.users.rangeDays + ' 天）'));
-                        var closeBtn = el('button', 'fpsPageBtn', '收起');
+                        head.appendChild(el('strong', '', t('userDetailTitle', data.Summary.Name || userId, state.users.rangeDays)));
+                        var closeBtn = el('button', 'fpsPageBtn', t('collapse'));
                         closeBtn.type = 'button';
                         closeBtn.addEventListener('click', function () {
                             state.users.selectedId = null;
@@ -973,18 +1467,18 @@
                         box.appendChild(head);
 
                         var meta = el('div', 'fpsDetailMeta');
-                        meta.appendChild(el('span', 'fpsBadge fpsBadgePaused', '总流量 ' + fmtBytes(data.Summary.BytesSent)));
-                        meta.appendChild(el('span', 'fpsBadge', '媒体流 ' + fmtBytes(data.Summary.MediaBytesSent)));
-                        meta.appendChild(el('span', 'fpsBadge', '请求数 ' + fmtInt(data.Summary.RequestCount)));
+                        meta.appendChild(el('span', 'fpsBadge fpsBadgePaused', t('totalTrafficBadge', fmtBytes(data.Summary.BytesSent))));
+                        meta.appendChild(el('span', 'fpsBadge', t('mediaTrafficBadge', fmtBytes(data.Summary.MediaBytesSent))));
+                        meta.appendChild(el('span', 'fpsBadge', t('requestCountBadge', fmtInt(data.Summary.RequestCount))));
                         box.appendChild(meta);
 
                         var chartHead = el('div', 'fpsChartBarHead');
-                        var chartLabel = el('div', 'fpsMuted', '每日流量趋势（鼠标悬停查看日期、流量与时长）');
+                        var chartLabel = el('div', 'fpsMuted', t('dailyTrafficHint'));
                         chartHead.appendChild(chartLabel);
                         var toggleWrap = el('div', 'fpsRangeGroup');
-                        var btnBytes = el('button', 'fpsPill fpsPillActive', '每日流量');
+                        var btnBytes = el('button', 'fpsPill fpsPillActive', t('dailyTrafficTab'));
                         btnBytes.type = 'button';
-                        var btnWatch = el('button', 'fpsPill', '观看时长');
+                        var btnWatch = el('button', 'fpsPill', t('dailyWatchTab'));
                         btnWatch.type = 'button';
                         toggleWrap.appendChild(btnBytes);
                         toggleWrap.appendChild(btnWatch);
@@ -998,27 +1492,27 @@
                         btnBytes.addEventListener('click', function () {
                             btnBytes.classList.add('fpsPillActive');
                             btnWatch.classList.remove('fpsPillActive');
-                            chartLabel.textContent = '每日流量趋势（鼠标悬停查看日期、流量与时长）';
+                            chartLabel.textContent = t('dailyTrafficHint');
                             clear(chartHost);
                             renderDailyChart(chartHost, data.Daily, 'bytes');
                         });
                         btnWatch.addEventListener('click', function () {
                             btnWatch.classList.add('fpsPillActive');
                             btnBytes.classList.remove('fpsPillActive');
-                            chartLabel.textContent = '每日观看趋势（鼠标悬停查看日期、流量与时长）';
+                            chartLabel.textContent = t('dailyWatchHint');
                             clear(chartHost);
                             renderDailyChart(chartHost, data.Daily, 'watched');
                         });
 
-                        box.appendChild(el('div', 'fpsPanelTitle', '最近播放记录（最多 50 条）'));
+                        box.appendChild(el('div', 'fpsPanelTitle', t('recentPlaysTitle')));
                         if (!data.Recent || data.Recent.length === 0) {
-                            box.appendChild(el('div', 'fpsEmpty', '暂无最近播放'));
+                            box.appendChild(el('div', 'fpsEmpty', t('noRecentPlays')));
                             return;
                         }
                         var tbl = el('table', 'fpsTable');
                         var thead = el('thead');
                         var htr = el('tr');
-                        ['影片', '开始时间', '观看时长', '完播', '播放方式'].forEach(function (h, i) {
+                        [t('colItem'), t('colStartedAt'), t('colWatchedTime'), t('colCompletedShort'), t('colPlayMethod')].forEach(function (h, i) {
                             htr.appendChild(el('th', i === 2 ? 'fpsNum' : '', h));
                         });
                         thead.appendChild(htr);
@@ -1029,7 +1523,7 @@
                             tr.appendChild(el('td', '', r.ItemName || r.ItemId));
                             tr.appendChild(el('td', '', fmtTime(r.StartedAt)));
                             tr.appendChild(el('td', 'fpsNum', fmtDuration(r.WatchedMs)));
-                            tr.appendChild(el('td', '', r.Completed ? '是' : '否'));
+                            tr.appendChild(el('td', '', r.Completed ? t('yes') : t('no')));
                             tr.appendChild(el('td', '', r.PlayMethod || '—'));
                             tbody.appendChild(tr);
                         });
@@ -1037,7 +1531,7 @@
                         box.appendChild(tbl);
                     }).catch(function () {
                         clear(box);
-                        box.appendChild(el('div', 'fpsEmpty', '加载用户详情失败'));
+                        box.appendChild(el('div', 'fpsEmpty', t('loadUserDetailErr')));
                     });
                 }
 
@@ -1063,7 +1557,7 @@
                                 var trafficTd = el('td', isHighTraffic ? 'fpsNum fpsTrafficWarn' : 'fpsNum');
                                 trafficTd.appendChild(el('span', '', fmtBytes(bytes)));
                                 if ((Number(row.MediaBytesSent) || 0) > 0) {
-                                    trafficTd.appendChild(el('span', 'fpsSubText', '媒体 ' + fmtBytes(row.MediaBytesSent)));
+                                    trafficTd.appendChild(el('span', 'fpsSubText', t('mediaPrefix', fmtBytes(row.MediaBytesSent))));
                                 }
                                 tr.appendChild(trafficTd);
                                 tr.appendChild(el('td', 'fpsNum', fmtInt(row.Plays)));
@@ -1083,7 +1577,7 @@
                             });
                         }
                         var totalPages = Math.max(1, Math.ceil(u.total / u.pageSize));
-                        page.querySelector('.fpsUsersPageInfo').textContent = '第 ' + u.page + ' / ' + totalPages + ' 页（共 ' + u.total + ' 人）';
+                        page.querySelector('.fpsUsersPageInfo').textContent = t('usersPageInfo', u.page, totalPages, u.total);
                         page.querySelector('.fpsUsersPrev').disabled = u.page <= 1;
                         page.querySelector('.fpsUsersNext').disabled = u.page >= totalPages;
                     });
@@ -1093,12 +1587,12 @@
                     var box = page.querySelector('.fpsItemDetail');
                     box.classList.remove('hide');
                     clear(box);
-                    box.appendChild(el('div', 'fpsMuted', '正在加载影片详情…'));
+                    box.appendChild(el('div', 'fpsMuted', t('loadingItemDetail')));
                     fetchJson('Ferrofin/Playback/Items/' + encodeURIComponent(itemId), { RangeDays: state.items.rangeDays }).then(function (data) {
                         clear(box);
                         var head = el('div', 'fpsDetailHead');
-                        head.appendChild(el('strong', '', '影片详情：' + (data.Summary.Name || itemId) + '（近 ' + state.items.rangeDays + ' 天）'));
-                        var closeBtn = el('button', 'fpsPageBtn', '收起');
+                        head.appendChild(el('strong', '', t('itemDetailTitle', data.Summary.Name || itemId, state.items.rangeDays)));
+                        var closeBtn = el('button', 'fpsPageBtn', t('collapse'));
                         closeBtn.type = 'button';
                         closeBtn.addEventListener('click', function () {
                             state.items.selectedId = null;
@@ -1107,18 +1601,18 @@
                         head.appendChild(closeBtn);
                         box.appendChild(head);
 
-                        box.appendChild(el('div', 'fpsMuted', '每日观看趋势'));
+                        box.appendChild(el('div', 'fpsMuted', t('dailyWatchShort')));
                         renderDailyChart(box, data.Daily);
 
-                        box.appendChild(el('div', 'fpsPanelTitle', '按用户观看分布（最多 50 人）'));
+                        box.appendChild(el('div', 'fpsPanelTitle', t('perUserTitle')));
                         if (!data.PerUser || data.PerUser.length === 0) {
-                            box.appendChild(el('div', 'fpsEmpty', '暂无用户观看记录'));
+                            box.appendChild(el('div', 'fpsEmpty', t('noPerUser')));
                             return;
                         }
                         var tbl = el('table', 'fpsTable');
                         var thead = el('thead');
                         var htr = el('tr');
-                        ['用户', '播放次数', '观看时长'].forEach(function (h, i) {
+                        [t('colUser'), t('colPlays'), t('colWatchedTime')].forEach(function (h, i) {
                             htr.appendChild(el('th', i > 0 ? 'fpsNum' : '', h));
                         });
                         thead.appendChild(htr);
@@ -1135,7 +1629,7 @@
                         box.appendChild(tbl);
                     }).catch(function () {
                         clear(box);
-                        box.appendChild(el('div', 'fpsEmpty', '加载影片详情失败'));
+                        box.appendChild(el('div', 'fpsEmpty', t('loadItemDetailErr')));
                     });
                 }
 
@@ -1177,15 +1671,15 @@
                             });
                         }
                         var totalPages = Math.max(1, Math.ceil(it.total / it.pageSize));
-                        page.querySelector('.fpsItemsPageInfo').textContent = '第 ' + it.page + ' / ' + totalPages + ' 页（共 ' + it.total + ' 部）';
+                        page.querySelector('.fpsItemsPageInfo').textContent = t('itemsPageInfo', it.page, totalPages, it.total);
                         page.querySelector('.fpsItemsPrev').disabled = it.page <= 1;
                         page.querySelector('.fpsItemsNext').disabled = it.page >= totalPages;
                     });
                 }
 
-                var platformLabels = { pc: 'PC', ios: 'iOS / iPadOS', android: 'Android', tv: 'TV', web: '网页', other: '其他 / 未知' };
-                var accessLabels = { allowed: '允许', blocked: '限制', mixed: '部分限制' };
-                var ruleLabels = { app: '客户端', platform: '平台', keyword: '关键词' };
+                var platformKeyMap = { pc: 'platPc', ios: 'platIos', android: 'platAndroid', tv: 'platTv', web: 'platWeb', other: 'platOther' };
+                var accessKeyMap = { allowed: 'accessAllowed', blocked: 'accessBlocked', mixed: 'accessMixed' };
+                var ruleKeyMap = { app: 'ruleTagApp', platform: 'ruleTagPlatform', keyword: 'ruleTagKeyword' };
                 var commonApps = ['Yamby', 'Hills', 'Infuse', 'VidHub', 'SenPlayer', 'Fileball', 'Forward',
                     'AfuseKt', 'Swiftfin', 'Findroid', 'Jellyfin Web', 'Jellyfin Android',
                     'Jellyfin Android TV', 'Jellyfin iOS', 'Jellyfin Media Player', 'Kodi', 'Emby', 'Unknown'];
@@ -1196,7 +1690,15 @@
                 var ruleValue = page.querySelector('.fpsRuleValue');
 
                 function platformName(key) {
-                    return platformLabels[key] || key;
+                    return platformKeyMap[key] ? t(platformKeyMap[key]) : key;
+                }
+
+                function accessLabel(key) {
+                    return accessKeyMap[key] ? t(accessKeyMap[key]) : key;
+                }
+
+                function ruleLabel(key) {
+                    return ruleKeyMap[key] ? t(ruleKeyMap[key]) : key;
                 }
 
                 function clientButton(label, handler) {
@@ -1210,19 +1712,19 @@
                     var list = page.querySelector('.fpsAccessRules');
                     clear(list);
                     ['Blacklist', 'Whitelist'].forEach(function (key) {
-                        var title = key === 'Blacklist' ? '黑名单' : '白名单';
+                        var title = key === 'Blacklist' ? t('blacklist') : t('whitelist');
                         var group = el('div', 'fpsToolbar');
                         group.appendChild(el('strong', '', title));
                         var rules = clientState.access[key];
-                        if (!rules.length) group.appendChild(el('span', 'fpsMuted', '暂无规则'));
+                        if (!rules.length) group.appendChild(el('span', 'fpsMuted', t('noRules')));
                         rules.forEach(function (rule, index) {
                             var value = rule.Kind === 'platform' ? platformName(rule.Value) : rule.Value;
-                            var button = clientButton(ruleLabels[rule.Kind] + ' · ' + value + ' ×', function () {
+                            var button = clientButton(ruleLabel(rule.Kind) + ' · ' + value + ' ×', function () {
                                 rules.splice(index, 1);
                                 renderRules();
-                                accessStatus.textContent = '规则已修改，保存后生效';
+                                accessStatus.textContent = t('ruleModified');
                             });
-                            button.setAttribute('aria-label', '从' + title + '移除 ' + value);
+                            button.setAttribute('aria-label', t('removeRuleAria', title, value));
                             group.appendChild(button);
                         });
                         list.appendChild(group);
@@ -1235,16 +1737,16 @@
                     if (list.some(function (rule) {
                         return rule.Kind === kind && rule.Value.toLowerCase() === value.toLowerCase();
                     })) {
-                        accessStatus.textContent = '该规则已在名单中';
+                        accessStatus.textContent = t('ruleExists');
                         return;
                     }
                     if (list.length >= 100) {
-                        accessStatus.textContent = '每个名单最多可设置 100 条规则';
+                        accessStatus.textContent = t('ruleLimit');
                         return;
                     }
                     list.push({ Kind: kind, Value: value });
                     renderRules();
-                    accessStatus.textContent = '规则已添加，保存后生效';
+                    accessStatus.textContent = t('ruleAdded');
                 }
 
                 function loadAccess() {
@@ -1259,7 +1761,7 @@
                         accessStatus.textContent = '';
                         renderRules();
                     }).catch(function () {
-                        accessStatus.textContent = '无法读取客户端访问设置，请刷新重试';
+                        accessStatus.textContent = t('loadAccessErr');
                     }).finally(function () { clientState.loadingAccess = false; });
                 }
 
@@ -1269,7 +1771,7 @@
                     var detail = page.querySelector('.fpsClientDetail');
                     clear(detail);
                     detail.classList.remove('hide');
-                    detail.appendChild(el('p', 'fpsMuted', '正在加载 ' + name));
+                    detail.appendChild(el('p', 'fpsMuted', t('loadingName', name)));
                     return fetchJson('Ferrofin/Playback/Clients/Detail', {
                         ClientApp: name, RangeDays: clientState.rangeDays
                     }).then(function (data) {
@@ -1277,7 +1779,7 @@
                         clear(detail);
                         var heading = el('div', 'fpsSectionHead');
                         heading.appendChild(el('h3', 'fpsSectionTitle', name));
-                        heading.appendChild(clientButton('关闭', function () {
+                        heading.appendChild(clientButton(t('close'), function () {
                             clientState.selected = null;
                             clientState.detailRequest += 1;
                             detail.classList.add('hide');
@@ -1286,28 +1788,27 @@
                         var users = el('ul');
                         data.Users.forEach(function (user) {
                             var m = user.Metrics;
-                            users.appendChild(el('li', '', user.Name + ' · ' + fmtBytes(m.BytesSent) + ' · ' +
-                                m.Plays + ' 次播放 · ' + fmtDuration(m.WatchedMs)));
+                            users.appendChild(el('li', '', t('userDetailPlayRow', user.Name, fmtBytes(m.BytesSent), m.Plays, fmtDuration(m.WatchedMs))));
                         });
-                        detail.appendChild(el('h4', '', '活跃用户'));
+                        detail.appendChild(el('h4', '', t('activeUsersHeading')));
                         detail.appendChild(users);
-                        detail.appendChild(el('h4', '', '客户端原始标识'));
+                        detail.appendChild(el('h4', '', t('rawIdentifiersHeading')));
                         var variants = el('ul');
                         data.Variants.forEach(function (variant) {
-                            var row = el('li', '', [platformName(variant.Platform), variant.RawClient || '无 Client',
-                                variant.Device, variant.UserAgent, accessLabels[variant.Access]].filter(Boolean).join(' · '));
+                            var row = el('li', '', [platformName(variant.Platform), variant.RawClient || t('noClientHeader'),
+                                variant.Device, variant.UserAgent, accessLabel(variant.Access)].filter(Boolean).join(' · '));
                             variants.appendChild(row);
                         });
                         detail.appendChild(variants);
                     }).catch(function () {
-                        if (request === clientState.detailRequest) detail.textContent = '无法读取客户端详情';
+                        if (request === clientState.detailRequest) detail.textContent = t('loadClientDetailErr');
                     });
                 }
 
                 function loadClients() {
                     var request = ++clientState.request;
                     var status = page.querySelector('.fpsClientStatus');
-                    status.textContent = '正在加载客户端分布…';
+                    status.textContent = t('loadingClients');
                     loadAccess();
                     return fetchJson('Ferrofin/Playback/Clients', { RangeDays: clientState.rangeDays }).then(function (data) {
                         if (request !== clientState.request) return;
@@ -1318,15 +1819,14 @@
                         data.Platforms.forEach(function (row) {
                             var panel = el('div', 'fpsPanel');
                             panel.appendChild(el('strong', '', platformName(row.Name)));
-                            var value = el('p', '', fmtBytes(row.Metrics.BytesSent) + ' · 流量占比 ' + fmtPct(row.TrafficShare));
+                            var value = el('p', '', t('trafficShareText', fmtBytes(row.Metrics.BytesSent), fmtPct(row.TrafficShare)));
                             var meter = el('meter');
                             meter.max = 1;
                             meter.value = row.TrafficShare;
-                            meter.setAttribute('aria-label', platformName(row.Name) + ' 流量占比');
+                            meter.setAttribute('aria-label', t('trafficShareAria', platformName(row.Name)));
                             panel.appendChild(value);
                             panel.appendChild(meter);
-                            panel.appendChild(el('span', 'fpsMuted', row.ActiveUsers + ' 人 · ' + row.Metrics.Plays +
-                                ' 次播放（' + fmtPct(row.PlayShare) + '） · ' + fmtDuration(row.Metrics.WatchedMs)));
+                            panel.appendChild(el('span', 'fpsMuted', t('platformSummary', row.ActiveUsers, row.Metrics.Plays, fmtPct(row.PlayShare), fmtDuration(row.Metrics.WatchedMs))));
                             platforms.appendChild(panel);
                         });
                         data.Apps.forEach(function (row) {
@@ -1337,25 +1837,25 @@
                             [row.Platforms.map(platformName).join(' / '), row.ActiveUsers, row.Metrics.Plays,
                                 fmtDuration(row.Metrics.WatchedMs),
                                 fmtBytes(row.Metrics.BytesSent) + ' · ' + fmtPct(row.TrafficShare),
-                                fmtTime(row.Metrics.LastSeenAt), accessLabels[row.Access]].forEach(function (value) {
+                                fmtTime(row.Metrics.LastSeenAt), accessLabel(row.Access)].forEach(function (value) {
                                 tr.appendChild(el('td', '', value));
                             });
                             var actions = el('td');
-                            actions.appendChild(clientButton('拉黑', function () {
+                            actions.appendChild(clientButton(t('actionBlock'), function () {
                                 addRule('Blacklist', 'app', row.Name);
                                 accessFields.scrollIntoView({ block: 'start' });
                             }));
-                            actions.appendChild(clientButton('加白', function () {
+                            actions.appendChild(clientButton(t('actionAllow'), function () {
                                 addRule('Whitelist', 'app', row.Name);
                                 accessFields.scrollIntoView({ block: 'start' });
                             }));
                             tr.appendChild(actions);
                             apps.appendChild(tr);
                         });
-                        status.textContent = data.Apps.length ? '' : '所选时段内暂无客户端活动';
+                        status.textContent = data.Apps.length ? '' : t('emptyClients');
                         if (clientState.selected) renderClientDetail(clientState.selected);
                     }).catch(function () {
-                        if (request === clientState.request) status.textContent = '无法读取客户端分布，请刷新重试';
+                        if (request === clientState.request) status.textContent = t('loadClientsErr');
                     });
                 }
 
@@ -1363,14 +1863,18 @@
                     var list = page.querySelector('#fpsClientApps');
                     clear(list);
                     var values = ruleKind.value === 'app' ? commonApps :
-                        ruleKind.value === 'platform' ? Object.keys(platformLabels) : [];
+                        ruleKind.value === 'platform' ? Object.keys(platformKeyMap) : [];
                     values.forEach(function (value) {
                         var option = el('option');
                         option.value = value;
                         if (ruleKind.value === 'platform') option.label = platformName(value);
                         list.appendChild(option);
                     });
-                    ruleValue.placeholder = { app: '如 Infuse', platform: '如 tv', keyword: '如 aria2' }[ruleKind.value];
+                    ruleValue.placeholder = {
+                        app: t('placeholderApp'),
+                        platform: t('placeholderPlatform'),
+                        keyword: t('placeholderKeyword')
+                    }[ruleKind.value];
                 }
 
                 ruleKind.addEventListener('change', updateRuleSuggestions);
@@ -1378,8 +1882,8 @@
                 page.querySelector('.fpsClientRuleForm').addEventListener('submit', function (event) {
                     event.preventDefault();
                     var value = ruleValue.value.trim();
-                    if (ruleKind.value === 'platform' && !Object.keys(platformLabels).includes(value.toLowerCase())) {
-                        accessStatus.textContent = '请选择列表中的平台';
+                    if (ruleKind.value === 'platform' && !Object.keys(platformKeyMap).includes(value.toLowerCase())) {
+                        accessStatus.textContent = t('selectValidPlatform');
                         return;
                     }
                     addRule(page.querySelector('.fpsRuleList').value, ruleKind.value, value);
@@ -1391,17 +1895,17 @@
                     settings.AllowWebLogin = page.querySelector('.fpsAllowWeb').checked;
                     settings.AllowUnknown = page.querySelector('.fpsAllowUnknown').checked;
                     accessFields.disabled = true;
-                    accessStatus.textContent = '正在保存…';
+                    accessStatus.textContent = t('saving');
                     ApiClient.fetch({
                         url: ApiClient.getUrl('Ferrofin/ClientAccess'),
                         type: 'POST', data: JSON.stringify(settings), contentType: 'application/json', dataType: 'json'
                     }).then(function (saved) {
                         clientState.access = saved;
                         renderRules();
-                        accessStatus.textContent = '访问设置已生效';
+                        accessStatus.textContent = t('accessSaved');
                         loadClients();
                     }).catch(function () {
-                        accessStatus.textContent = '保存失败，请检查规则后重试';
+                        accessStatus.textContent = t('accessSaveErr');
                     }).finally(function () { accessFields.disabled = false; });
                 });
                 page.querySelector('.fpsClientRange').addEventListener('change', function (event) {
@@ -1410,27 +1914,35 @@
                     loadClients();
                 });
 
-                var reqCatLabels = {
-                    login: '登录与会话',
-                    library: '媒体库浏览',
-                    item_detail: '影片详情',
-                    playback: '影片播放与进度',
-                    images: '图片与封面',
-                    other: '其他接口'
+                var reqCatKeyMap = {
+                    login: 'catLogin',
+                    library: 'catLibrary',
+                    item_detail: 'catItemDetail',
+                    playback: 'catPlayback',
+                    images: 'catImages',
+                    other: 'catOther'
                 };
-                var actionLabels = {
-                    login: '登录客户端',
-                    library: '打开媒体库',
-                    playback: '播放影片'
+                var actionKeyMap = {
+                    login: 'actionLogin',
+                    library: 'actionLibrary',
+                    playback: 'actionPlayback'
                 };
                 var reqState = state.requests;
+
+                function reqCatLabel(key) {
+                    return reqCatKeyMap[key] ? t(reqCatKeyMap[key]) : key;
+                }
+
+                function actionLabel(key) {
+                    return actionKeyMap[key] ? t(actionKeyMap[key]) : key;
+                }
 
                 function syncReqClientOptions(clients) {
                     var select = page.querySelector('.fpsReqClient');
                     var current = reqState.clientApp;
                     var seen = {};
                     clear(select);
-                    var allOpt = el('option', '', '全部客户端');
+                    var allOpt = el('option', '', t('allClients'));
                     allOpt.value = '';
                     select.appendChild(allOpt);
                     (clients || []).forEach(function (c) {
@@ -1452,7 +1964,7 @@
                 function loadRequests() {
                     var reqSeq = ++reqState.request;
                     var status = page.querySelector('.fpsReqStatus');
-                    status.textContent = '正在加载请求频率统计…';
+                    status.textContent = t('loadingRequests');
                     var params = { RangeDays: reqState.rangeDays };
                     if (reqState.clientApp) params.ClientApp = reqState.clientApp;
                     if (reqState.actionKind) params.ActionKind = reqState.actionKind;
@@ -1470,24 +1982,24 @@
                         var imgCat = (data.Categories || []).find(function (c) { return c.Category === 'images'; });
 
                         page.querySelector('[data-req-kpi="total"]').textContent = fmtInt(total);
-                        page.querySelector('[data-req-sub="errors"]').textContent = '错误请求 ' + fmtInt(errors) + ' 次';
-                        page.querySelector('[data-req-kpi="peakRpm"]').textContent = fmtInt(peakRpm) + ' /分';
+                        page.querySelector('[data-req-sub="errors"]').textContent = t('errRequestsSub', fmtInt(errors));
+                        page.querySelector('[data-req-kpi="peakRpm"]').textContent = t('peakRpmUnit', fmtInt(peakRpm));
                         page.querySelector('[data-req-kpi="perPlay"]').textContent = plays > 0 ? perPlay.toFixed(1) : '—';
-                        page.querySelector('[data-req-sub="plays"]').textContent = '累计播放 ' + fmtInt(plays) + ' 次';
+                        page.querySelector('[data-req-sub="plays"]').textContent = t('totalPlaysSub', fmtInt(plays));
                         page.querySelector('[data-req-kpi="imageShare"]').textContent = fmtPct(imgCat ? imgCat.Share : 0);
-                        page.querySelector('[data-req-sub="imageCount"]').textContent = fmtInt(imgCat ? imgCat.Requests : 0) + ' 次图片请求';
+                        page.querySelector('[data-req-sub="imageCount"]').textContent = t('imageReqSub', fmtInt(imgCat ? imgCat.Requests : 0));
 
                         var catsEl = page.querySelector('.fpsReqCategories');
                         clear(catsEl);
                         (data.Categories || []).forEach(function (c) {
                             var panel = el('div', 'fpsPanel');
-                            panel.appendChild(el('strong', '', reqCatLabels[c.Category] || c.Category));
-                            panel.appendChild(el('p', '', fmtInt(c.Requests) + ' 次 · 占比 ' + fmtPct(c.Share)));
+                            panel.appendChild(el('strong', '', reqCatLabel(c.Category)));
+                            panel.appendChild(el('p', '', t('catSummary', fmtInt(c.Requests), fmtPct(c.Share))));
                             var meter = el('meter');
                             meter.max = 1;
                             meter.value = c.Share || 0;
                             panel.appendChild(meter);
-                            panel.appendChild(el('span', 'fpsMuted', '流量 ' + fmtBytes(c.BytesSent) + ' · 错误 ' + fmtInt(c.Errors)));
+                            panel.appendChild(el('span', 'fpsMuted', t('catFooter', fmtBytes(c.BytesSent), fmtInt(c.Errors))));
                             catsEl.appendChild(panel);
                         });
 
@@ -1520,7 +2032,7 @@
                         clear(epsEl);
                         (data.TopEndpoints || []).forEach(function (ep) {
                             var tr = el('tr');
-                            tr.appendChild(el('td', '', reqCatLabels[ep.Category] || ep.Category));
+                            tr.appendChild(el('td', '', reqCatLabel(ep.Category)));
                             tr.appendChild(el('td', '', ep.Endpoint));
                             tr.appendChild(el('td', 'fpsNum', fmtInt(ep.RequestCount)));
                             tr.appendChild(el('td', 'fpsNum', fmtPct(ep.Share)));
@@ -1534,35 +2046,38 @@
                         clear(tracesEl);
                         var traces = data.RecentTraces || [];
                         if (traces.length === 0) {
-                            tracesEl.appendChild(el('div', 'fpsEmpty', '当前运行周期内暂无匹配的登录 / 打开媒体库 / 播放影片实录'));
+                            tracesEl.appendChild(el('div', 'fpsEmpty', t('emptyTraces')));
                         } else {
-                            traces.forEach(function (t) {
+                            traces.forEach(function (tRow) {
                                 var card = el('div', 'fpsTraceCard');
                                 var head = el('div', 'fpsTraceHead');
                                 var left = el('div');
-                                var kindBadge = el('span', t.Kind === 'playback' ? 'fpsBadge fpsBadgePink' : 'fpsBadge', actionLabels[t.Kind] || t.Kind);
+                                var kindBadge = el('span', tRow.Kind === 'playback' ? 'fpsBadge fpsBadgePink' : 'fpsBadge', actionLabel(tRow.Kind));
                                 left.appendChild(kindBadge);
                                 var titleParts = [];
-                                if (t.TargetName) titleParts.push('《' + t.TargetName + '》');
-                                if (t.UserName) titleParts.push(t.UserName);
-                                titleParts.push((t.ClientApp || 'Unknown') + ' · ' + platformName(t.Platform));
-                                if (t.Device) titleParts.push(t.Device);
+                                if (tRow.TargetName) titleParts.push(currentLang === 'en' ? ('"' + tRow.TargetName + '"') : ('《' + tRow.TargetName + '》'));
+                                if (tRow.UserName) titleParts.push(tRow.UserName);
+                                titleParts.push((tRow.ClientApp || 'Unknown') + ' · ' + platformName(tRow.Platform));
+                                if (tRow.Device) titleParts.push(tRow.Device);
                                 left.appendChild(el('strong', '', ' ' + titleParts.join(' · ')));
                                 head.appendChild(left);
 
                                 var right = el('div', 'fpsMuted',
-                                    '共 ' + fmtInt(t.TotalRequests) + ' 次请求' +
-                                    (t.ErrorRequests > 0 ? '（错误 ' + fmtInt(t.ErrorRequests) + '）' : '') +
-                                    ' · 耗时 ' + fmtDuration(t.DurationMs) +
-                                    (t.BytesSent > 0 ? ' · ' + fmtBytes(t.BytesSent) : '') +
-                                    ' · ' + fmtTime(t.StartedAt)
+                                    t(
+                                        'traceMeta',
+                                        fmtInt(tRow.TotalRequests),
+                                        tRow.ErrorRequests > 0 ? t('traceErrPart', fmtInt(tRow.ErrorRequests)) : '',
+                                        fmtDuration(tRow.DurationMs),
+                                        tRow.BytesSent > 0 ? (' · ' + fmtBytes(tRow.BytesSent)) : '',
+                                        fmtTime(tRow.StartedAt)
+                                    )
                                 );
                                 head.appendChild(right);
                                 card.appendChild(head);
 
                                 var badges = el('div', 'fpsTraceBadges');
-                                (t.Endpoints || []).forEach(function (ep) {
-                                    var label = ep.Endpoint + ' × ' + fmtInt(ep.Count) + (ep.Errors > 0 ? ' (错 ' + fmtInt(ep.Errors) + ')' : '');
+                                (tRow.Endpoints || []).forEach(function (ep) {
+                                    var label = ep.Endpoint + ' × ' + fmtInt(ep.Count) + (ep.Errors > 0 ? t('traceEndpointErr', fmtInt(ep.Errors)) : '');
                                     badges.appendChild(el('span', ep.Errors > 0 ? 'fpsBadge fpsBadgeErr' : 'fpsBadge', label));
                                 });
                                 card.appendChild(badges);
@@ -1570,9 +2085,9 @@
                             });
                         }
 
-                        status.textContent = total ? '' : '所选时段内暂无请求频率记录（上线后随客户端访问自动累积）';
+                        status.textContent = total ? '' : t('emptyRequests');
                     }).catch(function () {
-                        if (reqSeq === reqState.request) status.textContent = '无法读取请求频率统计，请刷新重试';
+                        if (reqSeq === reqState.request) status.textContent = t('loadRequestsErr');
                     });
                 }
 
@@ -1701,6 +2216,7 @@
                 }
 
                 page.addEventListener('pageshow', function () {
+                    applyStaticI18n();
                     showRequestedTab();
                     refreshAll();
                     startTimers();
@@ -1708,6 +2224,7 @@
                 page.addEventListener('viewhide', stopTimers);
                 page.addEventListener('pagehide', stopTimers);
 
+                applyStaticI18n();
                 showRequestedTab();
                 refreshAll();
                 startTimers();

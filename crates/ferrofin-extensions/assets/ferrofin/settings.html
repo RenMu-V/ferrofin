@@ -465,6 +465,175 @@
                     NetworkConfiguration: 'Networking page',
                     ServerConfiguration: 'Server configuration'
                 };
+                var ZH_SOURCE_NAMES = {
+                    ConfigFile: 'config.toml',
+                    Environment: '环境变量',
+                    Flag: '命令行参数',
+                    NetworkConfiguration: '联网设置页',
+                    ServerConfiguration: '服务器配置'
+                };
+                var ZH_SECTIONS = {
+                    Network: '网络',
+                    Library: '媒体库',
+                    Trickplay: '进度条预览图',
+                    Images: '图像处理',
+                    Providers: '元数据来源',
+                    Performance: '性能与转码',
+                    Logging: '日志与监控',
+                    Plugins: 'WASM 插件',
+                    System: '系统与路径'
+                };
+                var ZH_UNITS = {
+                    MiB: 'MiB',
+                    seconds: '秒',
+                    minutes: '分钟',
+                    hours: '小时',
+                    days: '天',
+                    megapixels: '百万像素',
+                    items: '项',
+                    events: '条事件'
+                };
+                var ZH_LABELS = {
+                    'Listen address': '监听地址',
+                    'HTTP port': 'HTTP 端口',
+                    'HTTPS port': 'HTTPS 端口',
+                    'Published server URL': '已发布服务器地址',
+                    'Base URL': '基础路径（Base URL）',
+                    'Server name': '服务器名称',
+                    'Pending Quick Connect requests per address': '单 IP 待处理 Quick Connect 请求上限',
+                    'Follow network changes': '自动跟随网络变化',
+                    'Login backoff': '登录失败退避保护',
+                    'Failed logins before backoff': '触发退避的失败次数',
+                    'Longest login wait': '最长登录等待时间',
+                    'Failed login memory': '失败登录记录保留时间',
+                    'Login backoff tracking limit': '登录退避追踪地址上限',
+                    'Concurrent scan probes': '扫描媒体探测并发数',
+                    'Local STRM media roots': '本地 STRM 媒体根目录',
+                    'Scan progress interval': '扫描进度上报间隔',
+                    'Scan directory cache size': '扫描目录缓存条数',
+                    'Scan directory cache lifetime': '扫描目录缓存有效期',
+                    'Comic archive entry limit': '漫画压缩包条目上限',
+                    'Preview Size': '预览图尺寸',
+                    'Image Quality': '预览图画质',
+                    'Concurrent trickplay videos': '并发生成预览图视频数',
+                    'Largest decoded image': '允许解码的最大图片像素',
+                    'Image decode memory limit': '图片解码内存上限',
+                    'Image resize memory budget': '图片缩放内存预算',
+                    'Fast image extraction': '快速截图提取',
+                    'Image download limit': '图片下载大小上限',
+                    'Failed image retry delay': '图片下载失败重试间隔',
+                    'Private hosts for image downloads': '允许下载图片的内网主机',
+                    'OMDb API key': 'OMDb API 密钥',
+                    'TheTVDB API key': 'TheTVDB API 密钥',
+                    'TheTVDB subscriber PIN': 'TheTVDB 订阅者 PIN',
+                    'fanart.tv personal API key': 'fanart.tv 个人 API 密钥',
+                    'TheTVDB cache lifetime': 'TheTVDB 缓存有效期',
+                    'TheTVDB token lifetime': 'TheTVDB 令牌有效期',
+                    'MusicBrainz server': 'MusicBrainz 服务器地址',
+                    'Studio Images repository': '制片厂图片仓库地址',
+                    'Provider request timeout': '元数据来源请求超时',
+                    'Longest provider wait': '元数据来源最长等待时间',
+                    'Private hosts for subtitle downloads': '允许下载字幕的内网主机',
+                    'Database connections': '数据库连接池大小',
+                    'Statement cache size': 'SQL 语句缓存大小',
+                    'Item link write batch': '条目关联写入批次大小',
+                    'Access token cache lifetime': '访问令牌缓存有效期',
+                    'Access check cache lifetime': '权限校验缓存有效期',
+                    'Transcode limit': '全局并发转码上限',
+                    'Transcode limit per user': '单用户并发转码上限',
+                    'ffmpeg analyze duration': 'FFmpeg 分析时长',
+                    'ffmpeg probe size': 'FFmpeg 探测字节数',
+                    'Playback metrics queue': '播放指标队列容量',
+                    'Idle session lifetime': '空闲会话保留时间',
+                    'Log level': '日志级别',
+                    'Log format': '日志格式',
+                    'Prometheus metrics': 'Prometheus 指标监控',
+                    'Metrics sample interval': '指标采样间隔',
+                    'Scan duration buckets': '扫描耗时直方图分桶',
+                    'Trace export endpoint': '链路追踪导出地址（OTLP）',
+                    'Trace sampling ratio': '链路追踪采样比例',
+                    'Plugin call timeout': '插件调用超时时间',
+                    'Plugin call grace': '插件调用宽限时间',
+                    'Plugin memory limit': '插件内存上限',
+                    'Plugin event queue': '插件事件队列容量',
+                    'Plugins allowed on private networks': '允许访问内网的插件',
+                    'Plugin download limit': '插件下载大小上限',
+                    'Concurrent plugin analyses': '插件并发分析数',
+                    'Plugin state limit': '插件状态存储上限',
+                    'Plugin artwork download limit': '插件图片下载大小上限',
+                    'Plugin artwork download timeout': '插件图片下载超时',
+                    'Plugin lyrics and subtitles limit': '插件歌词与字幕大小上限',
+                    'Subtitle extraction limit': '字幕提取大小上限',
+                    'Data directory': '数据目录',
+                    'Configuration directory': '配置目录',
+                    'Cache directory': '缓存目录',
+                    'Web client directory': '网页客户端目录',
+                    'ffmpeg path': 'FFmpeg 路径',
+                    'ffprobe path': 'FFprobe 路径',
+                    'Initial libraries': '初始媒体库路径',
+                    'Initial administrator': '初始管理员用户名',
+                    'Initial administrator password': '初始管理员密码',
+                    'Shutdown timeout': '关闭服务超时时间',
+                    'Disable extensions': '禁用内置扩展'
+                };
+                function isZh() {
+                    var lang = '';
+                    try {
+                        var uid = window.ApiClient && typeof ApiClient.getCurrentUserId === 'function' ? ApiClient.getCurrentUserId() : '';
+                        if (uid && window.localStorage) lang = localStorage.getItem(uid + '-language') || '';
+                    } catch (e) {}
+                    if (!lang && document.documentElement) lang = document.documentElement.lang || '';
+                    if (!lang && typeof navigator !== 'undefined') lang = navigator.language || '';
+                    return /^zh/i.test(lang);
+                }
+                function tr(en, zh) {
+                    return isZh() ? zh : en;
+                }
+                function sectionLabel(group) {
+                    return isZh() ? titled(ZH_SECTIONS, group) : group;
+                }
+                function settingTitle(setting) {
+                    var raw = setting.Label || setting.Key;
+                    return isZh() ? titled(ZH_LABELS, raw) : raw;
+                }
+                function displayRestartText(text) {
+                    if (!isZh()) return text;
+                    if (text === RESTART_REQUIRED) return '需要重启服务器才能使已修改的设置生效。';
+                    if (text === RESTART_PENDING) return '服务器当前有待生效的重启操作。';
+                    return text;
+                }
+                function localizeStatic(page) {
+                    if (!isZh()) return;
+                    var titleEl = page.querySelector('.ferrofinTitle .sectionTitle');
+                    if (titleEl) titleEl.textContent = 'Ferrofin 设置';
+                    var desc = page.querySelector('.verticalSection > .fieldDescription');
+                    if (desc) desc.textContent = '除标注“立即生效”的配置项外，保存的更改均在重启服务器后生效。';
+                    var cfg = page.querySelector('.ferrofinConfigFile');
+                    if (cfg && cfg.firstChild && cfg.firstChild.nodeType === 3) {
+                        cfg.firstChild.nodeValue = '配置文件：';
+                    }
+                    var locked = page.querySelector('.ferrofinConfigFileLocked');
+                    if (locked) locked.textContent = '（服务器对该文件无写入权限，保存将会失败）';
+                    var restartSpan = page.querySelector('.ferrofinRestartNow span');
+                    if (restartSpan) restartSpan.textContent = '立即重启';
+                    var search = page.querySelector('.ferrofinSearch');
+                    if (search) {
+                        search.setAttribute('label', '搜索设置项');
+                        var sContainer = search.closest('.inputContainer');
+                        var sLbl = sContainer && sContainer.querySelector('label');
+                        if (sLbl) sLbl.textContent = '搜索设置项';
+                    }
+                    var filters = page.querySelector('.ferrofinFilters');
+                    if (filters) filters.setAttribute('aria-label', '筛选条件');
+                    var fChanged = page.querySelector('.ferrofinFilterChanged + span');
+                    if (fChanged) fChanged.textContent = '仅看已修改';
+                    var fLocked = page.querySelector('.ferrofinFilterLocked + span');
+                    if (fLocked) fLocked.textContent = '隐藏只读项';
+                    var tabsEl = page.querySelector('.ferrofinTabs');
+                    if (tabsEl) tabsEl.setAttribute('aria-label', '设置分组');
+                    var saveSpan = page.querySelector('.ferrofinSave span');
+                    if (saveSpan) saveSpan.textContent = '保存';
+                }
                 // The kinds whose field is short; the others hold text, a
                 // path or a list, and get a wide one.
                 var NARROW_KINDS = { Bool: true, Integer: true, CountOrAuto: true, Choice: true };
@@ -539,6 +708,9 @@
 
                 /** `unit` as it reads after `value`: "1 hour", "2 hours", "1 MiB". */
                 function unitText(value, unit) {
+                    if (isZh()) {
+                        return titled(ZH_UNITS, unit);
+                    }
                     return Number(value) === 1 && /s$/.test(unit) ? unit.slice(0, -1) : unit;
                 }
 
@@ -561,7 +733,7 @@
                     var node = element('span');
                     var items = Array.isArray(value) ? value : [value];
                     if (items.length === 0) {
-                        node.appendChild(element('span', 'ferrofinUnset', 'An empty list'));
+                        node.appendChild(element('span', 'ferrofinUnset', tr('An empty list', '空列表')));
                         return node;
                     }
                     if (unit && items.every(function (item) { return typeof item === 'number'; })) {
@@ -576,7 +748,7 @@
                     }
                     items.forEach(function (item) {
                         if (item === '') {
-                            node.appendChild(element('span', 'ferrofinUnset', 'Empty'));
+                            node.appendChild(element('span', 'ferrofinUnset', tr('Empty', '空')));
                             return;
                         }
                         var code = element('code', secret ? 'ferrofinSecretValue' : null, scalar(item));
@@ -598,7 +770,7 @@
                 /** A choice's `value` as the page names it: its option's label, else Custom. */
                 function choiceText(setting, value) {
                     var option = optionOf(setting, value);
-                    return option ? option.Label : 'Custom: ' + scalar(value);
+                    return option ? option.Label : tr('Custom: ', '自定义：') + scalar(value);
                 }
 
                 /** Whether a default is a bare number, rather than described. */
@@ -629,15 +801,17 @@
                 /** Where the `config.toml` value of a setting stands beside the one in use. */
                 function savedNote(setting) {
                     if (setting.Source === 'Environment') {
-                        return 'not used while the environment variable sets it';
+                        return tr('not used while the environment variable sets it', '当前被环境变量覆盖，暂未生效');
                     }
                     if (setting.Source === 'Flag') {
-                        return 'not used while the command-line flag sets it';
+                        return tr('not used while the command-line flag sets it', '当前被命令行参数覆盖，暂未生效');
                     }
                     if (setting.Source === 'NetworkConfiguration') {
-                        return 'not used while Dashboard → Networking sets it';
+                        return tr('not used while Dashboard → Networking sets it', '当前被“控制台 → 联网”设置覆盖，暂未生效');
                     }
-                    return setting.Applies === 'ProcessRestart' ? 'applies after a full process restart' : 'applies after restart';
+                    return setting.Applies === 'ProcessRestart'
+                        ? tr('applies after a full process restart', '需完整重启服务进程后生效')
+                        : tr('applies after restart', '重启后生效');
                 }
 
                 /** A flat button that jellyfin-web upgrades once it is in the document. */
@@ -1015,14 +1189,14 @@
                         node.appendChild(unit);
                     }
                     if (setting.Kind === 'PathList' || setting.Kind === 'NumberList') {
-                        node.appendChild(element('span', 'ferrofinHint', 'separated by commas'));
+                        node.appendChild(element('span', 'ferrofinHint', tr('separated by commas', '以逗号分隔')));
                     }
-                    var reset = button('Reset to default', 'ferrofinReset');
+                    var reset = button(tr('Reset to default', '恢复默认'), 'ferrofinReset');
                     node.appendChild(reset);
                     var resetNote = note('settings_backup_restore',
                         setting.Store === 'ServerConfiguration'
-                            ? 'Saving puts back a new server\'s value, which applies at once.'
-                            : 'Saving removes it from `config.toml`, so the default applies after the restart.',
+                            ? tr('Saving puts back a new server\'s value, which applies at once.', '保存后将恢复初始默认值并立即生效。')
+                            : tr('Saving removes it from `config.toml`, so the default applies after the restart.', '保存后将从 `config.toml` 移除此项，重启后生效。'),
                         'ferrofinResetNote hide');
 
                     var held = isHeld(setting, state);
@@ -1060,7 +1234,7 @@
                             control.clear();
                         }
                         control.disable(field.resetting);
-                        reset.querySelector('span').textContent = field.resetting ? 'Undo reset' : 'Reset to default';
+                        reset.querySelector('span').textContent = field.resetting ? tr('Undo reset', '撤销恢复') : tr('Reset to default', '恢复默认');
                         resetNote.classList.toggle('hide', !field.resetting);
                         node.dispatchEvent(new Event('change', { bubbles: true }));
                     });
@@ -1085,7 +1259,7 @@
                         parts.push(element('code', null, setting.Flag));
                     }
                     if (setting.Default) {
-                        parts.push(element('span', null, 'default: ' + defaultText(setting)));
+                        parts.push(element('span', null, tr('default: ', '默认：') + defaultText(setting)));
                     }
                     var ids = element('div', 'ferrofinSettingIds');
                     parts.forEach(function (part, index) {
@@ -1111,10 +1285,10 @@
                 function lockedValue(setting, secret) {
                     var node = element('div', 'ferrofinLocked');
                     node.appendChild(icon('lock'));
-                    node.appendChild(element('span', 'ferrofinVisuallyHidden', 'Read-only: '));
+                    node.appendChild(element('span', 'ferrofinVisuallyHidden', tr('Read-only: ', '只读：')));
                     if (setting.Value === undefined || setting.Value === null ||
                         (setting.Source === 'Default' && empty(setting.Value))) {
-                        node.appendChild(element('span', 'ferrofinUnset', setting.Default ? defaultText(setting) : 'Not set'));
+                        node.appendChild(element('span', 'ferrofinUnset', setting.Default ? defaultText(setting) : tr('Not set', '未设置')));
                     } else {
                         node.appendChild(shownValue(setting, setting.Value, secret));
                     }
@@ -1141,19 +1315,19 @@
                     var body = element('span');
                     if (removed) {
                         // The report cannot show a removed key: it has no value.
-                        body.appendChild(document.createTextNode('Saved: removed, so the default ' + savedNote(setting)));
+                        body.appendChild(document.createTextNode(tr('Saved: removed, so the default ', '已保存：已移除，默认值') + savedNote(setting)));
                     } else {
-                        body.appendChild(document.createTextNode('Saved: '));
+                        body.appendChild(document.createTextNode(tr('Saved: ', '已保存：')));
                         body.appendChild(shownValue(setting, setting.SavedValue, secret));
-                        body.appendChild(document.createTextNode(' (' + savedNote(setting) + ')'));
+                        body.appendChild(document.createTextNode(isZh() ? ('（' + savedNote(setting) + '）') : (' (' + savedNote(setting) + ')')));
                     }
                     if (setting.Value !== undefined && setting.Value !== null) {
-                        body.appendChild(document.createTextNode('; in use now: '));
+                        body.appendChild(document.createTextNode(tr('; in use now: ', '；当前运行值：')));
                         body.appendChild(shownValue(setting, setting.Value, secret));
                     } else if (!removed) {
                         // The report has no value while the default applies.
-                        body.appendChild(document.createTextNode('; in use now: the default' +
-                            (setting.Default ? ' (' + defaultText(setting) + ')' : '')));
+                        body.appendChild(document.createTextNode(tr('; in use now: the default', '；当前运行值：默认') +
+                            (setting.Default ? (isZh() ? '（' + defaultText(setting) + '）' : ' (' + defaultText(setting) + ')') : '')));
                     }
                     var node = element('p', 'ferrofinNote fieldDescription ferrofinSaved');
                     node.appendChild(icon('save'));
@@ -1174,16 +1348,16 @@
 
                     var text = element('div', 'ferrofinSettingText');
                     var header = element('div', 'ferrofinSettingHeader');
-                    header.appendChild(element('h4', 'ferrofinSettingName', setting.Label || setting.Key));
+                    header.appendChild(element('h4', 'ferrofinSettingName', settingTitle(setting)));
                     if (setting.Source !== 'Default') {
-                        header.appendChild(badge(titled(SOURCE_NAMES, setting.Source), 'ferrofinBadgeSource'));
+                        header.appendChild(badge(titled(isZh() ? ZH_SOURCE_NAMES : SOURCE_NAMES, setting.Source), 'ferrofinBadgeSource'));
                     }
                     if (secret) {
-                        header.appendChild(badge('Secret', 'ferrofinBadgeSecret', 'key'));
+                        header.appendChild(badge(tr('Secret', '敏感项'), 'ferrofinBadgeSecret', 'key'));
                     }
                     // Saved to the server configuration: no restart.
                     if (setting.Applies === 'Immediately') {
-                        header.appendChild(badge('Applies at once', 'ferrofinBadgeImmediate', 'bolt'));
+                        header.appendChild(badge(tr('Applies at once', '立即生效'), 'ferrofinBadgeImmediate', 'bolt'));
                     }
                     text.appendChild(header);
                     text.appendChild(idsLine(setting));
@@ -1220,7 +1394,10 @@
                     }
                     if (setting.Applies === 'ProcessRestart') {
                         row.appendChild(note('restart_alt',
-                            'Needs a full process restart: the dashboard\'s restart keeps the value the process started with.',
+                            tr(
+                                'Needs a full process restart: the dashboard\'s restart keeps the value the process started with.',
+                                '需要完整重启服务进程（如重启容器或系统服务）：控制台内的热重启不会重新读取该项。'
+                            ),
                             'ferrofinProcessRestart'));
                     }
                     state.rows.push({
@@ -1230,6 +1407,7 @@
                         field: rendered && rendered.field,
                         // What the search reads, in lower case.
                         text: [
+                            settingTitle(setting) || '',
                             setting.Label || '',
                             setting.Description || '',
                             setting.Key || '',
@@ -1318,13 +1496,13 @@
                     state.restartText = required ? RESTART_REQUIRED : RESTART_PENDING;
                     page.querySelector('.ferrofinRestartPending').classList.toggle('hide', !pending && !required);
                     page.querySelector('.ferrofinRestartNow').classList.toggle('hide', !restartable);
-                    page.querySelector('.ferrofinRestartText').textContent = state.restartText;
+                    page.querySelector('.ferrofinRestartText').textContent = displayRestartText(state.restartText);
                     var list = page.querySelector('.ferrofinProcessRestartKeys');
                     var keys = Object.keys(processKeys).sort();
                     clear(list);
                     list.classList.toggle('hide', keys.length === 0);
                     if (keys.length > 0) {
-                        withCode(list, '`' + keys.join('`, `') + '`: needs a full process restart (restart the container or service).');
+                        withCode(list, '`' + keys.join('`, `') + tr('`: needs a full process restart (restart the container or service).', '`：需要完整重启服务进程（重启容器或系统服务）。'));
                     }
                 }
 
@@ -1472,7 +1650,7 @@
                     tab.setAttribute('type', 'button');
                     tab.setAttribute('role', 'tab');
                     tab.setAttribute('data-group', group);
-                    tab.appendChild(element('span', 'ferrofinTabName', group));
+                    tab.appendChild(element('span', 'ferrofinTabName', sectionLabel(group)));
                     tab.appendChild(element('span', 'ferrofinTabCount hide'));
                     var mark = icon('error');
                     mark.classList.add('ferrofinTabMark', 'hide');
@@ -1481,6 +1659,7 @@
                 }
 
                 function render(page, state, response) {
+                    localizeStatic(page);
                     var tabs = page.querySelector('.ferrofinTabs');
                     var groups = page.querySelector('.ferrofinGroups');
                     clearTabs(page);
@@ -1502,12 +1681,12 @@
                             tabs.appendChild(tabFor(setting.Group));
                             section = element('div', 'verticalSection ferrofinGroup');
                             section.setAttribute('role', 'tabpanel');
-                            section.setAttribute('aria-label', setting.Group);
+                            section.setAttribute('aria-label', sectionLabel(setting.Group));
                             section.setAttribute('data-group', setting.Group);
                             // Shown, with the count of its matches, while a
                             // search lists every tab's matches.
                             var title = element('h3', 'ferrofinGroupTitle hide');
-                            title.appendChild(element('span', null, setting.Group));
+                            title.appendChild(element('span', null, sectionLabel(setting.Group)));
                             title.appendChild(element('span', 'ferrofinGroupCount'));
                             section.appendChild(title);
                             sections[setting.Group] = section;
@@ -1553,28 +1732,32 @@
                  */
                 function failureText(failure, verb) {
                     var action = verb === 'save' ? 'change' : 'see';
+                    var zhVerb = verb === 'save' ? '保存' : '加载';
+                    var zhAction = verb === 'save' ? '修改' : '查看';
                     if (failure instanceof Error) {
-                        return Promise.resolve('Could not ' + verb + ' the Ferrofin settings: ' + failure.message);
+                        return Promise.resolve(isZh() ? ('无法' + zhVerb + ' Ferrofin 设置：' + failure.message) : ('Could not ' + verb + ' the Ferrofin settings: ' + failure.message));
                     }
                     if (!failure || typeof failure.status !== 'number') {
-                        return Promise.resolve('Could not ' + verb + ' the Ferrofin settings: the server did not answer.');
+                        return Promise.resolve(isZh() ? ('无法' + zhVerb + ' Ferrofin 设置：服务器无响应。') : ('Could not ' + verb + ' the Ferrofin settings: the server did not answer.'));
                     }
                     switch (failure.status) {
                         case 401:
-                            return Promise.resolve('Sign in again to ' + action + ' the Ferrofin settings.');
+                            return Promise.resolve(isZh() ? ('请重新登录后再' + zhAction + ' Ferrofin 设置。') : ('Sign in again to ' + action + ' the Ferrofin settings.'));
                         case 403:
-                            return Promise.resolve('Only administrators can ' + action + ' the Ferrofin settings.');
+                            return Promise.resolve(isZh() ? ('仅管理员可以' + zhAction + ' Ferrofin 设置。') : ('Only administrators can ' + action + ' the Ferrofin settings.'));
                         case 404:
-                            return Promise.resolve('The Ferrofin Settings plugin is disabled. Enable it under Dashboard → Plugins to ' + action + ' its settings.');
+                            return Promise.resolve(isZh() ? ('Ferrofin 设置插件已停用。请前往「控制台 → 插件」重新启用后再' + zhAction + '。') : ('The Ferrofin Settings plugin is disabled. Enable it under Dashboard → Plugins to ' + action + ' its settings.'));
                         default: {
-                            var prefix = 'Could not ' + verb + ' the Ferrofin settings (HTTP ' + failure.status + ')';
+                            var prefix = isZh()
+                                ? ('无法' + zhVerb + ' Ferrofin 设置（HTTP ' + failure.status + '）')
+                                : ('Could not ' + verb + ' the Ferrofin settings (HTTP ' + failure.status + ')');
                             return failure.json().then(function (body) {
                                 if (!body || !body.error) {
-                                    return prefix + '.';
+                                    return prefix + (isZh() ? '。' : '.');
                                 }
-                                return verb === 'save' && failure.status < 500 ? body.error : prefix + ': ' + body.error;
+                                return verb === 'save' && failure.status < 500 ? body.error : prefix + (isZh() ? '：' : ': ') + body.error;
                             }, function () {
-                                return prefix + '.';
+                                return prefix + (isZh() ? '。' : '.');
                             });
                         }
                     }
@@ -1735,7 +1918,7 @@
                 function endRestart(page, state, text) {
                     state.restarting = false;
                     updateButtons(page, state);
-                    page.querySelector('.ferrofinRestartText').textContent = state.restartText;
+                    page.querySelector('.ferrofinRestartText').textContent = displayRestartText(state.restartText);
                     showNotice(page, text);
                 }
 
@@ -1743,7 +1926,7 @@
                 function restart(page, state) {
                     state.restarting = true;
                     updateButtons(page, state);
-                    page.querySelector('.ferrofinRestartText').textContent = 'Restarting the server…';
+                    page.querySelector('.ferrofinRestartText').textContent = tr('Restarting the server…', '正在重启服务器…');
                     ApiClient.restartServer().catch(function (failure) {
                         // A dropped connection may be the restart itself.
                         if (failure && failure.status) {
@@ -1753,13 +1936,13 @@
                         return waitForRestart(Date.now() + RESTART_WAIT_MS);
                     }).then(function (finished) {
                         if (!finished) {
-                            endRestart(page, state, 'The server has not finished restarting. Reload this page once it answers.');
+                            endRestart(page, state, tr('The server has not finished restarting. Reload this page once it answers.', '服务器尚未完成重启，请待服务恢复后刷新此页面。'));
                             return;
                         }
                         state.restarting = false;
                         load(page, state);
                     }, function (failure) {
-                        endRestart(page, state, 'Could not restart the server (HTTP ' + failure.status + ').');
+                        endRestart(page, state, tr('Could not restart the server (HTTP ' + failure.status + ').', '无法重启服务器（HTTP ' + failure.status + '）。'));
                     });
                 }
 
@@ -1780,6 +1963,7 @@
                     };
                     page.setAttribute('data-ferrofin-bound', 'true');
                     page.addEventListener('pageshow', function () {
+                        localizeStatic(page);
                         if (!state.restarting) {
                             load(page, state);
                         }
@@ -1825,11 +2009,15 @@
                             restart(page, state);
                             return;
                         }
-                        Dashboard.confirm('The changes you have not saved will be lost.', 'Restart now', function (confirmed) {
-                            if (confirmed) {
-                                restart(page, state);
+                        Dashboard.confirm(
+                            tr('The changes you have not saved will be lost.', '尚未保存的修改将会丢失，确定现在重启吗？'),
+                            tr('Restart now', '立即重启'),
+                            function (confirmed) {
+                                if (confirmed) {
+                                    restart(page, state);
+                                }
                             }
-                        });
+                        );
                     });
                 }
 

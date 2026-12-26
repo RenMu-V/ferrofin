@@ -9,6 +9,8 @@ import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
+import globalize from 'lib/globalize';
+
 interface ApiKeyCellProps {
     token: string;
 }
@@ -110,10 +112,24 @@ export default function ApiKeyCell({ token }: ApiKeyCellProps) {
                         onClick={() => void onCopy()}
                         sx={{ minWidth: 'auto', px: 1.25, py: 0.25, whiteSpace: 'nowrap', flexShrink: 0 }}
                     >
-                        {copied ? '已复制' : '复制'}
+                        {copied ? globalize.translate('FerrofinApiKeyCopied') : globalize.translate('FerrofinApiKeyCopy')}
                     </Button>
-                    <Tooltip title={revealed ? '隐藏明文' : '临时显示明文（15秒后自动隐藏）'}>
-                        <IconButton size='small' onClick={onToggleReveal} aria-label={revealed ? '隐藏明文' : '显示明文'}>
+                    <Tooltip
+                        title={
+                            revealed
+                                ? globalize.translate('FerrofinApiKeyHide')
+                                : globalize.translate('FerrofinApiKeyShowTooltip')
+                        }
+                    >
+                        <IconButton
+                            size='small'
+                            onClick={onToggleReveal}
+                            aria-label={
+                                revealed
+                                    ? globalize.translate('FerrofinApiKeyHide')
+                                    : globalize.translate('FerrofinApiKeyShow')
+                            }
+                        >
                             {revealed ? <VisibilityOffIcon fontSize='small' /> : <VisibilityIcon fontSize='small' />}
                         </IconButton>
                     </Tooltip>

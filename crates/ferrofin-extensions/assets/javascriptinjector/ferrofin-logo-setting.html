@@ -25,6 +25,21 @@
                       return;
                     }
                     var box = e.target.querySelector("#ferrofinReplaceLogoCheckbox");
+                    var lang = "";
+                    try {
+                      var uid = window.ApiClient && typeof ApiClient.getCurrentUserId === "function" ? ApiClient.getCurrentUserId() : "";
+                      if (uid && window.localStorage) lang = localStorage.getItem(uid + "-language") || "";
+                    } catch (err) {}
+                    if (!lang) lang = (document.documentElement && document.documentElement.lang) || (navigator && navigator.language) || "";
+                    if (/^zh/i.test(lang)) {
+                      var labelSpan = box && box.parentNode && box.parentNode.querySelector("span");
+                      var container = box && box.closest && box.closest(".checkboxContainer");
+                      var desc = container && container.querySelector(".checkboxFieldDescription");
+                      if (labelSpan) labelSpan.textContent = "使用 Ferrofin 品牌标识";
+                      if (desc) {
+                        desc.textContent = "在网页客户端中用 Ferrofin 图标、名称和版本号替换 Jellyfin 标识。切换后自动保存，刷新页面后生效。";
+                      }
+                    }
                     ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                       box.checked = config.ReplaceJellyfinLogo !== false;
                     });

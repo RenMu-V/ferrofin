@@ -371,6 +371,129 @@
                 var DEFAULT_SCOPES = 'openid profile';
                 var DEFAULT_USERNAME_CLAIM = 'preferred_username';
                 var DEFAULT_ROLE_CLAIM = 'groups';
+                function detectZh() {
+                    var lang = '';
+                    try {
+                        var uid = window.ApiClient && typeof ApiClient.getCurrentUserId === 'function' ? ApiClient.getCurrentUserId() : '';
+                        if (uid && window.localStorage) lang = localStorage.getItem(uid + '-language') || '';
+                    } catch (e) {}
+                    if (!lang && document.documentElement) lang = document.documentElement.lang || '';
+                    if (!lang && typeof navigator !== 'undefined') lang = navigator.language || '';
+                    return /^zh/i.test(lang);
+                }
+                function tr(en, zh) {
+                    return detectZh() ? zh : en;
+                }
+                function localizeSsoStatic(page) {
+                    if (!detectZh()) return;
+                    var textMap = [
+                        ['.sectionTitleContainer .sectionTitle', '单点登录（SSO）'],
+                        ['.verticalSection:first-of-type > .fieldDescription', '允许用户通过 OpenID Connect（OIDC）身份提供商登录，例如 Authentik、Authelia、Keycloak 或 Pocket ID。更改保存后立即生效。'],
+                        ['.ssoPublicUrlForm > .sectionTitle', '公开访问地址（Public URL）'],
+                        ['.ssoPublicUrlForm .fieldDescription:not(.ssoPublicUrlError)', '用户访问本服务器的完整地址（含基础路径），例如 https://media.example.org。各提供商的回调地址将基于此生成。留空时使用服务器的已发布地址（可在「Ferrofin 设置」中查看，需通过 --published-url、FERROFIN_PUBLISHED_URL 或 config.toml 中的 published_url 配置并重启）。不会使用「控制台 → 联网」中的已发布服务器 URI。'],
+                        ['.ssoPublicUrlForm button[type="submit"] span', '保存'],
+                        ['.ssoLoginButtonForm > .sectionTitle', '登录页入口'],
+                        ['.ssoShowLoginButton + span', '在登录页显示各提供商的登录按钮'],
+                        ['.ssoLoginButtonForm .checkboxFieldDescription', '配置好公开访问地址后，会在网页客户端登录表单下方为每个已启用的提供商显示登录按钮。该按钮通过登录免责声明下发，支持展示免责声明的第三方客户端也可能看到对应文本。关闭此项可对所有客户端隐藏按钮，且不会修改你已保存的品牌设置。'],
+                        ['.ssoLoginButtonForm button[type="submit"] span', '保存'],
+                        ['.ssoAdd span', '添加提供商'],
+                        ['.ssoKey ~ .fieldDescription', '1–32 位小写字母、数字或连字符（如 authentik）。该标识会出现在回调 URL 中，保存后不可修改。'],
+                        ['.ssoName ~ .fieldDescription', '显示在登录按钮上的名称。'],
+                        ['.ssoEnabled + span', '启用'],
+                        ['.ssoIssuer ~ .fieldDescription', '身份提供商的 Issuer 地址，其发现文档应位于该地址下的 /.well-known/openid-configuration（例如 https://auth.example.org/application/o/ferrofin/）。'],
+                        ['.ssoAllowHttp + span', '允许使用 http 协议的 Issuer'],
+                        ['.ssoHttpWarning', '注意：仅限受信任的内网环境使用。通过明文 http 传输登录授权码和令牌存在被窃听或篡改的风险。'],
+                        ['.ssoScopes ~ .fieldDescription', '以空格分隔；必须包含 openid。'],
+                        ['.ssoUsernameClaim ~ .fieldDescription', '用于映射 Ferrofin 用户名的 Claim 字段。'],
+                        ['.ssoCreateUsers + span', '首次登录时自动创建账号'],
+                        ['.ssoCreateUsers', null],
+                        ['.ssoSyncPictures + span', '同步用户头像'],
+                        ['.ssoRoleClaim ~ .fieldDescription', '从 ID Token 或 userinfo 响应中读取用户角色/用户组的 Claim（可为字符串数组或单个名称）。不支持嵌套路径（如 Keycloak 的 realm_access.roles），请在身份提供商侧映射为顶层 Claim。部分提供商需在上方 Scopes 中添加对应范围（如 groups）才会下发。'],
+                        ['.ssoRequiredRole ~ .fieldDescription', '缺少该角色的用户将被拒绝登录，也不会为其创建或关联账号。留空表示允许该提供商的所有用户登录。名称精确区分大小写。'],
+                        ['.ssoRoleSync + span', '按角色同步权限'],
+                        ['.ssoAdminRole ~ .fieldDescription', '开启角色同步后，拥有该角色的用户会获得管理员权限，失去该角色则会撤销（最后一名管理员除外）。留空则不调整管理员权限。'],
+                        ['.ssoAddFolderRole span', '添加指定媒体库的角色'],
+                        ['.ssoEditor button[type="submit"] span', '保存提供商'],
+                        ['.ssoCancel span', '取消'],
+                        ['.ssoLinks > .sectionTitle', '已关联账号'],
+                        ['.ssoLinkForm > .ssoProviderTitle', '手动关联账号'],
+                        ['.ssoLinkSubject ~ .fieldDescription', '用户在身份提供商侧的 Subject 标识（即 ID Token 中的 sub 字段，通常在提供商后台显示为用户 ID）。若该账号在该提供商下已有绑定，将被替换为新值；已被其他账号占用的标识会被拒绝。'],
+                        ['.ssoLinkForm button[type="submit"] span', '关联']
+                    ];
+                    textMap.forEach(function (pair) {
+                        if (pair[1] === null) return;
+                        var n = page.querySelector(pair[0]);
+                        if (n) n.textContent = pair[1];
+                    });
+                    var createDesc = page.querySelector('.ssoCreateUsers');
+                    if (createDesc && createDesc.closest('.checkboxContainer')) {
+                        var cd = createDesc.closest('.checkboxContainer').querySelector('.checkboxFieldDescription');
+                        if (cd) cd.textContent = '未关联本地账号的用户将按 Username claim 自动创建一个仅限此 SSO 登录的新账号。关闭时未关联用户会被拒绝；若用户名已被现有账号占用则始终拒绝。';
+                    }
+                    var picBox = page.querySelector('.ssoSyncPictures');
+                    if (picBox && picBox.closest('.checkboxContainer')) {
+                        var pd = picBox.closest('.checkboxContainer').querySelector('.checkboxFieldDescription');
+                        if (pd) pd.textContent = '每次登录时若提供商下发了 picture 字段且头像有变化（或本地无头像），会自动同步并覆盖 Ferrofin 头像。下载受服务器图片下载策略限制（内网地址需加入 image_private_http_allow），失败不会阻塞登录。';
+                    }
+                    var roleSyncBox = page.querySelector('.ssoRoleSync');
+                    if (roleSyncBox && roleSyncBox.closest('.checkboxContainer')) {
+                        var rd = roleSyncBox.closest('.checkboxContainer').querySelector('.checkboxFieldDescription');
+                        if (rd) rd.textContent = '每次登录时按下方角色规则同步管理员身份、媒体库和电视直播权限。提供商侧的变更会在用户下次登录时生效；关闭后登录不会改动现有权限。';
+                    }
+                    var providerHeading = page.querySelector('.ssoProviders') && page.querySelector('.ssoProviders').previousElementSibling;
+                    if (providerHeading) providerHeading.textContent = 'OIDC 身份提供商';
+                    page.querySelectorAll('.ssoEditor h4').forEach(function (h4, idx) {
+                        h4.textContent = idx === 0 ? '角色与权限' : '媒体库与电视直播权限';
+                    });
+                    var accessDesc = page.querySelector('.ssoAllFoldersRoles') && page.querySelector('.ssoAllFoldersRoles').parentNode.previousElementSibling;
+                    if (accessDesc && accessDesc.classList.contains('fieldDescription')) {
+                        accessDesc.textContent = '开启角色同步后，每次登录都会按以下角色设置媒体库与电视直播权限。未命中任何角色的用户（含管理员）将没有任何媒体库或直播权限。每行一个角色，精确匹配。';
+                    }
+                    var roleSpans = [
+                        ['.ssoAllFoldersRoles', '可访问全部媒体库的角色'],
+                        ['.ssoLiveTvRoles', '允许观看电视直播的角色'],
+                        ['.ssoLiveTvManagementRoles', '允许管理电视直播录制的角色']
+                    ];
+                    roleSpans.forEach(function (pair) {
+                        var ta = page.querySelector(pair[0]);
+                        var sp = ta && ta.parentNode && ta.parentNode.querySelector('span');
+                        if (sp) sp.textContent = pair[1];
+                    });
+                    var linkDesc = page.querySelector('.ssoLinks > .fieldDescription');
+                    if (linkDesc) {
+                        var linkCode = page.querySelector('.ssoLinkPage');
+                        var urlText = linkCode ? linkCode.textContent : '';
+                        while (linkDesc.firstChild) linkDesc.removeChild(linkDesc.firstChild);
+                        linkDesc.appendChild(document.createTextNode('已关联身份提供商的账号可通过 SSO 直接登录。普通用户可凭密码在 '));
+                        var codeEl = element('code', 'ssoLinkPage', urlText);
+                        linkDesc.appendChild(codeEl);
+                        linkDesc.appendChild(document.createTextNode(' 页面自行关联或解绑；仅限 SSO 登录的账号没有本地密码，需在此由管理员手动关联。移除关联会强制下线该账号的所有会话。'));
+                    }
+                    var inputLabels = {
+                        ssoPublicUrl: '公开访问地址（Public URL）',
+                        ssoKey: '标识键（Key）',
+                        ssoName: '显示名称',
+                        ssoIssuer: 'Issuer URL',
+                        ssoClientId: 'Client ID',
+                        ssoClientSecret: 'Client secret',
+                        ssoScopes: 'Scopes',
+                        ssoUsernameClaim: '用户名 Claim（Username claim）',
+                        ssoRoleClaim: '角色 Claim（Role claim）',
+                        ssoRequiredRole: '必需角色',
+                        ssoAdminRole: '管理员角色',
+                        ssoLinkUser: '账号',
+                        ssoLinkProvider: '提供商',
+                        ssoLinkSubject: '用户标识（Subject）'
+                    };
+                    Object.keys(inputLabels).forEach(function (cls) {
+                        var elNode = page.querySelector('.' + cls);
+                        if (!elNode) return;
+                        elNode.setAttribute('label', inputLabels[cls]);
+                        var container = elNode.closest('.inputContainer, .selectContainer');
+                        var lbl = container && container.querySelector('label');
+                        if (lbl) lbl.textContent = inputLabels[cls];
+                    });
+                }
                 // jellyfin-web renders a confirm message as HTML and its title
                 // as text, so the provider's name goes in the title only.
                 var DELETE_MESSAGE = 'Its users can no longer sign in with it, and its client secret is deleted too.';
@@ -493,7 +616,7 @@
                     var role = element('input', 'ssoFolderRoleName');
                     role.type = 'text';
                     role.setAttribute('is', 'emby-input');
-                    role.setAttribute('label', 'Role');
+                    role.setAttribute('label', tr('Role', '角色'));
                     role.setAttribute('autocomplete', 'off');
                     role.setAttribute('spellcheck', 'false');
                     role.value = mapping.Role || '';
@@ -510,19 +633,22 @@
                         return known.indexOf(id) === -1;
                     }).forEach(function (id) {
                         row.appendChild(libraries
-                            ? folderBox(id, 'Missing library ' + id + ': no library has this id any more. Clear the box to remove it.', true, true)
-                            : folderBox(id, 'Library ' + id, true, false));
+                            ? folderBox(id, tr(
+                                'Missing library ' + id + ': no library has this id any more. Clear the box to remove it.',
+                                '缺失媒体库 ' + id + '：该 ID 对应的媒体库已不存在，取消勾选即可移除。'
+                            ), true, true)
+                            : folderBox(id, tr('Library ' + id, '媒体库 ' + id), true, false));
                     });
                     if (!libraries) {
                         row.appendChild(element('p', 'fieldDescription ssoRefused',
-                            'The libraries could not be loaded: only the ones already mapped are shown.'));
+                            tr('The libraries could not be loaded: only the ones already mapped are shown.', '无法加载媒体库列表，当前仅显示已映射项。')));
                     } else if (libraries.length === 0 && mapped.length === 0) {
-                        row.appendChild(element('p', 'fieldDescription', 'The server has no library yet.'));
+                        row.appendChild(element('p', 'fieldDescription', tr('The server has no library yet.', '服务器尚未创建任何媒体库。')));
                     }
                     var remove = element('button', 'raised');
                     remove.type = 'button';
                     remove.setAttribute('is', 'emby-button');
-                    remove.appendChild(element('span', null, 'Remove this role'));
+                    remove.appendChild(element('span', null, tr('Remove this role', '移除此角色')));
                     remove.addEventListener('click', function () {
                         row.parentNode.removeChild(row);
                     });
@@ -587,21 +713,24 @@
                     var row = element('div', 'ssoProvider');
                     row.appendChild(element('h4', 'ssoProviderTitle', (info.Name || info.Key) + ' (' + info.Key + ')'));
                     if (info.ValidationError) {
-                        row.appendChild(element('p', 'ssoRefused', 'Not used: ' + info.ValidationError + '.'));
+                        row.appendChild(element('p', 'ssoRefused', tr('Not used: ', '未启用：') + info.ValidationError + (detectZh() ? '' : '.')));
                     } else {
-                        row.appendChild(element('p', 'fieldDescription', info.Enabled ? 'Enabled' : 'Disabled'));
+                        row.appendChild(element('p', 'fieldDescription', info.Enabled ? tr('Enabled', '已启用') : tr('Disabled', '已停用')));
                     }
                     row.appendChild(element('p', 'fieldDescription', 'Issuer: ' + info.Issuer));
                     row.appendChild(element('p', 'fieldDescription',
-                        info.HasClientSecret ? 'A client secret is stored.' : 'No client secret is stored.'));
+                        info.HasClientSecret
+                            ? tr('A client secret is stored.', '已保存 Client secret。')
+                            : tr('No client secret is stored.', '尚未保存 Client secret。')));
                     var callback = element('p', 'fieldDescription ssoCallback');
                     if (info.CallbackUrl) {
-                        callback.appendChild(document.createTextNode('Callback URL to register at the provider: '));
+                        callback.appendChild(document.createTextNode(tr('Callback URL to register at the provider: ', '需在身份提供商处配置的回调 URL：')));
                         callback.appendChild(element('code', null, info.CallbackUrl));
                     } else {
-                        callback.textContent = 'Fill in the Public URL above, or start the server with a published '
-                            + 'URL (--published-url, FERROFIN_PUBLISHED_URL or published_url in config.toml), to get '
-                            + 'the callback URL to register at the provider.';
+                        callback.textContent = tr(
+                            'Fill in the Public URL above, or start the server with a published URL (--published-url, FERROFIN_PUBLISHED_URL or published_url in config.toml), to get the callback URL to register at the provider.',
+                            '请先填写上方的公开访问地址，或在启动时配置已发布地址（--published-url、FERROFIN_PUBLISHED_URL 或 config.toml 中的 published_url），以生成回调 URL。'
+                        );
                     }
                     row.appendChild(callback);
                     if (state.discovery[info.Key]) {
@@ -611,14 +740,14 @@
                     var edit = element('button', 'raised');
                     edit.type = 'button';
                     edit.setAttribute('is', 'emby-button');
-                    edit.appendChild(element('span', null, 'Edit'));
+                    edit.appendChild(element('span', null, tr('Edit', '编辑')));
                     edit.addEventListener('click', function () {
                         openEditor(page, state, info);
                     });
                     var remove = element('button', 'raised');
                     remove.type = 'button';
                     remove.setAttribute('is', 'emby-button');
-                    remove.appendChild(element('span', null, 'Delete'));
+                    remove.appendChild(element('span', null, tr('Delete', '删除')));
                     remove.addEventListener('click', function () {
                         deleteProvider(page, state, info);
                     });
@@ -633,25 +762,25 @@
                     var block = element('div', 'ssoDiscovery');
                     if (discovery.Error) {
                         block.appendChild(element('p', 'ssoRefused',
-                            'Discovery test failed: ' + discovery.Error + '. The provider is saved.'));
+                            tr('Discovery test failed: ' + discovery.Error + '. The provider is saved.', '发现文档校验失败：' + discovery.Error + '（提供商配置已保存）。')));
                         return block;
                     }
-                    block.appendChild(element('p', 'ssoFound', 'Discovery test passed.'));
+                    block.appendChild(element('p', 'ssoFound', tr('Discovery test passed.', '发现文档校验通过。')));
                     [
-                        ['Authorization endpoint', discovery.AuthorizationEndpoint],
-                        ['Token endpoint', discovery.TokenEndpoint],
-                        ['Userinfo endpoint', discovery.UserinfoEndpoint],
-                        ['Key set', discovery.JwksUri]
+                        [tr('Authorization endpoint', '授权端点'), discovery.AuthorizationEndpoint],
+                        [tr('Token endpoint', '令牌端点'), discovery.TokenEndpoint],
+                        [tr('Userinfo endpoint', '用户信息端点'), discovery.UserinfoEndpoint],
+                        [tr('Key set', '密钥集（JWKS）'), discovery.JwksUri]
                     ].forEach(function (endpoint) {
                         var line = element('p', 'fieldDescription');
-                        line.appendChild(document.createTextNode(endpoint[0] + ': '));
-                        line.appendChild(element('code', null, endpoint[1] || 'none advertised'));
+                        line.appendChild(document.createTextNode(endpoint[0] + (detectZh() ? '：' : ': ')));
+                        line.appendChild(element('code', null, endpoint[1] || tr('none advertised', '未声明')));
                         block.appendChild(line);
                     });
                     block.appendChild(element('p', 'fieldDescription',
-                        'Signing keys read: ' + (discovery.SigningKeys || 0) + '.'));
+                        tr('Signing keys read: ' + (discovery.SigningKeys || 0) + '.', '已读取签名密钥数：' + (discovery.SigningKeys || 0))));
                     (discovery.Warnings || []).forEach(function (warning) {
-                        block.appendChild(element('p', 'ssoHttpWarning', 'Warning: ' + warning + '.'));
+                        block.appendChild(element('p', 'ssoHttpWarning', tr('Warning: ' + warning + '.', '警告：' + warning)));
                     });
                     return block;
                 }
@@ -664,7 +793,7 @@
                     clear(list);
                     var providers = state.list.Providers || [];
                     if (providers.length === 0) {
-                        list.appendChild(element('p', 'fieldDescription', 'No provider has been added yet.'));
+                        list.appendChild(element('p', 'fieldDescription', tr('No provider has been added yet.', '尚未添加任何身份提供商。')));
                     }
                     providers.forEach(function (info) {
                         list.appendChild(providerRow(page, state, info));
@@ -674,7 +803,9 @@
                 /** Opens the editor on `info`, a listed provider, or on a new one. */
                 function openEditor(page, state, info) {
                     state.editing = info ? info.Key : null;
-                    field(page, 'ssoEditorTitle').textContent = info ? 'Edit ' + (info.Name || info.Key) : 'Add a provider';
+                    field(page, 'ssoEditorTitle').textContent = info
+                        ? tr('Edit ' + (info.Name || info.Key), '编辑 ' + (info.Name || info.Key))
+                        : tr('Add a provider', '添加身份提供商');
                     var key = field(page, 'ssoKey');
                     key.value = info ? info.Key : '';
                     key.disabled = !!info;
@@ -686,8 +817,11 @@
                     // A stored secret is never sent to the page: empty keeps it.
                     field(page, 'ssoClientSecret').value = '';
                     field(page, 'ssoSecretNote').textContent = info && info.HasClientSecret
-                        ? 'A client secret is stored. Leave this empty to keep it, or enter a new one to replace it.'
-                        : 'Required.';
+                        ? tr(
+                            'A client secret is stored. Leave this empty to keep it, or enter a new one to replace it.',
+                            '已保存 Client secret。留空保持不变，输入新值将覆盖原密钥。'
+                        )
+                        : tr('Required.', '必填。');
                     field(page, 'ssoScopes').value = info ? info.Scopes : DEFAULT_SCOPES;
                     field(page, 'ssoUsernameClaim').value = info ? info.UsernameClaim : DEFAULT_USERNAME_CLAIM;
                     field(page, 'ssoCreateUsers').checked = info ? !!info.CreateUsers : true;
@@ -741,7 +875,7 @@
                     }
                     var error = field(page, 'ssoEditorError');
                     if (!key) {
-                        showError(error, 'Fill in the key.');
+                        showError(error, tr('Fill in the key.', '请填写标识键（Key）。'));
                         return;
                     }
                     // A save is create-or-update: adding under a key in use
@@ -750,15 +884,22 @@
                         return info.Key === key;
                     });
                     if (taken) {
-                        showError(error, 'A provider with the key ' + key + ' already exists: edit it instead.');
+                        showError(error, tr(
+                            'A provider with the key ' + key + ' already exists: edit it instead.',
+                            '标识键 ' + key + ' 已存在，请直接编辑现有提供商。'
+                        ));
                         return;
                     }
                     if (!noAccessConfirmed && withoutAccess(body)) {
-                        Dashboard.confirm(NO_ACCESS_MESSAGE, 'Save with no library or Live TV role?', function (confirmed) {
-                            if (confirmed) {
-                                saveProvider(page, state, true);
+                        Dashboard.confirm(
+                            tr(NO_ACCESS_MESSAGE, '已开启角色同步，但未配置任何媒体库或电视直播角色。该提供商下的所有用户（含管理员）在下次登录后将没有任何媒体库和直播权限。'),
+                            tr('Save with no library or Live TV role?', '确认不配置任何媒体库或直播角色并保存？'),
+                            function (confirmed) {
+                                if (confirmed) {
+                                    saveProvider(page, state, true);
+                                }
                             }
-                        });
+                        );
                         return;
                     }
                     Dashboard.showLoadingMsg();
@@ -783,7 +924,10 @@
                 }
 
                 function deleteProvider(page, state, info) {
-                    Dashboard.confirm(DELETE_MESSAGE, 'Delete ' + (info.Name || info.Key) + '?', function (confirmed) {
+                    Dashboard.confirm(
+                        tr(DELETE_MESSAGE, '删除后用户将无法通过该提供商登录，其已保存的 Client secret 也会一并清除。'),
+                        tr('Delete ' + (info.Name || info.Key) + '?', '确定删除 ' + (info.Name || info.Key) + ' 吗？'),
+                        function (confirmed) {
                         if (!confirmed) {
                             return;
                         }
@@ -811,8 +955,10 @@
                     var value = field(page, 'ssoPublicUrl').value.trim();
                     var error = field(page, 'ssoError');
                     if (value && !usableUrl(value)) {
-                        showError(error, 'The public URL must be an http or https address with no query, such as '
-                            + 'https://media.example.org.');
+                        showError(error, tr(
+                            'The public URL must be an http or https address with no query, such as https://media.example.org.',
+                            '公开访问地址必须是合法的 http 或 https 地址，且不能包含查询参数（例如 https://media.example.org）。'
+                        ));
                         return;
                     }
                     Dashboard.showLoadingMsg();
@@ -875,6 +1021,7 @@
                     page.setAttribute('data-sso-bound', 'true');
                     bindLoginButton(page);
                     page.addEventListener('pageshow', function () {
+                        localizeSsoStatic(page);
                         state.discovery = {};
                         state.libraries = loadLibraries();
                         closeEditor(page, state);
@@ -920,6 +1067,20 @@
             // Linked accounts (the section above): lists every link, removes one, adds one.
             (function () {
                 'use strict';
+
+                function detectZh() {
+                    var lang = '';
+                    try {
+                        var uid = window.ApiClient && typeof ApiClient.getCurrentUserId === 'function' ? ApiClient.getCurrentUserId() : '';
+                        if (uid && window.localStorage) lang = localStorage.getItem(uid + '-language') || '';
+                    } catch (e) {}
+                    if (!lang && document.documentElement) lang = document.documentElement.lang || '';
+                    if (!lang && typeof navigator !== 'undefined') lang = navigator.language || '';
+                    return /^zh/i.test(lang);
+                }
+                function tr(en, zh) {
+                    return detectZh() ? zh : en;
+                }
 
                 // Dashboard.confirm renders its message as HTML and its title as text: names go in
                 // the title only.
@@ -986,21 +1147,24 @@
                         list.removeChild(list.firstChild);
                     }
                     if (links.length === 0) {
-                        list.appendChild(element('p', 'fieldDescription', 'No account is linked yet.'));
+                        list.appendChild(element('p', 'fieldDescription', tr('No account is linked yet.', '暂无已关联账号。')));
                     }
                     links.forEach(function (link) {
                         var row = element('div', 'ssoProvider');
-                        row.appendChild(element('h4', 'ssoProviderTitle', link.UserName + ' at '
+                        row.appendChild(element('h4', 'ssoProviderTitle', link.UserName + tr(' at ', ' · ')
                             + (link.ProviderName || link.Issuer)));
                         row.appendChild(element('p', 'fieldDescription', 'Issuer: ' + link.Issuer));
                         row.appendChild(element('p', 'fieldDescription', 'Subject: ' + link.Subject));
-                        row.appendChild(element('p', 'fieldDescription', 'Linked on '
-                            + new Date(link.DateCreated).toLocaleString()
-                            + (link.SingleSignOnAccount ? '. The account signs in through Single Sign-On only.' : '.')));
+                        row.appendChild(element('p', 'fieldDescription',
+                            tr('Linked on ', '关联时间：')
+                            + new Date(link.DateCreated).toLocaleString(detectZh() ? 'zh-CN' : undefined)
+                            + (link.SingleSignOnAccount
+                                ? tr('. The account signs in through Single Sign-On only.', '（该账号仅支持通过 SSO 登录）')
+                                : (detectZh() ? '' : '.'))));
                         var remove = element('button', 'raised');
                         remove.type = 'button';
                         remove.setAttribute('is', 'emby-button');
-                        remove.appendChild(element('span', null, 'Remove'));
+                        remove.appendChild(element('span', null, tr('Remove', '移除关联')));
                         remove.addEventListener('click', function () {
                             var last = link.SingleSignOnAccount && !links.some(function (other) {
                                 return other !== link && other.UserId === link.UserId;
@@ -1037,8 +1201,14 @@
                 }
 
                 function removeLink(page, link, last) {
-                    Dashboard.confirm(last ? LAST_LINK_MESSAGE : REMOVE_MESSAGE,
-                        'Remove the link of ' + link.UserName + ' at ' + (link.ProviderName || link.Issuer) + '?',
+                    Dashboard.confirm(
+                        last
+                            ? tr(LAST_LINK_MESSAGE, '该账号的所有会话都将被强制登出。此账号仅支持 SSO 登录且没有其他关联，移除后在重新关联或配置其他认证方式前将无法登录。')
+                            : tr(REMOVE_MESSAGE, '该账号的所有会话都将被强制登出。'),
+                        tr(
+                            'Remove the link of ' + link.UserName + ' at ' + (link.ProviderName || link.Issuer) + '?',
+                            '确定移除 ' + link.UserName + ' 在 ' + (link.ProviderName || link.Issuer) + ' 的关联吗？'
+                        ),
                         function (confirmed) {
                             if (!confirmed) {
                                 return;
@@ -1061,7 +1231,7 @@
                 function addLink(page) {
                     var subject = field(page, 'ssoLinkSubject').value;
                     if (!subject.trim()) {
-                        showError(page, 'Fill in the subject.');
+                        showError(page, tr('Fill in the subject.', '请填写用户标识（Subject）。'));
                         return;
                     }
                     Dashboard.showLoadingMsg();

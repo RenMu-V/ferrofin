@@ -695,7 +695,140 @@
       if (status === 400) return message + '请检查服务地址和密钥格式后重试。';
       return message + '请检查连接后重试。';
     }
+    function detectEnUi() {
+      var lang = '';
+      try {
+        var uid = typeof ApiClient !== 'undefined' && typeof ApiClient.getCurrentUserId === 'function' ? ApiClient.getCurrentUserId() : '';
+        if (uid && typeof localStorage !== 'undefined') lang = localStorage.getItem(uid + '-language') || '';
+      } catch (e) {}
+      if (!lang && typeof document !== 'undefined' && document.documentElement) lang = document.documentElement.lang || '';
+      if (!lang && typeof navigator !== 'undefined') lang = navigator.language || '';
+      return Boolean(lang) && !/^zh/i.test(lang);
+    }
+    function applyEnUi() {
+      if (!detectEnUi() || !page || typeof page.querySelectorAll !== 'function') return;
+      var exact = {
+        '基础': 'General',
+        '启用插件': 'Enable plugin',
+        '来源': 'Metadata Sources',
+        '设置各来源的启用状态、服务地址和重试次数。留空地址使用该来源的内置 HTTPS 地址。可直接填写 API 密钥或访问令牌，保存后不会回填到页面。': 'Configure enabled state, base URL, and retries for each source. Leave the URL blank to use the built-in HTTPS origin. API keys or access tokens can be entered directly and are never echoed back after saving.',
+        '密钥会安全保存到对应 HTTPS 源站授权。留空且未勾选清除时保留已保存密钥。': 'Credentials are stored securely per HTTPS origin. Leave blank without checking clear to keep the saved credential.',
+        '未保存密钥': 'Not configured',
+        '清除已保存密钥': 'Clear saved key',
+        '清除已保存的 JavDB Cookie': 'Clear saved JavDB Cookie',
+        '清除该源站的代理': 'Clear proxy for this source',
+        '0 到 3；留空使用默认值 1。': '0 to 3; leave blank for default (1).',
+        'JavBus 密钥': 'JavBus API Key',
+        'JavBus 服务地址': 'JavBus Base URL',
+        'JavBus 重试次数': 'JavBus Retries',
+        '启用 JavBus': 'Enable JavBus',
+        'JavBus 代理地址': 'JavBus Proxy URL',
+        'JavDB 密钥': 'JavDB API Key',
+        'JavDB 服务地址': 'JavDB Base URL',
+        'JavDB 重试次数': 'JavDB Retries',
+        '启用 JavDB': 'Enable JavDB',
+        'JavDB 代理地址': 'JavDB Proxy URL',
+        'JavDB 搜索、详情和重试共用 10 秒冷却。Cookie 优先于原有密钥，清除后恢复使用原有密钥。': 'JavDB search, detail, and retry requests share a 10s cooldown. Cookie takes priority over the legacy key; clearing it restores the key.',
+        'R18.dev 密钥': 'R18.dev API Key',
+        'R18.dev 服务地址': 'R18.dev Base URL',
+        'R18.dev 重试次数': 'R18.dev Retries',
+        '启用 R18.dev': 'Enable R18.dev',
+        'R18.dev 代理地址': 'R18.dev Proxy URL',
+        '启用 Jav321': 'Enable Jav321',
+        'Jav321 服务地址': 'Jav321 Base URL',
+        'Jav321 重试次数': 'Jav321 Retries',
+        'Jav321 代理地址': 'Jav321 Proxy URL',
+        '启用 7mmtv': 'Enable 7mmtv',
+        '7mmtv 服务地址': '7mmtv Base URL',
+        '7mmtv 重试次数': '7mmtv Retries',
+        '7mmtv 代理地址': '7mmtv Proxy URL',
+        '启用 DMM': 'Enable DMM',
+        'DMM 服务地址': 'DMM Base URL',
+        'DMM 重试次数': 'DMM Retries',
+        'DMM 代理地址': 'DMM Proxy URL',
+        '代理支持 HTTP 或 HTTPS，可包含账号和密码。各地址独立保存，留空保留已配置的代理。启用 DMM 时需要日本出口的代理。': 'Proxies support HTTP or HTTPS (with optional credentials) and are saved per source. Leave blank to keep existing proxy. DMM requires a Japan exit proxy.',
+        '更多刮削来源': 'Additional Sources',
+        'ThePornDB 保存 API Key 后参与主查询。其余来源按需开启，标题、简介或封面缺失时依次查询。Carib 和 FC2 仅查询对应格式的番号。': 'ThePornDB joins primary lookups once an API key is saved. Other sources run on demand when title, overview, or artwork is missing. Carib and FC2 only match their native ID formats.',
+        'Cookie 请填写浏览器请求头中的内容，例如 sid=abc; lang=cn。各站独立保存，留空保留已有值。更改代理后需重启服务。': 'Enter browser Cookie header values (e.g. sid=abc; lang=cn). Saved per site; leave blank to keep existing values. Proxy changes require a server restart.',
+        '翻译': 'Translation',
+        '启用翻译': 'Enable translation',
+        '刷新元数据时翻译已抓到的片名、简介、片商、系列和类型；原片名保存在“原始标题”。后端未提供的简介或演员资料无法凭翻译补全。翻译失败时保留原文。': 'Translates scraped titles, overviews, studios, series, and genres during metadata refresh while preserving the original title. Falls back to the original text if translation fails.',
+        'OpenAI API 密钥': 'OpenAI API Key',
+        'OpenAI 兼容翻译服务地址': 'OpenAI-Compatible Base URL',
+        'OpenAI 模型': 'OpenAI Model',
+        '留空使用 gpt-4o-mini。': 'Leave blank to use gpt-4o-mini.',
+        '使用 Google 翻译回退': 'Fallback to Google Translate',
+        'Google 翻译服务地址': 'Google Translate Endpoint',
+        '启用 MetaTube': 'Enable MetaTube',
+        'MetaTube 服务地址': 'MetaTube Base URL',
+        'MetaTube API 密钥': 'MetaTube API Key',
+        'MetaTube 优先来源': 'MetaTube Preferred Provider',
+        'MetaTube 来源筛选': 'MetaTube Provider Filter',
+        '海报角标': 'Poster Badges',
+        '启用角标': 'Enable poster badges',
+        '缩略图同步打标': 'Also apply to thumbnails',
+        '标记方式': 'Badge Mode',
+        '自动识别角标': 'Automatic Badges',
+        '固定文字水印': 'Fixed Text Watermark',
+        '水印文字': 'Watermark Text',
+        '角标类型': 'Badge Types',
+        '显示破解模型名称（如 LTX、TECO）': 'Show cracked model name (e.g. LTX, TECO)',
+        '角标风格': 'Badge Style',
+        '经典横排胶囊': 'Classic Pill Row',
+        '毛玻璃圆角': 'Frosted Glass',
+        '角落斜角飘带': 'Corner Ribbon',
+        '紧凑竖排胶囊': 'Compact Vertical Capsule',
+        '黑金徽章': 'Black & Gold Emblem',
+        '糖果磨砂横排': 'Pastel Glass Row',
+        '角标字体': 'Badge Font',
+        '快乐体（圆润）': 'Rounded',
+        '思源超黑': 'Source Han Heavy',
+        '思源宋体': 'Source Han Serif',
+        '思源黑体': 'Source Han Sans',
+        '日系哥特黑体': 'Japanese Gothic',
+        '自定义字体': 'Custom Font',
+        '上传自定义字体': 'Upload Custom Font',
+        '角标位置': 'Badge Position',
+        '左上': 'Top Left',
+        '右上': 'Top Right',
+        '左下': 'Bottom Left',
+        '右下': 'Bottom Right',
+        '居中': 'Center',
+        '水印不透明度': 'Watermark Opacity',
+        '0 到 1；留空使用默认值 0.85。': '0 to 1; leave blank for default (0.85).',
+        '水印边距（像素）': 'Watermark Margin (px)',
+        '0 到 256；留空使用默认值 12。': '0 to 256; leave blank for default (12).',
+        '预览影片特征': 'Preview Sample',
+        '海报': 'Poster',
+        '缩略图': 'Thumbnail',
+        '保存': 'Save',
+        '服务地址': 'Base URL',
+        '重试次数': 'Retries',
+        '代理地址': 'Proxy URL'
+      };
+      page.querySelectorAll('h2, label, span, p, div.fieldDescription, legend, option, figcaption').forEach(function (node) {
+        if (node.children && node.children.length > 0) {
+          for (var i = 0; i < node.childNodes.length; i += 1) {
+            var ch = node.childNodes[i];
+            if (ch.nodeType === 3) {
+              var trimmed = ch.nodeValue.trim();
+              if (exact[trimmed]) ch.nodeValue = ' ' + exact[trimmed];
+              else if (trimmed.indexOf('启用 ') === 0) ch.nodeValue = ' Enable ' + trimmed.slice(3);
+              else if (trimmed.indexOf('清除已保存的 ') === 0) ch.nodeValue = ' Clear saved ' + trimmed.slice(7);
+              else if (trimmed === '字幕') ch.nodeValue = ' Subtitles';
+              else if (trimmed === '流出') ch.nodeValue = ' Leaked';
+              else if (trimmed === '破解') ch.nodeValue = ' Cracked';
+              else if (trimmed === '无码') ch.nodeValue = ' Uncensored';
+            }
+          }
+          return;
+        }
+        var key = (node.textContent || '').trim();
+        if (exact[key]) node.textContent = exact[key];
+      });
+    }
     page.addEventListener('pageshow', async function () {
+      applyEnUi();
       saveButton.disabled = true;
       Dashboard.showLoadingMsg();
       try {

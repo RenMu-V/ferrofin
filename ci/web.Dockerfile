@@ -31,7 +31,7 @@ RUN git clone --depth 1 --branch "v${JELLYFIN_WEB_VERSION}" \
     done
 COPY web-themes /tmp/web-themes
 RUN node /tmp/web-themes/apply.mjs /web \
- && JELLYFIN_VERSION="${JELLYFIN_WEB_VERSION}-cyanrose8" npm run build:production
+ && JELLYFIN_VERSION="${JELLYFIN_WEB_VERSION}-cyanrose9" npm run build:production
 # build:production emits the static client bundle to /web/dist.
 
 FROM scratch
