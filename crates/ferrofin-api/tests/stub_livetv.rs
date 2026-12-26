@@ -100,12 +100,10 @@ fn all_livetv_ops_are_now_real() {
 #[tokio::test]
 async fn livetv_stream_routes_allow_direct_loopback_but_reject_proxied_or_remote() {
     let router = create_router(fake_state());
-    let loopback = axum::extract::ConnectInfo(
-        "127.0.0.1:43210".parse::<std::net::SocketAddr>().unwrap(),
-    );
-    let remote = axum::extract::ConnectInfo(
-        "203.0.113.5:43210".parse::<std::net::SocketAddr>().unwrap(),
-    );
+    let loopback =
+        axum::extract::ConnectInfo("127.0.0.1:43210".parse::<std::net::SocketAddr>().unwrap());
+    let remote =
+        axum::extract::ConnectInfo("203.0.113.5:43210".parse::<std::net::SocketAddr>().unwrap());
 
     for uri in [
         "/LiveTv/LiveRecordings/recording-1/stream",

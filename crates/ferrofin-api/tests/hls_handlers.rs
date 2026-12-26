@@ -1984,7 +1984,11 @@ async fn hls1_segments_require_auth_but_legacy_segments_stay_open() {
         format!("/Audio/{ITEM_ID}/hls/seg1/stream.mp3"),
         format!("/Audio/{ITEM_ID}/hls/seg1/stream.aac"),
     ] {
-        let resp = router.clone().oneshot(authed("GET", &legacy)).await.unwrap();
+        let resp = router
+            .clone()
+            .oneshot(authed("GET", &legacy))
+            .await
+            .unwrap();
         assert_eq!(
             resp.status(),
             StatusCode::UNAUTHORIZED,

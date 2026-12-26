@@ -2654,6 +2654,7 @@ mod tests {
         // anonymous and reports only "no such stream".
         let file = get_live_stream_file(
             State(fake_state()),
+            RequireAuthOrLoopback(None),
             Path(("s1".into(), "stream.mp4".into())),
         )
         .await
@@ -2661,9 +2662,13 @@ mod tests {
         assert_eq!(file.status(), axum::http::StatusCode::NOT_FOUND);
         // A manager with nothing open says the same.
         let state = fake_state().with_live_tv(std::sync::Arc::new(FakeLiveTv::default()));
-        let file = get_live_stream_file(State(state), Path(("s1".into(), "stream.ts".into())))
-            .await
-            .unwrap_err();
+        let file = get_live_stream_file(
+            State(state),
+            RequireAuthOrLoopback(None),
+            Path(("s1".into(), "stream.ts".into())),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(file.status(), axum::http::StatusCode::NOT_FOUND);
     }
 
@@ -2699,6 +2704,7 @@ mod tests {
 
         let response = get_live_stream_file(
             State(state),
+            RequireAuthOrLoopback(None),
             Path(("uid-1".to_owned(), "stream.ts".to_owned())),
         )
         .await
@@ -2744,6 +2750,7 @@ mod tests {
 
         let response = get_live_stream_file(
             State(state),
+            RequireAuthOrLoopback(None),
             Path(("uid-1".to_owned(), "stream.ts".to_owned())),
         )
         .await
@@ -3865,6 +3872,7 @@ mod tests {
         // readable without a token.
         let err = get_live_recording_stream(
             State(state),
+            RequireAuthOrLoopback(None),
             RequiredRouteString(Uuid::new_v4().to_string(), std::marker::PhantomData),
         )
         .await
