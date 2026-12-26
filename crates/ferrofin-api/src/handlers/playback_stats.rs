@@ -9,18 +9,23 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::extract::{Path, RawQuery, State};
-use axum::routing::get;
+use axum::http::{HeaderValue, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use ferrofin_model::dto::SessionInfoDto;
 use ferrofin_model::playback_stats::{
     ActionTraceKind, ClientDetailDto, ClientDistributionDto, LiveSessionDto, PlayItemDetailDto,
-    PlayItemPageDto, PlayUserDetailDto, PlayUserPageDto, PlaybackOverviewDto, RequestFrequencyDto,
+    PlayItemPageDto, PlayUserDetailDto, PlayUserPageDto, PlaybackDayLogDto, PlaybackOverviewDto,
+    PlaybackPruneResultDto, PlaybackReportDto, PlaybackStatsSettingsDto, RequestFrequencyDto,
+    UpdatePlaybackStatsSettingsDto,
 };
 use ferrofin_traits::client_access::classify_client;
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::options::AuthorizationInfo;
 use ferrofin_traits::playback_stats::{
-    PlayStatsQuery, PlaybackStats, RANGE_DAYS, RequestStatsQuery, TICKS_PER_MS,
+    PlayStatsQuery, PlaybackDayLogQuery, PlaybackReportQuery, PlaybackStats, RANGE_DAYS,
+    REPORT_RANGE_DAYS, RequestStatsQuery, TICKS_PER_MS,
 };
 use uuid::Uuid;
 
@@ -360,6 +365,14 @@ pub fn register(router: Router<AppState>) -> Router<AppState> {
         .route("/Ferrofin/Playback/Clients", get(get_clients))
         .route("/Ferrofin/Playback/Clients/Detail", get(get_client_detail))
         .route("/Ferrofin/Playback/Requests", get(get_requests))
+        .route("/Ferrofin/Playback/Report", get(get_report))
+        .route("/Ferrofin/Playback/DayLog", get(get_day_log))
+        .route(
+            "/Ferrofin/Playback/Settings",
+            get(get_settings).post(update_settings),
+        )
+        .route("/Ferrofin/Playback/Prune", post(prune_history))
+        .route("/Ferrofin/Playback/Export", get(export_tsv))
 }
 
 async fn get_clients(
@@ -427,4 +440,150 @@ async fn get_requests(
         action_kind,
     };
     Ok(Json(stats_service(&state)?.requests(q).await?))
+}
+
+fn parse_report_range_days(params: &[(String, String)], default: i64) -> Result<i64, ApiError> {
+    let days = match find_param(params, "rangedays").filter(|s| !s.trim().is_empty()) {
+        Some(raw) => raw
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| ApiError::BadRequest(format!("invalid RangeDays: {raw}")))?,
+        None => default,
+    };
+    if REPORT_RANGE_DAYS.contains(&days) {
+        Ok(days)
+    } else {
+        Err(ApiError::BadRequest(format!(
+            "RangeDays must be one of {REPORT_RANGE_DAYS:?}, got {days}"
+        )))
+    }
+}
+
+fn parse_item_types(params: &[(String, String)]) -> Vec<String> {
+    find_param(params, "itemtypes")
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 40)
+                .map(str::to_owned)
+                .take(20)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn get_report(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    RawQuery(query): RawQuery,
+) -> Result<Json<PlaybackReportDto>, ApiError> {
+    let params = parse_raw_params(query.as_deref());
+    let range_days = parse_report_range_days(&params, 30)?;
+    let item_types = parse_item_types(&params);
+    Ok(Json(
+        stats_service(&state)?
+            .report(PlaybackReportQuery {
+                range_days,
+                item_types,
+            })
+            .await?,
+    ))
+}
+
+async fn get_day_log(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    RawQuery(query): RawQuery,
+) -> Result<Json<PlaybackDayLogDto>, ApiError> {
+    let params = parse_raw_params(query.as_deref());
+    let date = find_param(&params, "date")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::BadRequest("Date (YYYY-MM-DD) is required".to_owned()))?
+        .to_owned();
+    let item_types = parse_item_types(&params);
+    let user_id = match find_param(&params, "userid").filter(|v| !v.trim().is_empty()) {
+        Some(raw) => Some(
+            Uuid::parse_str(raw.trim())
+                .map_err(|_| ApiError::BadRequest(format!("invalid UserId: {raw}")))?,
+        ),
+        None => None,
+    };
+    Ok(Json(
+        stats_service(&state)?
+            .day_log(PlaybackDayLogQuery {
+                date,
+                item_types,
+                user_id,
+            })
+            .await?,
+    ))
+}
+
+async fn get_settings(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+) -> Result<Json<PlaybackStatsSettingsDto>, ApiError> {
+    Ok(Json(stats_service(&state)?.get_settings().await?))
+}
+
+async fn update_settings(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    Json(req): Json<UpdatePlaybackStatsSettingsDto>,
+) -> Result<Json<PlaybackStatsSettingsDto>, ApiError> {
+    Ok(Json(stats_service(&state)?.update_settings(req).await?))
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "PascalCase")]
+struct PruneRequestDto {
+    older_than_days: Option<i64>,
+}
+
+async fn prune_history(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    body: Option<Json<PruneRequestDto>>,
+) -> Result<Json<PlaybackPruneResultDto>, ApiError> {
+    let older_than_days = body.and_then(|Json(req)| req.older_than_days);
+    Ok(Json(
+        stats_service(&state)?
+            .prune_history(older_than_days)
+            .await?,
+    ))
+}
+
+async fn export_tsv(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    RawQuery(query): RawQuery,
+) -> Result<Response, ApiError> {
+    let params = parse_raw_params(query.as_deref());
+    let range_days = match find_param(&params, "rangedays").filter(|s| !s.trim().is_empty()) {
+        Some(raw) => {
+            let v = raw
+                .trim()
+                .parse::<i64>()
+                .map_err(|_| ApiError::BadRequest(format!("invalid RangeDays: {raw}")))?;
+            if v != 0 && !REPORT_RANGE_DAYS.contains(&v) {
+                return Err(ApiError::BadRequest(format!(
+                    "RangeDays must be 0 or one of {REPORT_RANGE_DAYS:?}, got {v}"
+                )));
+            }
+            v
+        }
+        None => 0,
+    };
+    let tsv = stats_service(&state)?.export_tsv(range_days).await?;
+    let mut response = tsv.into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/tab-separated-values; charset=utf-8"),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment; filename=\"ferrofin-playback-export.tsv\""),
+    );
+    Ok(response)
 }

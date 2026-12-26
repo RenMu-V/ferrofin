@@ -23,6 +23,7 @@ use uuid::Uuid;
 use crate::db_error::db_err;
 
 pub(crate) mod clients_repository;
+pub(crate) mod reports_repository;
 pub(crate) mod requests_repository;
 
 #[derive(Clone, Copy, Default)]
@@ -834,13 +835,16 @@ pub(crate) async fn users(
     };
 
     let mut items = Vec::with_capacity(raw_rows.len());
+    let mut page_user_ids = Vec::with_capacity(raw_rows.len());
     for r in raw_rows {
         let user_id_str: String = r.try_get("UserId").map_err(db_err)?;
+        let user_id = parse_uuid_or_nil(&user_id_str);
+        page_user_ids.push(user_id);
         let plays: i64 = r.try_get("Plays").map_err(db_err)?;
         let watched_ms: i64 = r.try_get("WatchedMs").map_err(db_err)?;
         let last_str: Option<String> = r.try_get("LastPlayedAt").map_err(db_err)?;
         items.push(PlayUserRowDto {
-            user_id: parse_uuid_or_nil(&user_id_str),
+            user_id,
             name: r.try_get("Name").map_err(db_err)?,
             plays,
             distinct_items: r.try_get("DistinctItems").map_err(db_err)?,
@@ -852,7 +856,18 @@ pub(crate) async fn users(
             bytes_sent: r.try_get("BytesSent").map_err(db_err)?,
             media_bytes_sent: r.try_get("MediaBytesSent").map_err(db_err)?,
             request_count: r.try_get("RequestCount").map_err(db_err)?,
+            last_item_name: None,
+            last_client: None,
         });
+    }
+    let last_plays = reports_repository::last_plays_by_user(db, &page_user_ids, &start, &end)
+        .await
+        .unwrap_or_default();
+    for row in &mut items {
+        if let Some((item_name, client)) = last_plays.get(&row.user_id) {
+            row.last_item_name.clone_from(item_name);
+            row.last_client.clone_from(client);
+        }
     }
 
     Ok(PlayUserPageDto { total, items })
@@ -926,6 +941,8 @@ pub(crate) async fn user_detail(
         bytes_sent: trow.try_get("BytesSent").map_err(db_err)?,
         media_bytes_sent: trow.try_get("MediaBytesSent").map_err(db_err)?,
         request_count: trow.try_get("RequestCount").map_err(db_err)?,
+        last_item_name: None,
+        last_client: None,
     };
 
     let daily_sql = format!(

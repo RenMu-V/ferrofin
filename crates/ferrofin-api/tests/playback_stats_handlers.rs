@@ -71,6 +71,8 @@ impl PlaybackStats for EmptyStats {
                 bytes_sent: 0,
                 media_bytes_sent: 0,
                 request_count: 0,
+                last_item_name: None,
+                last_client: None,
             },
             daily: Vec::new(),
             recent: Vec::new(),

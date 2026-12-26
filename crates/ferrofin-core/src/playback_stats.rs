@@ -23,12 +23,14 @@ use ferrofin_db::Database;
 use ferrofin_model::client_access::ClientAccessSettings;
 use ferrofin_model::playback_stats::{
     ClientDetailDto, ClientDistributionDto, PlayItemDetailDto, PlayItemPageDto, PlayUserDetailDto,
-    PlayUserPageDto, PlaybackOverviewDto, RequestFrequencyDto,
+    PlayUserPageDto, PlaybackDayLogDto, PlaybackOverviewDto, PlaybackPruneResultDto,
+    PlaybackReportDto, PlaybackStatsSettingsDto, RequestFrequencyDto,
+    UpdatePlaybackStatsSettingsDto,
 };
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::playback_stats::{
-    DEFAULT_QUEUE_DEPTH, PlayProgress, PlayStart, PlayStatsQuery, PlayStop, PlaybackStats,
-    RequestSample, RequestStatsQuery, TrafficSample,
+    DEFAULT_QUEUE_DEPTH, PlayProgress, PlayStart, PlayStatsQuery, PlayStop, PlaybackDayLogQuery,
+    PlaybackReportQuery, PlaybackStats, RequestSample, RequestStatsQuery, TrafficSample,
 };
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -95,15 +97,23 @@ impl FerrofinPlaybackStats {
 }
 
 /// Periodically marks stale `playing` rows as `abandoned` (runs once immediately
-/// at startup, then every [`SWEEP_INTERVAL`]).
+/// at startup, then every [`SWEEP_INTERVAL`]), and enforces configured history
+/// retention once every 24 hours.
 async fn sweep_loop(db: Database) {
     let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut ticks: u64 = 0;
     loop {
         ticker.tick().await;
         if let Err(err) = repo::sweep_stale_at(&db, Utc::now()).await {
             warn!(%err, "failed to sweep stale playback-stats sessions");
         }
+        if ticks.is_multiple_of(24 * 60)
+            && let Err(err) = repo::reports_repository::prune_history(&db, None).await
+        {
+            warn!(%err, "failed to enforce playback-stats retention");
+        }
+        ticks = ticks.wrapping_add(1);
     }
 }
 
@@ -202,5 +212,35 @@ impl PlaybackStats for FerrofinPlaybackStats {
         range_days: i64,
     ) -> Result<PlayItemDetailDto, ServiceError> {
         repo::item_detail(&self.db, item_id, range_days).await
+    }
+
+    async fn report(&self, q: PlaybackReportQuery) -> Result<PlaybackReportDto, ServiceError> {
+        repo::reports_repository::report(&self.db, &q).await
+    }
+
+    async fn day_log(&self, q: PlaybackDayLogQuery) -> Result<PlaybackDayLogDto, ServiceError> {
+        repo::reports_repository::day_log(&self.db, &q).await
+    }
+
+    async fn get_settings(&self) -> Result<PlaybackStatsSettingsDto, ServiceError> {
+        repo::reports_repository::get_settings(&self.db).await
+    }
+
+    async fn update_settings(
+        &self,
+        req: UpdatePlaybackStatsSettingsDto,
+    ) -> Result<PlaybackStatsSettingsDto, ServiceError> {
+        repo::reports_repository::update_settings(&self.db, req).await
+    }
+
+    async fn prune_history(
+        &self,
+        older_than_days: Option<i64>,
+    ) -> Result<PlaybackPruneResultDto, ServiceError> {
+        repo::reports_repository::prune_history(&self.db, older_than_days).await
+    }
+
+    async fn export_tsv(&self, range_days: i64) -> Result<String, ServiceError> {
+        repo::reports_repository::export_tsv(&self.db, range_days).await
     }
 }

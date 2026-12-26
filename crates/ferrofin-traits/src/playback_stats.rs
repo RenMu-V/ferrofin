@@ -10,7 +10,9 @@ use chrono::{DateTime, Utc};
 use ferrofin_model::client_access::ClientAccessSettings;
 use ferrofin_model::playback_stats::{
     ActionTraceKind, ClientDetailDto, ClientDistributionDto, PlayItemDetailDto, PlayItemPageDto,
-    PlayUserDetailDto, PlayUserPageDto, PlaybackOverviewDto, RequestCategory, RequestFrequencyDto,
+    PlayUserDetailDto, PlayUserPageDto, PlaybackDayLogDto, PlaybackOverviewDto,
+    PlaybackPruneResultDto, PlaybackReportDto, PlaybackStatsSettingsDto, RequestCategory,
+    RequestFrequencyDto, UpdatePlaybackStatsSettingsDto,
 };
 use uuid::Uuid;
 
@@ -32,8 +34,31 @@ pub const TZ_OFFSET_SECS: i32 = 8 * 3600;
 /// Number of Jellyfin ticks (`100 ns`) per millisecond.
 pub const TICKS_PER_MS: i64 = 10_000;
 
-/// Allowed `RangeDays` query window values.
+/// Allowed `RangeDays` query window values for standard overview/list endpoints.
 pub const RANGE_DAYS: [i64; 4] = [1, 7, 30, 90];
+
+/// Allowed `RangeDays` query window values for deep Playback Reporting views.
+pub const REPORT_RANGE_DAYS: [i64; 7] = [1, 7, 14, 30, 90, 180, 365];
+
+/// Filter parameters for `GET /Ferrofin/Playback/Report`.
+#[derive(Debug, Clone, Default)]
+pub struct PlaybackReportQuery {
+    /// Time window in days (must be one of [`REPORT_RANGE_DAYS`]).
+    pub range_days: i64,
+    /// Optional short item type filters (e.g. `["Movie", "Episode"]`); empty means all types.
+    pub item_types: Vec<String>,
+}
+
+/// Filter parameters for `GET /Ferrofin/Playback/DayLog`.
+#[derive(Debug, Clone, Default)]
+pub struct PlaybackDayLogQuery {
+    /// Calendar date (`YYYY-MM-DD`, `+08:00`).
+    pub date: String,
+    /// Optional short item type filters; empty means all types.
+    pub item_types: Vec<String>,
+    /// Optional user filter.
+    pub user_id: Option<Uuid>,
+}
 
 /// Playback start event submitted from the playstate endpoints.
 #[derive(Debug, Clone)]
@@ -251,6 +276,43 @@ pub trait PlaybackStats: Send + Sync {
         item_id: Uuid,
         range_days: i64,
     ) -> Result<PlayItemDetailDto, ServiceError>;
+
+    /// Returns combined Playback Reporting analytics (daily trends, breakdowns,
+    /// 7x24 hourly heatmap, and 5-minute duration histogram).
+    async fn report(&self, _q: PlaybackReportQuery) -> Result<PlaybackReportDto, ServiceError> {
+        Err(ServiceError::unavailable("playback report unavailable"))
+    }
+
+    /// Returns per-session playback logs for a single `+08:00` calendar day.
+    async fn day_log(&self, _q: PlaybackDayLogQuery) -> Result<PlaybackDayLogDto, ServiceError> {
+        Err(ServiceError::unavailable("playback day log unavailable"))
+    }
+
+    /// Returns persisted playback reporting settings (ignored users & retention days).
+    async fn get_settings(&self) -> Result<PlaybackStatsSettingsDto, ServiceError> {
+        Err(ServiceError::unavailable("playback settings unavailable"))
+    }
+
+    /// Updates persisted playback reporting settings.
+    async fn update_settings(
+        &self,
+        _req: UpdatePlaybackStatsSettingsDto,
+    ) -> Result<PlaybackStatsSettingsDto, ServiceError> {
+        Err(ServiceError::unavailable("playback settings unavailable"))
+    }
+
+    /// Prunes play events older than `older_than_days` (or the configured retention window).
+    async fn prune_history(
+        &self,
+        _older_than_days: Option<i64>,
+    ) -> Result<PlaybackPruneResultDto, ServiceError> {
+        Err(ServiceError::unavailable("playback prune unavailable"))
+    }
+
+    /// Exports playback history as 9-column TSV compatible with upstream Playback Reporting.
+    async fn export_tsv(&self, _range_days: i64) -> Result<String, ServiceError> {
+        Err(ServiceError::unavailable("playback export unavailable"))
+    }
 }
 
 fn _assert_object_safe_playback_stats(_: &dyn PlaybackStats) {}

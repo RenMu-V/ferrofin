@@ -257,6 +257,12 @@ pub struct PlayUserRowDto {
     /// Number of responses carrying outbound bytes for this user in the window.
     #[serde(default)]
     pub request_count: i64,
+    /// Most recently played item title in the window (ported from Playback Reporting Users tab).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_item_name: Option<String>,
+    /// Most recently used client app in the window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_client: Option<String>,
 }
 
 /// Paginated user playback statistics response.
@@ -650,4 +656,194 @@ pub struct RequestFrequencyDto {
     pub top_endpoints: Vec<RequestEndpointSummaryDto>,
     /// Recent single-action request bursts (login, library open, playback).
     pub recent_traces: Vec<ActionRequestTraceDto>,
+}
+
+/// One aggregated slice inside a multi-dimensional breakdown (play method, item type, client,
+/// device, TV show, or movie).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct BreakdownBucketDto {
+    /// Human-readable bucket label.
+    pub label: String,
+    /// Number of play sessions in this bucket.
+    pub plays: i64,
+    /// Total watched milliseconds in this bucket.
+    pub watched_ms: i64,
+}
+
+/// Per-user contribution for a single day inside [`PlaybackDailyActivityDto`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct DailyUserSliceDto {
+    /// User account identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: Uuid,
+    /// Username.
+    pub user_name: String,
+    /// Plays started by this user on this day.
+    pub plays: i64,
+    /// Total watched milliseconds by this user on this day.
+    pub watched_ms: i64,
+}
+
+/// One `+08:00` calendar day row in the multi-user playback trend chart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlaybackDailyActivityDto {
+    /// Calendar date (`YYYY-MM-DD`, `+08:00`).
+    pub date: String,
+    /// Total play sessions started on this day.
+    pub plays: i64,
+    /// Total watched milliseconds on this day.
+    pub watched_ms: i64,
+    /// Number of distinct users who played at least once on this day.
+    pub unique_users: i64,
+    /// Top user slices ordered by watched duration descending.
+    pub by_user: Vec<DailyUserSliceDto>,
+}
+
+/// One 5-minute watch-duration histogram bucket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct DurationBucketDto {
+    /// Lower bound of this bucket in minutes (`0`, `5`, `10`, ..., `120`).
+    pub bucket_minutes: i64,
+    /// Display label (`"0-4m"`, `"5-9m"`, ..., `"120m+"`).
+    pub label: String,
+    /// Number of play sessions falling in this duration range.
+    pub plays: i64,
+}
+
+/// Combined Playback Reporting analytics response (`GET /Ferrofin/Playback/Report`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlaybackReportDto {
+    /// Requested window length in days.
+    pub range_days: i64,
+    /// Total play sessions included after applying filters and ignored-user rules.
+    pub total_plays: i64,
+    /// Total watched milliseconds included in the report.
+    pub total_watched_ms: i64,
+    /// Distinct short item types present in the database (e.g. `Movie`, `Episode`, `Audio`).
+    pub available_item_types: Vec<String>,
+    /// Daily playback trend with per-user slices.
+    pub daily_activity: Vec<PlaybackDailyActivityDto>,
+    /// Play method distribution (`DirectPlay`, `DirectStream`, `Transcode`, `Unknown`).
+    pub play_methods: Vec<BreakdownBucketDto>,
+    /// Media item type distribution (`Movie`, `Episode`, `Audio`, `Video`, etc.).
+    pub item_types: Vec<BreakdownBucketDto>,
+    /// Top client applications by plays and watch time.
+    pub clients: Vec<BreakdownBucketDto>,
+    /// Top devices by plays and watch time.
+    pub devices: Vec<BreakdownBucketDto>,
+    /// Top TV series aggregated across all played episodes.
+    pub top_tv_shows: Vec<BreakdownBucketDto>,
+    /// Top movies by watch time and plays.
+    pub top_movies: Vec<BreakdownBucketDto>,
+    /// Watch duration in milliseconds per day of week (`0 = Sunday .. 6 = Saturday`).
+    pub weekday_ms: Vec<i64>,
+    /// Watch duration in milliseconds per hour of day (`0 .. 23`, `+08:00`).
+    pub hour_ms: Vec<i64>,
+    /// `7 × 24` matrix (`heatmap_ms[weekday][hour]`) split accurately across hour boundaries.
+    pub heatmap_ms: Vec<Vec<i64>>,
+    /// 5-minute single-session watch-duration histogram.
+    pub duration_histogram: Vec<DurationBucketDto>,
+}
+
+/// One detailed playback log entry for `GET /Ferrofin/Playback/DayLog`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlaybackLogEntryDto {
+    /// UTC start timestamp of the playback session.
+    #[schema(value_type = String, format = "date-time")]
+    pub started_at: DateTime<Utc>,
+    /// User identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: Uuid,
+    /// Username.
+    pub user_name: String,
+    /// Played item identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub item_id: Uuid,
+    /// Item display title.
+    pub item_name: String,
+    /// Parent series title for episodes, if available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series_name: Option<String>,
+    /// Normalized short item type (`Movie`, `Episode`, `Audio`, `Video`, etc.).
+    pub item_type: String,
+    /// Play method (`DirectPlay`, `DirectStream`, `Transcode`, or empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_method: Option<String>,
+    /// Client application name.
+    pub client: String,
+    /// Device name.
+    pub device_name: String,
+    /// Progress-based watched duration in milliseconds.
+    pub watched_ms: i64,
+    /// Whether playback reached the 90% completion threshold.
+    pub completed: bool,
+}
+
+/// Single-day playback drill-down response (`GET /Ferrofin/Playback/DayLog`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlaybackDayLogDto {
+    /// Selected calendar date (`YYYY-MM-DD`, `+08:00`).
+    pub date: String,
+    /// Total sessions on that day matching filters.
+    pub total: i64,
+    /// Playback log entries ordered newest first.
+    pub items: Vec<PlaybackLogEntryDto>,
+}
+
+/// One user option inside [`PlaybackStatsSettingsDto`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlaybackSettingsUserDto {
+    /// User identifier.
+    #[schema(value_type = String, format = "uuid")]
+    pub user_id: Uuid,
+    /// Username.
+    pub name: String,
+    /// Whether this user is currently excluded from playback reports.
+    pub ignored: bool,
+}
+
+/// Persisted playback reporting settings (`GET /Ferrofin/Playback/Settings`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlaybackStatsSettingsDto {
+    /// User IDs excluded from playback analytics reports.
+    #[schema(value_type = Vec<String>)]
+    pub ignored_user_ids: Vec<Uuid>,
+    /// Retention window in days (`0` keeps history indefinitely).
+    pub retention_days: i64,
+    /// All server users with their current ignore state.
+    #[serde(default)]
+    pub available_users: Vec<PlaybackSettingsUserDto>,
+}
+
+/// Request payload for `POST /Ferrofin/Playback/Settings`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct UpdatePlaybackStatsSettingsDto {
+    /// User IDs to exclude from playback analytics reports.
+    #[serde(default)]
+    #[schema(value_type = Vec<String>)]
+    pub ignored_user_ids: Vec<Uuid>,
+    /// Retention window in days (`0` keeps history indefinitely; max `3650`).
+    #[serde(default)]
+    pub retention_days: i64,
+}
+
+/// Response payload for `POST /Ferrofin/Playback/Prune`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "PascalCase")]
+pub struct PlaybackPruneResultDto {
+    /// Number of play event rows removed.
+    pub deleted_events: i64,
+    /// Cutoff UTC timestamp applied, if any (`None` when retention is unlimited and no override was given).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutoff_date: Option<String>,
 }

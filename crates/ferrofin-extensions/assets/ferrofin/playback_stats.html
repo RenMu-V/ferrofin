@@ -105,8 +105,10 @@
                     <div class="fpsTabs" role="tablist">
                         <button type="button" class="fpsTab fpsTabActive" data-tab="users" role="tab" aria-selected="true" data-i18n="tabUsers">用户榜</button>
                         <button type="button" class="fpsTab" data-tab="items" role="tab" aria-selected="false" data-i18n="tabItems">单部榜</button>
+                        <button type="button" class="fpsTab" data-tab="report" role="tab" aria-selected="false" data-i18n="tabReport">深度分析</button>
                         <button type="button" class="fpsTab" data-tab="clients" role="tab" aria-selected="false" data-i18n="tabClients">客户端分布</button>
                         <button type="button" class="fpsTab" data-tab="requests" role="tab" aria-selected="false" data-i18n="tabRequests">请求频率</button>
+                        <button type="button" class="fpsTab" data-tab="settings" role="tab" aria-selected="false" data-i18n="tabSettings">统计设置</button>
                     </div>
 
                     <!-- 用户榜面板 -->
@@ -138,6 +140,7 @@
                                         <th class="fpsNum" data-i18n="colAvgWatched">平均单次</th>
                                         <th class="fpsNum" data-i18n="colCompleted">完播数</th>
                                         <th class="fpsNum" data-i18n="colLiveNow">当前在播</th>
+                                        <th data-i18n="colLastWatched">最近观看</th>
                                         <th class="fpsNum" data-i18n="colLastPlayed">最近播放</th>
                                     </tr>
                                 </thead>
@@ -344,6 +347,106 @@
                         <div class="fpsPanelTitle" style="margin-top:1.1em;" data-i18n="reqRecentTraces">近期单次行为请求实录（登录 / 打开媒体库 / 播放影片）</div>
                         <div class="fpsReqTraces"></div>
                         <p class="fpsReqStatus fpsMuted" role="status"></p>
+                    </div>
+
+                    <!-- 深度分析面板（移植自上游 Playback Reporting） -->
+                    <div class="fpsTabPanel hide" data-panel="report">
+                        <div class="fpsToolbar">
+                            <label><span data-i18n="rangeLabel">统计时段</span>
+                                <select class="fpsSelect fpsRepRange">
+                                    <option value="7" data-i18n="days7">7 天</option>
+                                    <option value="14" data-i18n="days14">14 天</option>
+                                    <option value="30" selected data-i18n="days30">30 天</option>
+                                    <option value="90" data-i18n="days90">90 天</option>
+                                    <option value="180" data-i18n="days180">180 天</option>
+                                    <option value="365" data-i18n="days365">365 天</option>
+                                </select>
+                            </label>
+                            <div class="fpsRangeGroup fpsRepMetricGroup">
+                                <button type="button" class="fpsPill fpsPillActive" data-metric="time" data-i18n="metricWatchTime">按观看时长</button>
+                                <button type="button" class="fpsPill" data-metric="plays" data-i18n="metricPlays">按播放次数</button>
+                            </div>
+                            <div class="fpsToolbar fpsRepTypeFilters" style="margin:0;gap:0.45em;"></div>
+                        </div>
+
+                        <div class="fpsPanel">
+                            <div class="fpsSectionHead" style="margin-bottom:0.4em;">
+                                <div class="fpsPanelTitle" style="margin:0;" data-i18n="repDailyTitle">每日播放趋势（点击柱子查看当日流水）</div>
+                                <span class="fpsMuted fpsRepSummary"></span>
+                            </div>
+                            <div class="fpsRepDailyChart"></div>
+                            <div class="fpsDetailBox fpsRepDayLog hide" style="margin-top:0.85em;"></div>
+                        </div>
+
+                        <div class="fpsPanelTitle" style="margin-top:1.15em;" data-i18n="repBreakdownTitle">多维分布拆解（播放方式 / 媒体类型 / 客户端 / 设备 / 剧集 / 电影）</div>
+                        <div class="fpsTopGrid fpsRepBreakdowns"></div>
+
+                        <div class="fpsPanel" style="margin-top:1.15em;">
+                            <div class="fpsSectionHead" style="margin-bottom:0.5em;">
+                                <div class="fpsPanelTitle" style="margin:0;" data-i18n="repHeatmapTitle">7×24 活跃时段热力图（+08:00，跨小时精确切分）</div>
+                                <span class="fpsMuted" data-i18n="repHeatmapHint">颜色越深表示该时段累计观看越久</span>
+                            </div>
+                            <div class="fpsHeatmapWrap"></div>
+                            <div class="fpsTopGrid" style="margin-top:0.9em;">
+                                <div class="fpsPanel">
+                                    <div class="fpsPanelTitle" data-i18n="repWeekdayTitle">按星期活跃分布</div>
+                                    <div class="fpsRepWeekdayChart"></div>
+                                </div>
+                                <div class="fpsPanel">
+                                    <div class="fpsPanelTitle" data-i18n="repHourlyTitle">按 24 小时活跃分布</div>
+                                    <div class="fpsRepHourlyChart"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="fpsPanel" style="margin-top:1.15em;">
+                            <div class="fpsPanelTitle" data-i18n="repDurationTitle">单次观看时长直方图（5 分钟分档）</div>
+                            <div class="fpsRepDurationChart"></div>
+                        </div>
+
+                        <p class="fpsRepStatus fpsMuted" role="status"></p>
+                    </div>
+
+                    <!-- 统计设置与导出面板 -->
+                    <div class="fpsTabPanel hide" data-panel="settings">
+                        <div class="fpsPanel">
+                            <h3 class="fpsPanelTitle" data-i18n="setTitle">统计设置与历史管理</h3>
+                            <p class="fpsMuted" data-i18n="setDesc">配置深度报表排除账号、历史保留周期，并支持按上游兼容 9 列 TSV 格式导出播放记录。</p>
+                            <div class="fpsToolbar" style="margin-top:0.8em;">
+                                <label><span data-i18n="setRetentionLabel">历史记录保留周期</span>
+                                    <select class="fpsSelect fpsSetRetention">
+                                        <option value="0" data-i18n="retForever">永久保留</option>
+                                        <option value="30" data-i18n="days30">30 天</option>
+                                        <option value="90" data-i18n="days90">90 天</option>
+                                        <option value="180" data-i18n="days180">180 天</option>
+                                        <option value="365" data-i18n="days365">365 天</option>
+                                        <option value="730" data-i18n="days730">730 天</option>
+                                    </select>
+                                </label>
+                                <button type="button" class="fpsPageBtn fpsSetSave" data-i18n="setSaveBtn">保存设置</button>
+                                <button type="button" class="fpsPageBtn fpsSetPrune" data-i18n="setPruneBtn">按保留期立即清理</button>
+                            </div>
+                            <div class="fpsPanelTitle" style="margin-top:1em;" data-i18n="setIgnoredUsersTitle">忽略用户（不计入深度报表统计）</div>
+                            <div class="fpsIgnoredUsersGrid"></div>
+                            <p class="fpsSetStatus fpsMuted" role="status"></p>
+                        </div>
+
+                        <div class="fpsPanel" style="margin-top:1em;">
+                            <h3 class="fpsPanelTitle" data-i18n="setExportTitle">导出播放记录（TSV 备份）</h3>
+                            <p class="fpsMuted" data-i18n="setExportDesc">兼容上游 Playback Reporting 9 列制表符分隔格式，可直接用 Excel 或脚本分析。</p>
+                            <div class="fpsToolbar" style="margin-top:0.6em;">
+                                <label><span data-i18n="setExportRange">导出范围</span>
+                                    <select class="fpsSelect fpsExportRange">
+                                        <option value="0" data-i18n="exportAll">全部历史记录</option>
+                                        <option value="30" data-i18n="days30">30 天</option>
+                                        <option value="90" data-i18n="days90">90 天</option>
+                                        <option value="365" data-i18n="days365">365 天</option>
+                                    </select>
+                                </label>
+                                <button type="button" class="fpsPageBtn fpsExportBtn" data-i18n="setExportBtn">下载 TSV 备份</button>
+                            </div>
+                            <p class="fpsExportStatus fpsMuted" role="status"></p>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -722,6 +825,105 @@
                 border-color: rgba(214, 69, 107, 0.38);
                 color: #d6456b;
             }
+            .ferrofinPlaybackStatsPage .fpsStackChart {
+                display: flex;
+                align-items: flex-end;
+                gap: 3px;
+                height: 11em;
+                padding: 0.6em 0.4em 0.3em;
+                overflow-x: auto;
+            }
+            .ferrofinPlaybackStatsPage .fpsStackCol {
+                flex: 1 0 0.7em;
+                min-width: 0.7em;
+                height: 100%;
+                display: flex;
+                flex-direction: column;
+                justify-content: flex-end;
+                align-items: stretch;
+                cursor: pointer;
+                border-radius: 3px 3px 0 0;
+                padding: 0 1px;
+            }
+            .ferrofinPlaybackStatsPage .fpsStackCol:hover,
+            .ferrofinPlaybackStatsPage .fpsStackColActive {
+                background: rgba(20, 150, 168, 0.14);
+            }
+            .ferrofinPlaybackStatsPage .fpsStackBar {
+                width: 100%;
+                display: flex;
+                flex-direction: column-reverse;
+                border-radius: 3px 3px 0 0;
+                overflow: hidden;
+                min-height: 2px;
+            }
+            .ferrofinPlaybackStatsPage .fpsStackSeg {
+                width: 100%;
+                min-height: 1px;
+            }
+            .ferrofinPlaybackStatsPage .fpsStackLabel {
+                font-size: 0.68em;
+                opacity: 0.65;
+                text-align: center;
+                margin-top: 0.25em;
+                white-space: nowrap;
+            }
+            .ferrofinPlaybackStatsPage .fpsBarRow {
+                margin: 0.45em 0;
+            }
+            .ferrofinPlaybackStatsPage .fpsBarRowHead {
+                display: flex;
+                justify-content: space-between;
+                gap: 0.6em;
+                font-size: 0.88em;
+                margin-bottom: 0.2em;
+            }
+            .ferrofinPlaybackStatsPage .fpsBarTrack {
+                height: 0.52em;
+                border-radius: 999px;
+                background: rgba(128, 148, 164, 0.2);
+                overflow: hidden;
+            }
+            .ferrofinPlaybackStatsPage .fpsBarFill {
+                height: 100%;
+                border-radius: 999px;
+            }
+            .ferrofinPlaybackStatsPage .fpsHeatmapTable {
+                width: 100%;
+                border-collapse: separate;
+                border-spacing: 3px;
+                font-size: 0.78em;
+            }
+            .ferrofinPlaybackStatsPage .fpsHeatmapTable th {
+                font-weight: 500;
+                opacity: 0.72;
+                text-align: center;
+                padding: 0.15em 0.1em;
+            }
+            .ferrofinPlaybackStatsPage .fpsHeatCell {
+                height: 1.8em;
+                min-width: 1.4em;
+                border-radius: 4px;
+                text-align: center;
+                font-size: 0.72em;
+            }
+            .ferrofinPlaybackStatsPage .fpsIgnoredUsersGrid {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 0.55em 1.1em;
+                margin: 0.6em 0;
+            }
+            .ferrofinPlaybackStatsPage .fpsChipToggle {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.35em;
+                padding: 0.25em 0.65em;
+                border-radius: 999px;
+                border: 1px solid rgba(128, 148, 164, 0.35);
+                font-size: 0.86em;
+                cursor: pointer;
+                user-select: none;
+            }
         </style>
 
         <script type="text/javascript">
@@ -760,12 +962,82 @@
                         emptyLive: '当前没有人在播放',
                         tabUsers: '用户榜',
                         tabItems: '单部榜',
+                        tabReport: '深度分析',
                         tabClients: '客户端分布',
                         tabRequests: '请求频率',
+                        tabSettings: '统计设置',
                         days1: '1 天',
                         days7: '7 天',
+                        days14: '14 天',
                         days30: '30 天',
                         days90: '90 天',
+                        days180: '180 天',
+                        days365: '365 天',
+                        days730: '730 天',
+                        colLastWatched: '最近观看',
+                        metricWatchTime: '按观看时长',
+                        metricPlays: '按播放次数',
+                        repDailyTitle: '每日播放趋势（点击柱子查看当日流水）',
+                        repBreakdownTitle: '多维分布拆解（播放方式 / 媒体类型 / 客户端 / 设备 / 剧集 / 电影）',
+                        repHeatmapTitle: '7×24 活跃时段热力图（+08:00，跨小时精确切分）',
+                        repHeatmapHint: '颜色越深表示该时段累计观看越久',
+                        repWeekdayTitle: '按星期活跃分布',
+                        repHourlyTitle: '按 24 小时活跃分布',
+                        repDurationTitle: '单次观看时长直方图（5 分钟分档）',
+                        repLoading: '正在加载深度分析报表…',
+                        repLoadErr: '加载深度分析报表失败，请刷新重试',
+                        repEmpty: '所选时段和筛选条件下暂无播放记录',
+                        repSummary: '共 {0} 次播放 · 累计 {1}',
+                        repTypeAll: '全部类型',
+                        bdPlayMethods: '播放方式分布',
+                        bdItemTypes: '媒体类型分布',
+                        bdClients: '客户端分布 Top 10',
+                        bdDevices: '设备分布 Top 10',
+                        bdTvShows: '热门剧集 Top 10',
+                        bdMovies: '热门电影 Top 10',
+                        repDayLogTitle: '{0} 播放流水（共 {1} 条）',
+                        repDayLogLoading: '正在加载 {0} 播放流水…',
+                        repDayLogEmpty: '{0} 暂无匹配播放流水',
+                        repDayLogErr: '加载当日播放流水失败',
+                        colTime: '时间',
+                        colType: '类型',
+                        colDevice: '设备',
+                        wdSun: '周日',
+                        wdMon: '周一',
+                        wdTue: '周二',
+                        wdWed: '周三',
+                        wdThu: '周四',
+                        wdFri: '周五',
+                        wdSat: '周六',
+                        setTitle: '统计设置与历史管理',
+                        setDesc: '配置深度报表排除账号、历史保留周期，并支持按上游兼容 9 列 TSV 格式导出播放记录。',
+                        setRetentionLabel: '历史记录保留周期',
+                        retForever: '永久保留',
+                        setSaveBtn: '保存设置',
+                        setPruneBtn: '按保留期立即清理',
+                        setIgnoredUsersTitle: '忽略用户（不计入深度报表统计）',
+                        setExportTitle: '导出播放记录（TSV 备份）',
+                        setExportDesc: '兼容上游 Playback Reporting 9 列制表符分隔格式，可直接用 Excel 或脚本分析。',
+                        setExportRange: '导出范围',
+                        exportAll: '全部历史记录',
+                        setExportBtn: '下载 TSV 备份',
+                        setLoading: '正在读取统计设置…',
+                        setLoadErr: '读取统计设置失败，请刷新重试',
+                        setSaved: '统计设置已保存并生效',
+                        setSaveErr: '保存统计设置失败',
+                        setPruneUnlimited: '当前保留周期为“永久保留”，不会清理历史记录；请先选择具体保留天数并保存。',
+                        setPruneDone: '已清理 {0} 条过期记录（截止 {1} 之前）',
+                        setPruneNone: '没有超过保留期的记录需要清理',
+                        setPruneErr: '清理历史记录失败',
+                        setExporting: '正在生成 TSV 文件…',
+                        setExportDone: '已开始下载播放记录 TSV 备份',
+                        setExportErr: '导出 TSV 失败，请重试',
+                        typeMovie: '电影',
+                        typeEpisode: '剧集',
+                        typeAudio: '音乐',
+                        typeMusicVideo: 'MV',
+                        typeVideo: '视频',
+                        typeUnknown: '其他',
                         ariaUserSort: '用户排序',
                         ariaItemSort: '影片排序',
                         sortPlays: '按播放次数',
@@ -979,12 +1251,82 @@
                         emptyLive: 'No active playback right now',
                         tabUsers: 'Users',
                         tabItems: 'Titles',
+                        tabReport: 'Analytics',
                         tabClients: 'Clients',
                         tabRequests: 'Request Frequency',
+                        tabSettings: 'Settings',
                         days1: '1d',
                         days7: '7d',
+                        days14: '14d',
                         days30: '30d',
                         days90: '90d',
+                        days180: '180d',
+                        days365: '365d',
+                        days730: '730d',
+                        colLastWatched: 'Last Watched',
+                        metricWatchTime: 'By Watch Time',
+                        metricPlays: 'By Plays',
+                        repDailyTitle: 'Daily Playback Trend (click a bar for that day\'s log)',
+                        repBreakdownTitle: 'Multi-Dimensional Breakdown (Play Method / Type / Client / Device / TV / Movies)',
+                        repHeatmapTitle: '7×24 Active Hours Heatmap (+08:00, split across hour boundaries)',
+                        repHeatmapHint: 'Darker cells indicate more watch time in that slot',
+                        repWeekdayTitle: 'Activity by Day of Week',
+                        repHourlyTitle: 'Activity by Hour of Day',
+                        repDurationTitle: 'Session Duration Histogram (5-minute buckets)',
+                        repLoading: 'Loading analytics report…',
+                        repLoadErr: 'Failed to load analytics report. Please refresh.',
+                        repEmpty: 'No playback records match the selected window and filters',
+                        repSummary: '{0} plays · {1} watched',
+                        repTypeAll: 'All Types',
+                        bdPlayMethods: 'Play Methods',
+                        bdItemTypes: 'Media Types',
+                        bdClients: 'Top 10 Clients',
+                        bdDevices: 'Top 10 Devices',
+                        bdTvShows: 'Top 10 TV Shows',
+                        bdMovies: 'Top 10 Movies',
+                        repDayLogTitle: 'Playback Log for {0} ({1} sessions)',
+                        repDayLogLoading: 'Loading playback log for {0}…',
+                        repDayLogEmpty: 'No matching playback sessions on {0}',
+                        repDayLogErr: 'Failed to load daily playback log',
+                        colTime: 'Time',
+                        colType: 'Type',
+                        colDevice: 'Device',
+                        wdSun: 'Sun',
+                        wdMon: 'Mon',
+                        wdTue: 'Tue',
+                        wdWed: 'Wed',
+                        wdThu: 'Thu',
+                        wdFri: 'Fri',
+                        wdSat: 'Sat',
+                        setTitle: 'Reporting Settings & History',
+                        setDesc: 'Exclude specific accounts from analytics reports, configure history retention, and export upstream-compatible 9-column TSV backups.',
+                        setRetentionLabel: 'History Retention',
+                        retForever: 'Keep Forever',
+                        setSaveBtn: 'Save Settings',
+                        setPruneBtn: 'Prune Expired Now',
+                        setIgnoredUsersTitle: 'Ignored Users (excluded from analytics reports)',
+                        setExportTitle: 'Export Playback History (TSV)',
+                        setExportDesc: 'Compatible with upstream Playback Reporting 9-column tab-separated format.',
+                        setExportRange: 'Export Range',
+                        exportAll: 'All History',
+                        setExportBtn: 'Download TSV Backup',
+                        setLoading: 'Loading settings…',
+                        setLoadErr: 'Failed to load reporting settings',
+                        setSaved: 'Settings saved and applied',
+                        setSaveErr: 'Failed to save settings',
+                        setPruneUnlimited: 'Retention is set to "Keep Forever". Pick a retention period and save first.',
+                        setPruneDone: 'Pruned {0} expired sessions (before {1})',
+                        setPruneNone: 'No expired sessions to prune',
+                        setPruneErr: 'Failed to prune history',
+                        setExporting: 'Generating TSV export…',
+                        setExportDone: 'Started downloading TSV backup',
+                        setExportErr: 'Failed to export TSV',
+                        typeMovie: 'Movie',
+                        typeEpisode: 'Episode',
+                        typeAudio: 'Audio',
+                        typeMusicVideo: 'Music Video',
+                        typeVideo: 'Video',
+                        typeUnknown: 'Other',
                         ariaUserSort: 'Sort users',
                         ariaItemSort: 'Sort titles',
                         sortPlays: 'By Plays',
@@ -1220,6 +1562,8 @@
                     items: { rangeDays: 30, sort: 'WatchedDesc', search: '', page: 1, pageSize: 50, total: 0, selectedId: null },
                     clients: { rangeDays: 30, access: null, selected: null, loadingAccess: false, request: 0, detailRequest: 0 },
                     requests: { rangeDays: 7, clientApp: '', actionKind: '', request: 0 },
+                    report: { rangeDays: 30, metric: 'time', selectedTypes: null, availableTypes: [], selectedDate: null, data: null, request: 0, dayRequest: 0 },
+                    settings: { data: null, ignored: {}, loading: false },
                     liveTimer: null,
                     overviewTimer: null,
                     searchTimer: null
@@ -1565,6 +1909,12 @@
                                 tr.appendChild(el('td', 'fpsNum', fmtDuration(row.AvgWatchedMs)));
                                 tr.appendChild(el('td', 'fpsNum', fmtInt(row.CompletedPlays)));
                                 tr.appendChild(el('td', 'fpsNum', fmtInt(row.LiveNow)));
+                                var lastItemTd = el('td');
+                                lastItemTd.appendChild(el('span', '', row.LastItemName || '—'));
+                                if (row.LastClient) {
+                                    lastItemTd.appendChild(el('span', 'fpsSubText', row.LastClient));
+                                }
+                                tr.appendChild(lastItemTd);
                                 tr.appendChild(el('td', 'fpsNum', fmtTime(row.LastPlayedAt)));
                                 tr.addEventListener('click', function () {
                                     u.selectedId = row.UserId;
@@ -2107,13 +2457,461 @@
                     loadRequests();
                 });
 
+                var chartPalette = ['#1496a8', '#e06b92', '#6f7ee8', '#e59f43', '#49a87a', '#a96fd6', '#569cd6', '#d66060', '#8fa3b0', '#2ab7a9'];
+
+                function itemTypeLabel(raw) {
+                    var map = { Movie: 'typeMovie', Episode: 'typeEpisode', Audio: 'typeAudio', MusicVideo: 'typeMusicVideo', Video: 'typeVideo', Unknown: 'typeUnknown' };
+                    return map[raw] ? t(map[raw]) : raw;
+                }
+
+                function renderReportTypeFilters(types) {
+                    var host = page.querySelector('.fpsRepTypeFilters');
+                    clear(host);
+                    if (!types || types.length === 0) return;
+                    var allBtn = el('button', 'fpsPill' + (!state.report.selectedTypes ? ' fpsPillActive' : ''), t('repTypeAll'));
+                    allBtn.type = 'button';
+                    allBtn.addEventListener('click', function () {
+                        state.report.selectedTypes = null;
+                        loadReport();
+                    });
+                    host.appendChild(allBtn);
+                    types.forEach(function (tp) {
+                        var active = state.report.selectedTypes && state.report.selectedTypes.indexOf(tp) !== -1;
+                        var btn = el('button', 'fpsPill' + (active ? ' fpsPillActive' : ''), itemTypeLabel(tp));
+                        btn.type = 'button';
+                        btn.addEventListener('click', function () {
+                            var cur = state.report.selectedTypes ? state.report.selectedTypes.slice() : [];
+                            var idx = cur.indexOf(tp);
+                            if (idx === -1) cur.push(tp);
+                            else cur.splice(idx, 1);
+                            state.report.selectedTypes = cur.length > 0 && cur.length < types.length ? cur : null;
+                            loadReport();
+                        });
+                        host.appendChild(btn);
+                    });
+                }
+
+                function loadDayLog(date) {
+                    state.report.selectedDate = date;
+                    var reqId = ++state.report.dayRequest;
+                    var box = page.querySelector('.fpsRepDayLog');
+                    box.classList.remove('hide');
+                    clear(box);
+                    box.appendChild(el('div', 'fpsMuted', t('repDayLogLoading', date)));
+                    var params = { Date: date };
+                    if (state.report.selectedTypes && state.report.selectedTypes.length > 0) {
+                        params.ItemTypes = state.report.selectedTypes.join(',');
+                    }
+                    fetchJson('Ferrofin/Playback/DayLog', params).then(function (data) {
+                        if (reqId !== state.report.dayRequest) return;
+                        clear(box);
+                        var head = el('div', 'fpsDetailHead');
+                        head.appendChild(el('strong', '', t('repDayLogTitle', data.Date, fmtInt(data.Total))));
+                        var closeBtn = el('button', 'fpsPageBtn', t('collapse'));
+                        closeBtn.type = 'button';
+                        closeBtn.addEventListener('click', function () {
+                            state.report.selectedDate = null;
+                            box.classList.add('hide');
+                            page.querySelectorAll('.fpsStackColActive').forEach(function (c) { c.classList.remove('fpsStackColActive'); });
+                        });
+                        head.appendChild(closeBtn);
+                        box.appendChild(head);
+                        if (!data.Items || data.Items.length === 0) {
+                            box.appendChild(el('div', 'fpsEmpty', t('repDayLogEmpty', data.Date)));
+                            return;
+                        }
+                        var tbl = el('table', 'fpsTable');
+                        var thead = el('thead');
+                        var htr = el('tr');
+                        [t('colTime'), t('colUser'), t('colItem'), t('colType'), t('colPlayMethod'), t('colClient'), t('colDevice'), t('colWatchedTime'), t('colCompletedShort')].forEach(function (h, i) {
+                            htr.appendChild(el('th', i === 7 ? 'fpsNum' : '', h));
+                        });
+                        thead.appendChild(htr);
+                        tbl.appendChild(thead);
+                        var tbody = el('tbody');
+                        data.Items.forEach(function (r) {
+                            var tr = el('tr');
+                            var d = new Date(r.StartedAt);
+                            var hhmm = Number.isNaN(d.getTime()) ? '—' : d.toLocaleTimeString(currentLang === 'en' ? 'en-US' : 'zh-CN', { hour12: false });
+                            tr.appendChild(el('td', '', hhmm));
+                            tr.appendChild(el('td', '', r.UserName || r.UserId));
+                            var titleTd = el('td');
+                            titleTd.appendChild(el('span', '', r.ItemName || r.ItemId));
+                            if (r.SeriesName) titleTd.appendChild(el('span', 'fpsSubText', r.SeriesName));
+                            tr.appendChild(titleTd);
+                            tr.appendChild(el('td', '', itemTypeLabel(r.ItemType)));
+                            tr.appendChild(el('td', '', r.PlayMethod || '—'));
+                            tr.appendChild(el('td', '', r.Client || '—'));
+                            tr.appendChild(el('td', '', r.DeviceName || '—'));
+                            tr.appendChild(el('td', 'fpsNum', fmtDuration(r.WatchedMs)));
+                            tr.appendChild(el('td', '', r.Completed ? t('yes') : t('no')));
+                            tbody.appendChild(tr);
+                        });
+                        tbl.appendChild(tbody);
+                        box.appendChild(tbl);
+                    }).catch(function () {
+                        if (reqId !== state.report.dayRequest) return;
+                        clear(box);
+                        box.appendChild(el('div', 'fpsEmpty', t('repDayLogErr')));
+                    });
+                }
+
+                function renderReportVisuals(data) {
+                    var useTime = state.report.metric === 'time';
+                    page.querySelector('.fpsRepSummary').textContent = t('repSummary', fmtInt(data.TotalPlays), fmtDuration(data.TotalWatchedMs));
+
+                    // 1. Daily stacked bar chart
+                    var dailyHost = page.querySelector('.fpsRepDailyChart');
+                    clear(dailyHost);
+                    var days = data.DailyActivity || [];
+                    var maxDay = 1;
+                    var userColors = {};
+                    var colorCursor = 0;
+                    days.forEach(function (d) {
+                        var v = useTime ? (Number(d.WatchedMs) || 0) : (Number(d.Plays) || 0);
+                        if (v > maxDay) maxDay = v;
+                        (d.ByUser || []).forEach(function (u) {
+                            if (!userColors[u.UserId]) {
+                                userColors[u.UserId] = chartPalette[colorCursor % chartPalette.length];
+                                colorCursor += 1;
+                            }
+                        });
+                    });
+                    var stackChart = el('div', 'fpsStackChart');
+                    var labelEvery = Math.max(1, Math.ceil(days.length / 10));
+                    days.forEach(function (d, idx) {
+                        var col = el('div', 'fpsStackCol' + (state.report.selectedDate === d.Date ? ' fpsStackColActive' : ''));
+                        var val = useTime ? (Number(d.WatchedMs) || 0) : (Number(d.Plays) || 0);
+                        var pct = val > 0 ? Math.max(4, Math.round((val / maxDay) * 100)) : 2;
+                        var bar = el('div', 'fpsStackBar');
+                        bar.style.height = pct + '%';
+                        if (val <= 0 || !d.ByUser || d.ByUser.length === 0) {
+                            var emptySeg = el('div', 'fpsStackSeg');
+                            emptySeg.style.height = '100%';
+                            emptySeg.style.background = 'rgba(128,148,164,0.22)';
+                            bar.appendChild(emptySeg);
+                        } else {
+                            d.ByUser.forEach(function (u) {
+                                var uv = useTime ? (Number(u.WatchedMs) || 0) : (Number(u.Plays) || 0);
+                                if (uv <= 0) return;
+                                var seg = el('div', 'fpsStackSeg');
+                                seg.style.height = Math.max(3, Math.round((uv / val) * 100)) + '%';
+                                seg.style.background = userColors[u.UserId] || chartPalette[0];
+                                bar.appendChild(seg);
+                            });
+                        }
+                        var tipLines = [d.Date + ' · ' + fmtInt(d.Plays) + (currentLang === 'en' ? ' plays' : ' 次') + ' · ' + fmtDuration(d.WatchedMs)];
+                        (d.ByUser || []).slice(0, 6).forEach(function (u) {
+                            tipLines.push('  ' + (u.UserName || u.UserId) + ': ' + fmtInt(u.Plays) + (currentLang === 'en' ? ' / ' : ' 次 / ') + fmtDuration(u.WatchedMs));
+                        });
+                        col.title = tipLines.join('\n');
+                        col.appendChild(bar);
+                        col.appendChild(el('div', 'fpsStackLabel', (idx % labelEvery === 0 || idx === days.length - 1) ? d.Date.slice(5) : ''));
+                        col.addEventListener('click', function () {
+                            page.querySelectorAll('.fpsStackColActive').forEach(function (c) { c.classList.remove('fpsStackColActive'); });
+                            col.classList.add('fpsStackColActive');
+                            loadDayLog(d.Date);
+                        });
+                        stackChart.appendChild(col);
+                    });
+                    dailyHost.appendChild(stackChart);
+
+                    // 2. 6-card breakdown grid
+                    var bdHost = page.querySelector('.fpsRepBreakdowns');
+                    clear(bdHost);
+                    var sections = [
+                        { title: t('bdPlayMethods'), rows: data.PlayMethods || [], translateType: false },
+                        { title: t('bdItemTypes'), rows: data.ItemTypes || [], translateType: true },
+                        { title: t('bdClients'), rows: data.Clients || [], translateType: false },
+                        { title: t('bdDevices'), rows: data.Devices || [], translateType: false },
+                        { title: t('bdTvShows'), rows: data.TopTvShows || [], translateType: false },
+                        { title: t('bdMovies'), rows: data.TopMovies || [], translateType: false }
+                    ];
+                    sections.forEach(function (sec) {
+                        var card = el('div', 'fpsPanel');
+                        card.appendChild(el('div', 'fpsPanelTitle', sec.title));
+                        var sorted = sec.rows.slice().sort(function (a, b) {
+                            return useTime ? ((b.WatchedMs || 0) - (a.WatchedMs || 0)) : ((b.Plays || 0) - (a.Plays || 0));
+                        });
+                        if (sorted.length === 0) {
+                            card.appendChild(el('div', 'fpsEmpty', t('noDataToday')));
+                        } else {
+                            var totalVal = sorted.reduce(function (acc, r) { return acc + (useTime ? (Number(r.WatchedMs) || 0) : (Number(r.Plays) || 0)); }, 0) || 1;
+                            sorted.forEach(function (r, idx) {
+                                var v = useTime ? (Number(r.WatchedMs) || 0) : (Number(r.Plays) || 0);
+                                var pct = Math.round((v / totalVal) * 100);
+                                var wrap = el('div', 'fpsBarRow');
+                                var head = el('div', 'fpsBarRowHead');
+                                head.appendChild(el('span', 'fpsTopName', sec.translateType ? itemTypeLabel(r.Label) : r.Label));
+                                var valTxt = useTime
+                                    ? (fmtDuration(r.WatchedMs) + ' · ' + fmtInt(r.Plays) + (currentLang === 'en' ? '' : '次') + ' (' + pct + '%)')
+                                    : (fmtInt(r.Plays) + (currentLang === 'en' ? ' plays' : ' 次') + ' · ' + fmtDuration(r.WatchedMs) + ' (' + pct + '%)');
+                                head.appendChild(el('span', 'fpsNum fpsMuted', valTxt));
+                                wrap.appendChild(head);
+                                var track = el('div', 'fpsBarTrack');
+                                var fill = el('div', 'fpsBarFill');
+                                fill.style.width = Math.max(2, pct) + '%';
+                                fill.style.background = chartPalette[idx % chartPalette.length];
+                                track.appendChild(fill);
+                                wrap.appendChild(track);
+                                card.appendChild(wrap);
+                            });
+                        }
+                        bdHost.appendChild(card);
+                    });
+
+                    // 3. 7x24 Heatmap
+                    var hmHost = page.querySelector('.fpsHeatmapWrap');
+                    clear(hmHost);
+                    var wdLabels = [t('wdSun'), t('wdMon'), t('wdTue'), t('wdWed'), t('wdThu'), t('wdFri'), t('wdSat')];
+                    var hm = data.HeatmapMs || [];
+                    var maxCell = 1;
+                    hm.forEach(function (row) { (row || []).forEach(function (v) { if (v > maxCell) maxCell = v; }); });
+                    var tbl = el('table', 'fpsHeatmapTable');
+                    var thead = el('thead');
+                    var htr = el('tr');
+                    htr.appendChild(el('th', '', ''));
+                    for (var h = 0; h < 24; h += 1) {
+                        htr.appendChild(el('th', '', (h < 10 ? '0' : '') + h));
+                    }
+                    thead.appendChild(htr);
+                    tbl.appendChild(thead);
+                    var tbody = el('tbody');
+                    for (var w = 0; w < 7; w += 1) {
+                        var tr = el('tr');
+                        tr.appendChild(el('th', '', wdLabels[w]));
+                        var rowArr = hm[w] || [];
+                        for (var hr = 0; hr < 24; hr += 1) {
+                            var cellMs = Number(rowArr[hr]) || 0;
+                            var td = el('td', 'fpsHeatCell');
+                            var intensity = cellMs > 0 ? (0.14 + 0.82 * (cellMs / maxCell)) : 0.05;
+                            td.style.background = cellMs > 0
+                                ? ('rgba(20, 150, 168, ' + intensity.toFixed(2) + ')')
+                                : 'rgba(128, 148, 164, 0.10)';
+                            td.title = wdLabels[w] + ' ' + (hr < 10 ? '0' : '') + hr + ':00 — ' + fmtDuration(cellMs);
+                            tr.appendChild(td);
+                        }
+                        tbody.appendChild(tr);
+                    }
+                    tbl.appendChild(tbody);
+                    hmHost.appendChild(tbl);
+
+                    // 4. Weekday bar chart
+                    var wdHost = page.querySelector('.fpsRepWeekdayChart');
+                    clear(wdHost);
+                    var wdVals = data.WeekdayMs || [0, 0, 0, 0, 0, 0, 0];
+                    var maxWd = Math.max.apply(null, wdVals.concat([1]));
+                    wdVals.forEach(function (v, idx) {
+                        var row = el('div', 'fpsBarRow');
+                        var head = el('div', 'fpsBarRowHead');
+                        head.appendChild(el('span', '', wdLabels[idx]));
+                        head.appendChild(el('span', 'fpsNum fpsMuted', fmtDuration(v)));
+                        row.appendChild(head);
+                        var track = el('div', 'fpsBarTrack');
+                        var fill = el('div', 'fpsBarFill');
+                        fill.style.width = (v > 0 ? Math.max(2, Math.round((v / maxWd) * 100)) : 0) + '%';
+                        fill.style.background = '#1496a8';
+                        track.appendChild(fill);
+                        row.appendChild(track);
+                        wdHost.appendChild(row);
+                    });
+
+                    // 5. Hourly 24h bar chart
+                    var hrHost = page.querySelector('.fpsRepHourlyChart');
+                    clear(hrHost);
+                    var hrVals = data.HourMs || [];
+                    var maxHr = Math.max.apply(null, hrVals.concat([1]));
+                    var hrChart = el('div', 'fpsStackChart');
+                    hrChart.style.height = '9.5em';
+                    for (var hi = 0; hi < 24; hi += 1) {
+                        var hv = Number(hrVals[hi]) || 0;
+                        var hcol = el('div', 'fpsStackCol');
+                        hcol.style.cursor = 'default';
+                        var hbar = el('div', 'fpsStackBar');
+                        hbar.style.height = (hv > 0 ? Math.max(4, Math.round((hv / maxHr) * 100)) : 2) + '%';
+                        hbar.style.background = hv > 0 ? '#e06b92' : 'rgba(128,148,164,0.2)';
+                        hcol.title = (hi < 10 ? '0' : '') + hi + ':00 — ' + fmtDuration(hv);
+                        hcol.appendChild(hbar);
+                        hcol.appendChild(el('div', 'fpsStackLabel', hi % 3 === 0 ? ((hi < 10 ? '0' : '') + hi) : ''));
+                        hrChart.appendChild(hcol);
+                    }
+                    hrHost.appendChild(hrChart);
+
+                    // 6. Duration 5-minute histogram
+                    var durHost = page.querySelector('.fpsRepDurationChart');
+                    clear(durHost);
+                    var hist = data.DurationHistogram || [];
+                    if (hist.length === 0) {
+                        durHost.appendChild(el('div', 'fpsEmpty', t('repEmpty')));
+                    } else {
+                        var maxHist = Math.max.apply(null, hist.map(function (b) { return Number(b.Plays) || 0; }).concat([1]));
+                        var hChart = el('div', 'fpsStackChart');
+                        hChart.style.height = '9.5em';
+                        hist.forEach(function (b) {
+                            var bv = Number(b.Plays) || 0;
+                            var bcol = el('div', 'fpsStackCol');
+                            bcol.style.cursor = 'default';
+                            var bbar = el('div', 'fpsStackBar');
+                            bbar.style.height = Math.max(4, Math.round((bv / maxHist) * 100)) + '%';
+                            bbar.style.background = '#6f7ee8';
+                            bcol.title = b.Label + ' — ' + fmtInt(bv) + (currentLang === 'en' ? ' plays' : ' 次');
+                            bcol.appendChild(bbar);
+                            bcol.appendChild(el('div', 'fpsStackLabel', b.Label));
+                            hChart.appendChild(bcol);
+                        });
+                        durHost.appendChild(hChart);
+                    }
+                }
+
+                function loadReport() {
+                    var reqId = ++state.report.request;
+                    var status = page.querySelector('.fpsRepStatus');
+                    status.textContent = t('repLoading');
+                    var params = { RangeDays: state.report.rangeDays };
+                    if (state.report.selectedTypes && state.report.selectedTypes.length > 0) {
+                        params.ItemTypes = state.report.selectedTypes.join(',');
+                    }
+                    return fetchJson('Ferrofin/Playback/Report', params).then(function (data) {
+                        if (reqId !== state.report.request) return;
+                        state.report.data = data;
+                        state.report.availableTypes = data.AvailableItemTypes || [];
+                        renderReportTypeFilters(state.report.availableTypes);
+                        renderReportVisuals(data);
+                        status.textContent = data.TotalPlays ? '' : t('repEmpty');
+                        if (state.report.selectedDate) loadDayLog(state.report.selectedDate);
+                    }).catch(function () {
+                        if (reqId === state.report.request) status.textContent = t('repLoadErr');
+                    });
+                }
+
+                function renderSettingsUsers(users) {
+                    var host = page.querySelector('.fpsIgnoredUsersGrid');
+                    clear(host);
+                    (users || []).forEach(function (u) {
+                        var label = el('label', 'fpsChipToggle');
+                        var cb = el('input');
+                        cb.type = 'checkbox';
+                        cb.checked = !!state.settings.ignored[u.UserId];
+                        cb.addEventListener('change', function () {
+                            if (cb.checked) state.settings.ignored[u.UserId] = true;
+                            else delete state.settings.ignored[u.UserId];
+                        });
+                        label.appendChild(cb);
+                        label.appendChild(el('span', '', u.Name || u.UserId));
+                        host.appendChild(label);
+                    });
+                }
+
+                function loadSettings() {
+                    if (state.settings.loading) return;
+                    state.settings.loading = true;
+                    var status = page.querySelector('.fpsSetStatus');
+                    status.textContent = t('setLoading');
+                    return fetchJson('Ferrofin/Playback/Settings').then(function (data) {
+                        state.settings.data = data;
+                        state.settings.ignored = {};
+                        (data.IgnoredUserIds || []).forEach(function (id) { state.settings.ignored[id] = true; });
+                        page.querySelector('.fpsSetRetention').value = String(data.RetentionDays || 0);
+                        renderSettingsUsers(data.AvailableUsers || []);
+                        status.textContent = '';
+                    }).catch(function () {
+                        status.textContent = t('setLoadErr');
+                    }).finally(function () {
+                        state.settings.loading = false;
+                    });
+                }
+
+                page.querySelector('.fpsRepRange').addEventListener('change', function (e) {
+                    state.report.rangeDays = Number(e.target.value);
+                    state.report.selectedDate = null;
+                    page.querySelector('.fpsRepDayLog').classList.add('hide');
+                    loadReport();
+                });
+                page.querySelectorAll('.fpsRepMetricGroup .fpsPill').forEach(function (pill) {
+                    pill.addEventListener('click', function () {
+                        state.report.metric = pill.getAttribute('data-metric');
+                        page.querySelectorAll('.fpsRepMetricGroup .fpsPill').forEach(function (p) {
+                            p.classList.toggle('fpsPillActive', p === pill);
+                        });
+                        if (state.report.data) renderReportVisuals(state.report.data);
+                    });
+                });
+                page.querySelector('.fpsSetSave').addEventListener('click', function () {
+                    var status = page.querySelector('.fpsSetStatus');
+                    var payload = {
+                        IgnoredUserIds: Object.keys(state.settings.ignored),
+                        RetentionDays: Number(page.querySelector('.fpsSetRetention').value) || 0
+                    };
+                    status.textContent = t('saving');
+                    ApiClient.fetch({
+                        url: ApiClient.getUrl('Ferrofin/Playback/Settings'),
+                        type: 'POST',
+                        data: JSON.stringify(payload),
+                        contentType: 'application/json',
+                        dataType: 'json'
+                    }).then(function (saved) {
+                        state.settings.data = saved;
+                        status.textContent = t('setSaved');
+                    }).catch(function () {
+                        status.textContent = t('setSaveErr');
+                    });
+                });
+                page.querySelector('.fpsSetPrune').addEventListener('click', function () {
+                    var status = page.querySelector('.fpsSetStatus');
+                    var days = Number(page.querySelector('.fpsSetRetention').value) || 0;
+                    if (days <= 0) {
+                        status.textContent = t('setPruneUnlimited');
+                        return;
+                    }
+                    status.textContent = t('saving');
+                    ApiClient.fetch({
+                        url: ApiClient.getUrl('Ferrofin/Playback/Prune'),
+                        type: 'POST',
+                        data: JSON.stringify({ OlderThanDays: days }),
+                        contentType: 'application/json',
+                        dataType: 'json'
+                    }).then(function (res) {
+                        status.textContent = res.DeletedEvents > 0
+                            ? t('setPruneDone', fmtInt(res.DeletedEvents), res.CutoffDate || '')
+                            : t('setPruneNone');
+                    }).catch(function () {
+                        status.textContent = t('setPruneErr');
+                    });
+                });
+                page.querySelector('.fpsExportBtn').addEventListener('click', function () {
+                    var status = page.querySelector('.fpsExportStatus');
+                    var range = Number(page.querySelector('.fpsExportRange').value) || 0;
+                    status.textContent = t('setExporting');
+                    var url = ApiClient.getUrl('Ferrofin/Playback/Export', range > 0 ? { RangeDays: range } : {});
+                    var headers = {};
+                    ApiClient.setRequestHeaders(headers);
+                    fetch(url, { headers: headers }).then(function (resp) {
+                        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                        return resp.blob();
+                    }).then(function (blob) {
+                        var link = document.createElement('a');
+                        var objUrl = URL.createObjectURL(blob);
+                        link.href = objUrl;
+                        link.download = 'ferrofin-playback-export.tsv';
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                        setTimeout(function () { URL.revokeObjectURL(objUrl); }, 2000);
+                        status.textContent = t('setExportDone');
+                    }).catch(function () {
+                        status.textContent = t('setExportErr');
+                    });
+                });
+
                 function refreshAll() {
                     loadOverview();
                     loadLive();
                     if (state.tab === 'users') loadUsers();
                     else if (state.tab === 'items') loadItems();
+                    else if (state.tab === 'report') loadReport();
                     else if (state.tab === 'clients') loadClients();
-                    else loadRequests();
+                    else if (state.tab === 'requests') loadRequests();
+                    else loadSettings();
                 }
 
                 function stopTimers() {
@@ -2142,8 +2940,10 @@
                         });
                         if (next === 'users') loadUsers();
                         else if (next === 'items') loadItems();
+                        else if (next === 'report') loadReport();
                         else if (next === 'clients') loadClients();
-                        else loadRequests();
+                        else if (next === 'requests') loadRequests();
+                        else loadSettings();
                     });
                 });
 
@@ -2213,7 +3013,7 @@
                 function showRequestedTab() {
                     var query = window.location.hash.split('?')[1] || window.location.search;
                     var requested = new URLSearchParams(query).get('tab');
-                    if ((requested === 'clients' || requested === 'requests') && state.tab !== requested) {
+                    if (['clients', 'requests', 'report', 'settings'].indexOf(requested) !== -1 && state.tab !== requested) {
                         page.querySelector('[data-tab="' + requested + '"]').click();
                     }
                 }
