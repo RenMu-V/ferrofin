@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use axum::body::Body;
+use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
@@ -19,7 +19,6 @@ use ferrofin_traits::client_access::{ClientProfile, classify_client};
 use ferrofin_traits::options::AuthorizationInfo;
 use ferrofin_traits::playback_stats::{PlaybackStats, RequestSample, TrafficSample};
 use ferrofin_traits::request_stats::classify_request;
-use futures_util::StreamExt as _;
 use uuid::Uuid;
 
 use crate::error::ApiError;
@@ -112,23 +111,47 @@ impl Drop for TrafficAccountant {
     }
 }
 
+struct CountingStream {
+    inner: BodyDataStream,
+    accountant: TrafficAccountant,
+    done: bool,
+}
+
+impl futures_core::Stream for CountingStream {
+    type Item = Result<Bytes, axum::Error>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        if self.done {
+            return std::task::Poll::Ready(None);
+        }
+        match std::pin::Pin::new(&mut self.inner).poll_next(cx) {
+            std::task::Poll::Ready(Some(Ok(bytes))) => {
+                self.accountant.add_bytes(bytes.len());
+                std::task::Poll::Ready(Some(Ok(bytes)))
+            }
+            std::task::Poll::Ready(Some(Err(error))) => {
+                self.done = true;
+                std::task::Poll::Ready(Some(Err(error)))
+            }
+            std::task::Poll::Ready(None) => {
+                self.done = true;
+                self.accountant.flush();
+                std::task::Poll::Ready(None)
+            }
+            std::task::Poll::Pending => std::task::Poll::Pending,
+        }
+    }
+}
+
 fn wrap_counting_body(body: Body, accountant: TrafficAccountant) -> Body {
-    Body::from_stream(futures_util::stream::unfold(
-        (body.into_data_stream(), accountant, false),
-        |(mut stream, mut accountant, failed)| async move {
-            if failed {
-                return None;
-            }
-            match stream.next().await {
-                Some(Ok(bytes)) => {
-                    accountant.add_bytes(bytes.len());
-                    Some((Ok::<_, axum::Error>(bytes), (stream, accountant, false)))
-                }
-                Some(Err(error)) => Some((Err(error), (stream, accountant, true))),
-                None => None,
-            }
-        },
-    ))
+    Body::from_stream(CountingStream {
+        inner: body.into_data_stream(),
+        accountant,
+        done: false,
+    })
 }
 
 /// Middleware mounted inside [`crate::auth::auth_context_layer`] that records

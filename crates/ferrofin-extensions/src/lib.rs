@@ -756,9 +756,13 @@ mod tests {
 
     #[test]
     fn extension_ids_are_unique() {
-        let ids: std::collections::HashSet<Uuid> =
-            builtin_extensions().iter().map(|e| e.id()).collect();
-        assert_eq!(ids.len(), 7, "plugin ids double as /Plugins keys");
+        let extensions = builtin_extensions();
+        let ids: std::collections::HashSet<Uuid> = extensions.iter().map(|e| e.id()).collect();
+        assert_eq!(
+            ids.len(),
+            extensions.len(),
+            "plugin ids double as /Plugins keys"
+        );
     }
 
     #[tokio::test]
