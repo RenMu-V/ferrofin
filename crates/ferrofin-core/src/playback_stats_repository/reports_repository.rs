@@ -384,7 +384,8 @@ fn accumulate_hourly(
         return;
     }
     let mut cursor = local_start;
-    let elapsed_in_hour_ms = i64::from(cursor.minute()) * 60_000 + i64::from(cursor.second()) * 1000;
+    let elapsed_in_hour_ms =
+        i64::from(cursor.minute()) * 60_000 + i64::from(cursor.second()) * 1000;
     let mut left_in_hour_ms = (3_600_000 - elapsed_in_hour_ms).max(1000);
 
     while remaining > 0 {
