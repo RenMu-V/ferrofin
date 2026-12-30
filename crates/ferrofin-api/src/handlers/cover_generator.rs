@@ -68,6 +68,31 @@ async fn get_config(
     Ok(Json(cfg))
 }
 
+/// `POST /Ferrofin/LibraryCover/{libraryId}/Config` — saves cover & auto-rotation settings.
+#[utoipa::path(
+    post,
+    path = "/Ferrofin/LibraryCover/{libraryId}/Config",
+    params(("libraryId" = String, Path, description = "Library item id")),
+    request_body = CoverGenerateRequestDto,
+    responses(
+        (status = 200, description = "Saved library cover generator config", body = CoverGenerateRequestDto),
+        (status = 400, description = "Invalid rotation interval"),
+        (status = 401, description = "Unauthorized"),
+        (status = 403, description = "Administrator access required"),
+        (status = 404, description = "Library not found")
+    ),
+    tag = "ferrofin"
+)]
+async fn save_config(
+    State(state): State<AppState>,
+    RequireAdmin(_): RequireAdmin,
+    Path(DotnetGuid(library_id)): Path<DotnetGuid>,
+    JsonBody(req): JsonBody<CoverGenerateRequestDto>,
+) -> Result<Json<CoverGenerateRequestDto>, ApiError> {
+    let cfg = service(&state)?.save_config(library_id, req).await?;
+    Ok(Json(cfg))
+}
+
 /// `POST /Ferrofin/LibraryCover/{libraryId}/Preview` — renders a fast preview.
 #[utoipa::path(
     post,
@@ -122,7 +147,10 @@ async fn generate_cover(
 pub fn register(router: Router<AppState>) -> Router<AppState> {
     router
         .route("/Ferrofin/LibraryCover/Styles", get(get_styles))
-        .route("/Ferrofin/LibraryCover/{libraryId}/Config", get(get_config))
+        .route(
+            "/Ferrofin/LibraryCover/{libraryId}/Config",
+            get(get_config).post(save_config),
+        )
         .route(
             "/Ferrofin/LibraryCover/{libraryId}/Preview",
             post(preview_cover),

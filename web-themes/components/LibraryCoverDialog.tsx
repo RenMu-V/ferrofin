@@ -22,6 +22,7 @@ import Typography from '@mui/material/Typography';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
 import RefreshIcon from '@mui/icons-material/Refresh';
+import ScheduleIcon from '@mui/icons-material/Schedule';
 import ShuffleIcon from '@mui/icons-material/Shuffle';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -77,6 +78,8 @@ interface CoverGenerateRequestDto {
     Seed?: number;
     ExcludeItemIds?: string[];
     PinItemIds?: string[];
+    AutoRotateDays?: number;
+    LastRotatedAt?: string;
 }
 
 interface CoverGenerateResultDto {
@@ -105,8 +108,37 @@ const DEFAULT_CONFIG: CoverGenerateRequestDto = {
     SubFont: 'auto',
     AccentColor: '',
     BlurSize: 50,
-    ColorRatio: 0.8
+    ColorRatio: 0.8,
+    AutoRotateDays: 0
 };
+
+const AUTO_ROTATE_OPTIONS: { days: number; key: string }[] = [
+    { days: 0, key: 'FerrofinCoverRotateOff' },
+    { days: 1, key: 'FerrofinCoverRotate1d' },
+    { days: 3, key: 'FerrofinCoverRotate3d' },
+    { days: 7, key: 'FerrofinCoverRotate7d' },
+    { days: 30, key: 'FerrofinCoverRotate30d' }
+];
+
+function formatDateTime(iso?: string): string {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString(undefined, {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+}
+
+function formatNextRotation(lastIso: string | undefined, days: number): string {
+    if (!lastIso || days <= 0) return '';
+    const d = new Date(lastIso);
+    if (Number.isNaN(d.getTime())) return '';
+    return formatDateTime(new Date(d.getTime() + days * 86_400_000).toISOString());
+}
 
 const FONT_I18N_KEYS: Record<string, string> = {
     auto: 'FerrofinCoverFontAuto',
@@ -164,6 +196,7 @@ export default function LibraryCoverDialog({
     const [ config, setConfig ] = useState<CoverGenerateRequestDto>(DEFAULT_CONFIG);
     const [ loadingMeta, setLoadingMeta ] = useState(false);
     const [ rendering, setRendering ] = useState<'preview' | 'generate' | null>(null);
+    const [ savingSchedule, setSavingSchedule ] = useState(false);
     const [ result, setResult ] = useState<CoverGenerateResultDto | null>(null);
     const [ error, setError ] = useState<string | null>(null);
     const [ notice, setNotice ] = useState<string | null>(null);
@@ -239,7 +272,9 @@ export default function LibraryCoverDialog({
                         ...saved,
                         TitleZh: saved.TitleZh ?? '',
                         TitleEn: saved.TitleEn ?? '',
-                        AccentColor: saved.AccentColor ?? ''
+                        AccentColor: saved.AccentColor ?? '',
+                        AutoRotateDays: saved.AutoRotateDays ?? 0,
+                        LastRotatedAt: saved.LastRotatedAt
                     });
                 }
             })
@@ -268,7 +303,8 @@ export default function LibraryCoverDialog({
             MainFont: config.MainFont || 'auto',
             SubFont: config.SubFont || 'auto',
             BlurSize: config.BlurSize,
-            ColorRatio: config.ColorRatio
+            ColorRatio: config.ColorRatio,
+            AutoRotateDays: config.AutoRotateDays ?? 0
         };
         const titleZh = (config.TitleZh || '').trim();
         if (titleZh) payload.TitleZh = titleZh;
@@ -336,7 +372,11 @@ export default function LibraryCoverDialog({
                 );
             }
             setResult(data);
-            setConfig((prev) => ({ ...prev, Seed: data.Seed }));
+            setConfig((prev) => ({
+                ...prev,
+                Seed: data.Seed,
+                ...(action === 'generate' && data.Applied ? { LastRotatedAt: new Date().toISOString() } : {})
+            }));
             if (action === 'generate' && data.Applied) {
                 const styleDisplayName = getStyleName(data.StyleIndex, data.StyleName);
                 setNotice(
@@ -374,6 +414,58 @@ export default function LibraryCoverDialog({
         setConfig((prev) => ({ ...prev, Seed: nextSeed }));
         void runAction('preview', { seed: nextSeed, shuffle: true });
     }, [ runAction ]);
+
+    const saveSchedule = useCallback(async () => {
+        if (!selectedLibraryId) return;
+        const apiClient = ServerConnections.currentApiClient();
+        if (!apiClient) return;
+
+        setSavingSchedule(true);
+        setError(null);
+        setNotice(null);
+        try {
+            const saved = await apiClient.ajax({
+                type: 'POST',
+                url: apiClient.getUrl(
+                    `Ferrofin/LibraryCover/${encodeURIComponent(selectedLibraryId)}/Config`
+                ),
+                data: JSON.stringify(buildPayload()),
+                contentType: 'application/json',
+                dataType: 'json'
+            }) as CoverGenerateRequestDto;
+            setConfig((prev) => ({
+                ...prev,
+                AutoRotateDays: saved.AutoRotateDays ?? 0,
+                LastRotatedAt: saved.LastRotatedAt
+            }));
+            const days = saved.AutoRotateDays ?? 0;
+            setNotice(
+                days > 0
+                    ? globalize.translate('FerrofinCoverRotateSavedOn', days)
+                    : globalize.translate('FerrofinCoverRotateSavedOff')
+            );
+        } catch (err) {
+            let msg = globalize.translate('FerrofinCoverRotateSaveFailed');
+            if (err && typeof err === 'object' && 'text' in err && typeof (err as Response).text === 'function') {
+                try {
+                    const body = await (err as Response).text();
+                    if (body && body.length < 300) {
+                        msg = globalize.translate('FerrofinCoverErrorDetail', msg, body);
+                    }
+                } catch {
+                    /* ignore */
+                }
+            }
+            setError(msg);
+        } finally {
+            setSavingSchedule(false);
+        }
+    }, [ selectedLibraryId, buildPayload ]);
+
+    const busy = Boolean(rendering) || savingSchedule;
+    const autoRotateDays = config.AutoRotateDays ?? 0;
+    const lastRotatedLabel = formatDateTime(config.LastRotatedAt);
+    const nextRotatedLabel = formatNextRotation(config.LastRotatedAt, autoRotateDays);
 
     const previewSrc = result ? `data:${result.MimeType};base64,${result.DataBase64}` : null;
 
@@ -835,11 +927,69 @@ export default function LibraryCoverDialog({
                                         min={0}
                                         max={1}
                                         step={0.05}
-                                        disabled={Boolean(rendering)}
+                                        disabled={busy}
                                         value={config.ColorRatio}
                                         onChange={(_, v) => setConfig((prev) => ({ ...prev, ColorRatio: Number(v) }))}
                                     />
                                 </Box>
+                            </Stack>
+
+                            <Divider />
+
+                            {/* Automatic Scheduled Cover Rotation */}
+                            <Stack spacing={1}>
+                                <Stack direction='row' alignItems='center' justifyContent='space-between' spacing={1}>
+                                    <Stack direction='row' alignItems='center' spacing={0.75}>
+                                        <ScheduleIcon fontSize='small' color='primary' />
+                                        <Typography variant='subtitle2' fontWeight={600}>
+                                            {globalize.translate('FerrofinCoverRotateHeading')}
+                                        </Typography>
+                                    </Stack>
+                                    <Button
+                                        size='small'
+                                        variant='outlined'
+                                        disabled={busy || !selectedLibraryId}
+                                        onClick={() => void saveSchedule()}
+                                    >
+                                        {savingSchedule
+                                            ? globalize.translate('FerrofinCoverRotateSaving')
+                                            : globalize.translate('FerrofinCoverRotateSaveButton')}
+                                    </Button>
+                                </Stack>
+
+                                <Stack direction='row' spacing={0.75} flexWrap='wrap' useFlexGap>
+                                    {AUTO_ROTATE_OPTIONS.map((opt) => {
+                                        const selected = autoRotateDays === opt.days;
+                                        return (
+                                            <Button
+                                                key={opt.days}
+                                                size='small'
+                                                variant={selected ? 'contained' : 'outlined'}
+                                                color={selected ? 'primary' : 'inherit'}
+                                                disabled={busy}
+                                                onClick={() => setConfig((prev) => ({
+                                                    ...prev,
+                                                    AutoRotateDays: opt.days
+                                                }))}
+                                            >
+                                                {globalize.translate(opt.key)}
+                                            </Button>
+                                        );
+                                    })}
+                                </Stack>
+
+                                <Typography variant='caption' color='text.secondary'>
+                                    {autoRotateDays > 0
+                                        ? lastRotatedLabel
+                                            ? globalize.translate(
+                                                'FerrofinCoverRotateStatusScheduled',
+                                                autoRotateDays,
+                                                lastRotatedLabel,
+                                                nextRotatedLabel
+                                            )
+                                            : globalize.translate('FerrofinCoverRotateStatusPending', autoRotateDays)
+                                        : globalize.translate('FerrofinCoverRotateStatusOff')}
+                                </Typography>
                             </Stack>
                         </Stack>
                     </Box>
@@ -847,13 +997,13 @@ export default function LibraryCoverDialog({
             </DialogContent>
 
             <DialogActions sx={{ px: 3, py: 1.75 }}>
-                <Button onClick={onClose} disabled={Boolean(rendering)}>
+                <Button onClick={onClose} disabled={busy}>
                     {globalize.translate('FerrofinCoverCloseButton')}
                 </Button>
                 <Button
                     variant='contained'
                     startIcon={<AutoAwesomeIcon />}
-                    disabled={Boolean(rendering) || !selectedLibraryId}
+                    disabled={busy || !selectedLibraryId}
                     onClick={() => void runAction('generate')}
                 >
                     {rendering === 'generate'

@@ -3715,7 +3715,9 @@ pub async fn build_app_state(
             db.clone(),
         )))
         .with_web_access(web_access)
-        .with_cover_generator(cover_generator);
+        .with_cover_generator(Arc::clone(&cover_generator));
+
+    background.push(cover_generator.start_rotation_loop());
 
     // Intro Skipper's projection worker (12.0's hosted `SegmentChange`):
     // publishes the segment changes journaled before this start, then what

@@ -44,6 +44,14 @@ impl CoverGenerator for StubCoverGen {
         Ok(CoverGenerateRequestDto::default())
     }
 
+    async fn save_config(
+        &self,
+        _: Uuid,
+        req: CoverGenerateRequestDto,
+    ) -> Result<CoverGenerateRequestDto, ServiceError> {
+        Ok(req)
+    }
+
     async fn preview(
         &self,
         _: Uuid,
@@ -94,6 +102,7 @@ async fn library_cover_routes_require_admin_and_serve_catalog_and_generate() {
     for (method, path) in [
         ("GET", "/Ferrofin/LibraryCover/Styles".to_owned()),
         ("GET", format!("/Ferrofin/LibraryCover/{lib}/Config")),
+        ("POST", format!("/Ferrofin/LibraryCover/{lib}/Config")),
         ("POST", format!("/Ferrofin/LibraryCover/{lib}/Preview")),
         ("POST", format!("/Ferrofin/LibraryCover/{lib}/Generate")),
     ] {
@@ -139,6 +148,22 @@ async fn library_cover_routes_require_admin_and_serve_catalog_and_generate() {
     let body = to_bytes(styles.into_body(), 16 * 1024).await.unwrap();
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["Styles"][0]["Name"], "序幕");
+
+    let saved = admin
+        .clone()
+        .oneshot(
+            Request::post(format!("/Ferrofin/LibraryCover/{lib}/Config"))
+                .header("X-Emby-Token", "admin-tok")
+                .header("Content-Type", "application/json")
+                .body(Body::from(r#"{"StyleIndex":3,"AutoRotateDays":7}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    let body = to_bytes(saved.into_body(), 16 * 1024).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["AutoRotateDays"], 7);
 
     let generated = admin
         .oneshot(

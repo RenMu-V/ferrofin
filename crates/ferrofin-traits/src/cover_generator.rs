@@ -20,6 +20,14 @@ pub trait CoverGenerator: Send + Sync {
     /// Reads the last saved cover configuration for `library_id`, or defaults.
     async fn get_config(&self, library_id: Uuid) -> Result<CoverGenerateRequestDto, ServiceError>;
 
+    /// Saves per-library cover settings (including auto-rotation schedule)
+    /// without re-rendering immediately.
+    async fn save_config(
+        &self,
+        library_id: Uuid,
+        req: CoverGenerateRequestDto,
+    ) -> Result<CoverGenerateRequestDto, ServiceError>;
+
     /// Renders a fast single-frame preview without overwriting the library cover.
     async fn preview(
         &self,

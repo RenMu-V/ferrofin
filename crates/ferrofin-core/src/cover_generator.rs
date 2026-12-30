@@ -12,9 +12,11 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use ferrofin_db::Database;
 use ferrofin_model::cover_generator::{
-    CoverCatalogDto, CoverFontDto, CoverGenerateRequestDto, CoverGenerateResultDto, CoverStyleDto,
+    ALLOWED_AUTO_ROTATE_DAYS, CoverCatalogDto, CoverFontDto, CoverGenerateRequestDto,
+    CoverGenerateResultDto, CoverStyleDto,
 };
 use ferrofin_model::data::BaseItemKind;
 use ferrofin_model::dto::SortOrder;
@@ -42,6 +44,12 @@ const MAX_CONCURRENT_RENDERS: usize = 2;
 
 /// Hard timeout per render invocation (animated WebP/GIF encoding uses ffmpeg).
 const RENDER_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Initial delay after server boot before the first due-cover rotation check.
+const ROTATION_STARTUP_DELAY: Duration = Duration::from_secs(120);
+
+/// Polling cadence for checking libraries with automatic cover rotation enabled.
+const ROTATION_CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
 /// Minimum and maximum candidate IDs requested from SQLite per random sampling
 /// pass. SQLite `ORDER BY RANDOM() LIMIT N` still draws uniformly from the
@@ -337,6 +345,101 @@ impl FerrofinCoverGenerator {
             .unwrap_or_else(|| "媒体库".to_owned()))
     }
 
+    async fn read_stored_config(&self, library_id: Uuid) -> Option<CoverGenerateRequestDto> {
+        let key = format!("{META_KEY_PREFIX}{library_id}");
+        self.db
+            .meta_get(&key)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<CoverGenerateRequestDto>(&raw).ok())
+    }
+
+    /// Checks all libraries with persisted cover configs and regenerates covers
+    /// whose configured `auto_rotate_days` interval has elapsed.
+    ///
+    /// Runs sequentially so multiple due libraries never compete for CPU/RAM.
+    ///
+    /// # Errors
+    /// Returns [`ServiceError`] if listing metadata from SQLite fails.
+    pub async fn rotate_due_covers(&self) -> Result<usize, ServiceError> {
+        let entries = self
+            .db
+            .meta_list_prefix(META_KEY_PREFIX)
+            .await
+            .map_err(|err| ServiceError::backend(format!("listing cover configs: {err}")))?;
+        let now = Utc::now();
+        let mut rotated = 0usize;
+
+        for (key, raw) in entries {
+            let Some(id_str) = key.strip_prefix(META_KEY_PREFIX) else {
+                continue;
+            };
+            let Ok(library_id) = Uuid::parse_str(id_str) else {
+                continue;
+            };
+            let Ok(cfg) = serde_json::from_str::<CoverGenerateRequestDto>(&raw) else {
+                continue;
+            };
+            if !is_rotation_due(&cfg, now) {
+                continue;
+            }
+            match self.items.retrieve_item(library_id).await {
+                Ok(Some(_)) => {}
+                Ok(None) => continue,
+                Err(err) => {
+                    warn!(
+                        %err,
+                        %library_id,
+                        "auto cover rotation skipped: failed to query library"
+                    );
+                    continue;
+                }
+            }
+            let rotate_req = CoverGenerateRequestDto {
+                seed: Some(default_seed()),
+                exclude_item_ids: cfg.last_sampled_item_ids.clone(),
+                pin_item_ids: Vec::new(),
+                ..cfg
+            };
+            match self.render(library_id, rotate_req, true).await {
+                Ok(_) => {
+                    rotated += 1;
+                    info!(%library_id, "automatically rotated library cover");
+                }
+                Err(err) => {
+                    warn!(%err, %library_id, "automatic library cover rotation failed");
+                }
+            }
+        }
+        Ok(rotated)
+    }
+
+    /// Spawns the background loop that periodically rotates due library covers.
+    #[must_use]
+    pub fn start_rotation_loop(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let generator = Arc::clone(self);
+        tokio::spawn(tracing::Instrument::instrument(
+            async move {
+                tokio::time::sleep(ROTATION_STARTUP_DELAY).await;
+                let mut ticker = tokio::time::interval(ROTATION_CHECK_INTERVAL);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    ticker.tick().await;
+                    if let Err(err) = generator.rotate_due_covers().await {
+                        warn!(%err, "scheduled cover rotation pass failed");
+                    }
+                }
+            },
+            tracing::info_span!(
+                parent: None,
+                "cover_auto_rotate",
+                task = "cover_auto_rotate",
+                trigger = "interval"
+            ),
+        ))
+    }
+
     /// Samples up to `plan.target_count` items from `plan.library_id` that have
     /// local poster/backdrop artwork and stages them into `dest_dir` using the
     /// `framing.py` convention (`1.<ext>` + optional `1.alt.<ext>`).
@@ -539,6 +642,7 @@ impl FerrofinCoverGenerator {
         apply: bool,
     ) -> Result<CoverGenerateResultDto, ServiceError> {
         let library_name = self.library_name(library_id).await?;
+        let auto_rotate_days = validate_auto_rotate_days(req.auto_rotate_days)?;
         let (style_index, style_name, slots, prefer_poster) = style_meta(req.style_index);
         let animated = apply && req.animated;
         let seed = req.seed.unwrap_or_else(default_seed);
@@ -619,6 +723,11 @@ impl FerrofinCoverGenerator {
         let (mime_type, bytes) = self.invoke_renderer(&job_json, &output_path).await?;
         let size_bytes = bytes.len();
 
+        let sampled_item_ids: Vec<String> = staged_ids
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect();
+
         if apply {
             self.providers
                 .save_image(library_id, &bytes, &mime_type, ImageType::Primary, None)
@@ -639,6 +748,9 @@ impl FerrofinCoverGenerator {
                 seed: Some(seed),
                 exclude_item_ids: Vec::new(),
                 pin_item_ids: Vec::new(),
+                auto_rotate_days,
+                last_rotated_at: Some(Utc::now().to_rfc3339()),
+                last_sampled_item_ids: sampled_item_ids.clone(),
             };
             if let Ok(raw) = serde_json::to_string(&saved_cfg) {
                 let key = format!("{META_KEY_PREFIX}{library_id}");
@@ -655,6 +767,7 @@ impl FerrofinCoverGenerator {
                 size_bytes,
                 source_count,
                 pool_count,
+                auto_rotate_days,
                 "applied dynamically generated library cover"
             );
         }
@@ -669,7 +782,7 @@ impl FerrofinCoverGenerator {
             animated,
             applied: apply,
             seed,
-            sampled_item_ids: staged_ids.into_iter().map(|id| id.to_string()).collect(),
+            sampled_item_ids,
             pool_count,
         })
     }
@@ -749,10 +862,7 @@ impl CoverGenerator for FerrofinCoverGenerator {
 
     async fn get_config(&self, library_id: Uuid) -> Result<CoverGenerateRequestDto, ServiceError> {
         let name = self.library_name(library_id).await?;
-        let key = format!("{META_KEY_PREFIX}{library_id}");
-        if let Ok(Some(raw)) = self.db.meta_get(&key).await
-            && let Ok(mut cfg) = serde_json::from_str::<CoverGenerateRequestDto>(&raw)
-        {
+        if let Some(mut cfg) = self.read_stored_config(library_id).await {
             if cfg.title_zh.as_deref().is_none_or(|s| s.trim().is_empty()) {
                 cfg.title_zh = Some(name);
             }
@@ -762,6 +872,60 @@ impl CoverGenerator for FerrofinCoverGenerator {
             title_zh: Some(name),
             ..CoverGenerateRequestDto::default()
         })
+    }
+
+    async fn save_config(
+        &self,
+        library_id: Uuid,
+        req: CoverGenerateRequestDto,
+    ) -> Result<CoverGenerateRequestDto, ServiceError> {
+        let library_name = self.library_name(library_id).await?;
+        let auto_rotate_days = validate_auto_rotate_days(req.auto_rotate_days)?;
+        let (style_index, _, _, _) = style_meta(req.style_index);
+        let existing = self.read_stored_config(library_id).await;
+        let title_zh = req
+            .title_zh
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&library_name)
+            .to_owned();
+        let title_en = req
+            .title_en
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let saved = CoverGenerateRequestDto {
+            style_index,
+            animated: req.animated,
+            animation_format: normalize_anim_format(&req.animation_format).to_owned(),
+            animation_duration: req.animation_duration.clamp(4, 24),
+            animation_fps: req.animation_fps.clamp(6, 24),
+            title_zh: Some(title_zh),
+            title_en,
+            main_font: req.main_font,
+            sub_font: req.sub_font,
+            accent_color: req.accent_color.filter(|s| !s.trim().is_empty()),
+            blur_size: req.blur_size.min(120),
+            color_ratio: req.color_ratio.clamp(0.0, 1.0),
+            seed: req.seed.or_else(|| existing.as_ref().and_then(|c| c.seed)),
+            exclude_item_ids: Vec::new(),
+            pin_item_ids: Vec::new(),
+            auto_rotate_days,
+            last_rotated_at: existing.as_ref().and_then(|c| c.last_rotated_at.clone()),
+            last_sampled_item_ids: existing
+                .map(|c| c.last_sampled_item_ids)
+                .unwrap_or_default(),
+        };
+        let raw = serde_json::to_string(&saved)
+            .map_err(|err| ServiceError::backend(format!("serializing cover config: {err}")))?;
+        let key = format!("{META_KEY_PREFIX}{library_id}");
+        self.db
+            .meta_set(&key, &raw)
+            .await
+            .map_err(|err| ServiceError::backend(format!("persisting cover config: {err}")))?;
+        Ok(saved)
     }
 
     async fn preview(
@@ -787,6 +951,30 @@ fn normalize_anim_format(raw: &str) -> &'static str {
     } else {
         "webp"
     }
+}
+
+fn validate_auto_rotate_days(days: u16) -> Result<u16, ServiceError> {
+    if ALLOWED_AUTO_ROTATE_DAYS.contains(&days) {
+        Ok(days)
+    } else {
+        Err(ServiceError::invalid_input(
+            "自动轮换频率仅支持关闭（0）、1天、3天、7天或30天",
+        ))
+    }
+}
+
+fn is_rotation_due(cfg: &CoverGenerateRequestDto, now: DateTime<Utc>) -> bool {
+    if cfg.auto_rotate_days == 0 {
+        return false;
+    }
+    let Some(raw) = cfg.last_rotated_at.as_deref() else {
+        return true;
+    };
+    let Ok(last) = DateTime::parse_from_rfc3339(raw) else {
+        return true;
+    };
+    now.signed_duration_since(last.with_timezone(&Utc))
+        >= chrono::Duration::days(i64::from(cfg.auto_rotate_days))
 }
 
 fn typed_media_kinds() -> Vec<BaseItemKind> {
@@ -1034,5 +1222,40 @@ mod tests {
         // Most recent entries are retained; oldest entries past 512 are dropped.
         assert!(excludes.contains(&Uuid::from_u128(600)));
         assert!(!excludes.contains(&Uuid::from_u128(1)));
+    }
+
+    #[test]
+    fn auto_rotate_validation_and_due_check_match_schedule() {
+        for valid in [0, 1, 3, 7, 30] {
+            assert_eq!(validate_auto_rotate_days(valid).unwrap(), valid);
+        }
+        for invalid in [2, 5, 14, 60] {
+            assert!(validate_auto_rotate_days(invalid).is_err());
+        }
+
+        let now = Utc::now();
+        let mut cfg = CoverGenerateRequestDto::default();
+        assert!(!is_rotation_due(&cfg, now));
+
+        cfg.auto_rotate_days = 7;
+        assert!(is_rotation_due(&cfg, now));
+
+        cfg.last_rotated_at = Some((now - chrono::Duration::days(6)).to_rfc3339());
+        assert!(!is_rotation_due(&cfg, now));
+
+        cfg.last_rotated_at = Some((now - chrono::Duration::days(7)).to_rfc3339());
+        assert!(is_rotation_due(&cfg, now));
+
+        cfg.auto_rotate_days = 1;
+        cfg.last_rotated_at = Some((now - chrono::Duration::hours(23)).to_rfc3339());
+        assert!(!is_rotation_due(&cfg, now));
+        cfg.last_rotated_at = Some((now - chrono::Duration::hours(24)).to_rfc3339());
+        assert!(is_rotation_due(&cfg, now));
+
+        cfg.auto_rotate_days = 30;
+        cfg.last_rotated_at = Some((now - chrono::Duration::days(29)).to_rfc3339());
+        assert!(!is_rotation_due(&cfg, now));
+        cfg.last_rotated_at = Some((now - chrono::Duration::days(30)).to_rfc3339());
+        assert!(is_rotation_due(&cfg, now));
     }
 }

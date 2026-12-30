@@ -1094,6 +1094,23 @@ impl Database {
         Ok(value)
     }
 
+    /// Lists all `(Key, Value)` rows in `FerrofinMeta` whose key starts with
+    /// `prefix` (exact literal prefix match, safe when `prefix` contains `_`).
+    ///
+    /// # Errors
+    /// Returns [`DbError::Sqlx`](crate::DbError::Sqlx) if the query fails.
+    pub async fn meta_list_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        let rows = sqlx::query_as(
+            r#"SELECT "Key", "Value" FROM "FerrofinMeta"
+               WHERE SUBSTR("Key", 1, LENGTH(?1)) = ?1
+               ORDER BY "Key""#,
+        )
+        .bind(prefix)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
     /// The adoption record, if this database was adopted from a Jellyfin
     /// generation by a Ferrofin that wrote one (see [`AdoptionState`]).
     ///

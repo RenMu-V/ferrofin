@@ -44,6 +44,9 @@ pub struct CoverCatalogDto {
     pub fonts: Vec<CoverFontDto>,
 }
 
+/// Supported automatic cover rotation intervals in days (`0` disables auto-rotation).
+pub const ALLOWED_AUTO_ROTATE_DAYS: &[u16] = &[0, 1, 3, 7, 30];
+
 /// Request / persisted per-library cover generation configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "PascalCase", default)]
@@ -84,6 +87,15 @@ pub struct CoverGenerateRequestDto {
     /// Optional pinned item IDs (e.g. from the approved preview) to reuse first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pin_item_ids: Vec<String>,
+    /// Automatic rotation interval in days (`0` = disabled, or `1` / `3` / `7` / `30`).
+    #[serde(default)]
+    pub auto_rotate_days: u16,
+    /// RFC 3339 UTC timestamp of the last applied cover generation or rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_rotated_at: Option<String>,
+    /// Item IDs used in the last applied cover, excluded on the next automatic rotation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_sampled_item_ids: Vec<String>,
 }
 
 impl Default for CoverGenerateRequestDto {
@@ -104,6 +116,9 @@ impl Default for CoverGenerateRequestDto {
             seed: None,
             exclude_item_ids: Vec::new(),
             pin_item_ids: Vec::new(),
+            auto_rotate_days: 0,
+            last_rotated_at: None,
+            last_sampled_item_ids: Vec::new(),
         }
     }
 }
