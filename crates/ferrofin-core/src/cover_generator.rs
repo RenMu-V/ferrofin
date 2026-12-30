@@ -723,10 +723,8 @@ impl FerrofinCoverGenerator {
         let (mime_type, bytes) = self.invoke_renderer(&job_json, &output_path).await?;
         let size_bytes = bytes.len();
 
-        let sampled_item_ids: Vec<String> = staged_ids
-            .into_iter()
-            .map(|id| id.to_string())
-            .collect();
+        let sampled_item_ids: Vec<String> =
+            staged_ids.into_iter().map(|id| id.to_string()).collect();
 
         if apply {
             self.providers
