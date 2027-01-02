@@ -47,6 +47,7 @@ use crate::extract::{
     pattern_complaint, route_container_complaint, validation_failure,
 };
 use crate::handlers::streaming::{opened_file_response, require_streamable_item};
+use crate::stream_limit::{acquire_video_stream, attach_stream_lease};
 use crate::state::AppState;
 
 /// The MIME type for an HLS playlist (`.m3u8`), matching Jellyfin's
@@ -791,8 +792,19 @@ async fn get_video_master_playlist(
         return Ok(rejection);
     }
     require_query_item(&state, &auth, &parts, &req).await?;
+    let lease = acquire_video_stream(
+        &state,
+        &auth,
+        &parts.method,
+        &parts.extensions,
+        &parts.headers,
+        item_id,
+    )?;
     let playlist = state.hls.master_playlist(&req, false).await?;
-    Ok(master_playlist_response(&parts.method, playlist))
+    Ok(attach_stream_lease(
+        master_playlist_response(&parts.method, playlist),
+        lease,
+    ))
 }
 
 /// `GET /Videos/{itemId}/main.m3u8` — the video variant playlist.
@@ -810,8 +822,16 @@ async fn get_video_variant_playlist(
         return Ok(rejection);
     }
     require_query_item(&state, &auth, &parts, &req).await?;
+    let lease = acquire_video_stream(
+        &state,
+        &auth,
+        &parts.method,
+        &parts.extensions,
+        &parts.headers,
+        item_id,
+    )?;
     let playlist = state.hls.variant_playlist(&req, false).await?;
-    Ok(playlist_response(playlist))
+    Ok(attach_stream_lease(playlist_response(playlist), lease))
 }
 
 /// `GET /Videos/{itemId}/live.m3u8` — the video live playlist.
@@ -830,8 +850,16 @@ async fn get_video_live_playlist(
         return Ok(rejection);
     }
     require_query_item(&state, &auth, &parts, &req).await?;
+    let lease = acquire_video_stream(
+        &state,
+        &auth,
+        &parts.method,
+        &parts.extensions,
+        &parts.headers,
+        item_id,
+    )?;
     let playlist = state.hls.live_playlist(&req).await?;
-    Ok(playlist_response(playlist))
+    Ok(attach_stream_lease(playlist_response(playlist), lease))
 }
 
 /// `GET|HEAD /Audio/{itemId}/master.m3u8` — the audio master playlist.
@@ -922,10 +950,19 @@ async fn get_video_hls_segment(
         return Ok(rejection);
     }
     require_query_item(&state, &auth, &parts, &req).await?;
+    let lease = acquire_video_stream(
+        &state,
+        &auth,
+        &parts.method,
+        &parts.extensions,
+        &parts.headers,
+        item_id,
+    )?;
     let index = parse_segment_index(&segment_id, "segmentId")?;
     let request = Request::from_parts(parts, body);
     let file = state.hls.dynamic_segment(&req, index, false).await?;
-    served_file_response(file, request).await
+    let response = served_file_response(file, request).await?;
+    Ok(attach_stream_lease(response, lease))
 }
 
 /// `GET /Audio/{itemId}/hls1/{playlistId}/{segmentId}.{container}` — an audio

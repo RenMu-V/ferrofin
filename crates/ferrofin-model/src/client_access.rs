@@ -1,5 +1,7 @@
 //! Client classification and administrator access settings.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -144,6 +146,13 @@ pub struct ClientAccessSettings {
     pub blacklist: Vec<ClientAccessRule>,
     /// Rules evaluated in whitelist mode.
     pub whitelist: Vec<ClientAccessRule>,
+    /// Maximum concurrent video playback streams allowed per non-admin account (`0` = unlimited).
+    #[serde(default)]
+    pub max_concurrent_streams: u32,
+    /// Optional per-user concurrent playback stream overrides keyed by hyphenated user UUID.
+    /// Absent = inherit `max_concurrent_streams`; `0` = unlimited; `>= 1` = strict cap.
+    #[serde(default)]
+    pub user_max_streams: BTreeMap<String, u32>,
 }
 
 impl Default for ClientAccessSettings {
@@ -154,6 +163,8 @@ impl Default for ClientAccessSettings {
             allow_unknown: false,
             blacklist: Vec::new(),
             whitelist: Vec::new(),
+            max_concurrent_streams: 0,
+            user_max_streams: BTreeMap::new(),
         }
     }
 }

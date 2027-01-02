@@ -22,6 +22,7 @@ use crate::handlers::streaming::{
     stream_route_container,
 };
 use crate::state::AppState;
+use crate::stream_limit::{acquire_video_stream, attach_stream_lease};
 
 /// `GET`/`HEAD /Videos/{itemId}/stream` — stream the requested video source.
 ///
@@ -52,7 +53,16 @@ async fn get_video_stream(
         req.media_source_id.as_deref(),
     )
     .await?;
-    static_or_transcode(&state, item_id, false, req, request).await
+    let lease = acquire_video_stream(
+        &state,
+        &auth,
+        request.method(),
+        request.extensions(),
+        request.headers(),
+        item_id,
+    )?;
+    let response = static_or_transcode(&state, item_id, false, req, request).await?;
+    Ok(attach_stream_lease(response, lease))
 }
 
 /// The extension route has the same Static=false default as the bare route.
@@ -80,7 +90,16 @@ async fn get_video_stream_by_container(
         req.media_source_id.as_deref(),
     )
     .await?;
-    static_or_transcode(&state, item_id, false, req, request).await
+    let lease = acquire_video_stream(
+        &state,
+        &auth,
+        request.method(),
+        request.extensions(),
+        request.headers(),
+        item_id,
+    )?;
+    let response = static_or_transcode(&state, item_id, false, req, request).await?;
+    Ok(attach_stream_lease(response, lease))
 }
 
 /// Query parameters for `GET /Videos/{itemId}/AdditionalParts`.

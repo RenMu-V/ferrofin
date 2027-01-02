@@ -304,6 +304,9 @@ pub struct Inner {
     /// and enforcing the non-admin browser guard.
     pub web_access: Option<Arc<dyn ferrofin_traits::web_access::WebAccessPolicy>>,
 
+    /// Per-account concurrent video playback stream limiter.
+    pub stream_limiter: Arc<crate::stream_limit::StreamLimiter>,
+
     /// Built-in dynamic library cover generator backing `/Ferrofin/LibraryCover/*`.
     pub cover_generator: Option<Arc<dyn ferrofin_traits::cover_generator::CoverGenerator>>,
 
@@ -504,6 +507,7 @@ impl AppState {
             playback_metrics: None,
             playback_stats: None,
             web_access: None,
+            stream_limiter: Arc::new(crate::stream_limit::StreamLimiter::new()),
             cover_generator: None,
             merge_versions: None,
             ldap: None,

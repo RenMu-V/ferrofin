@@ -76,6 +76,19 @@ pub trait WebAccessPolicy: Send + Sync {
     ) -> Result<ClientAccessSettings, ServiceError> {
         Err(ServiceError::backend("client access settings unavailable"))
     }
+
+    /// Returns the effective concurrent playback stream limit for `user_id` (`0` = unlimited).
+    fn effective_max_streams(&self, user_id: uuid::Uuid) -> u32 {
+        let settings = self.client_settings();
+        if let Some(&limit) = settings
+            .user_max_streams
+            .get(&user_id.hyphenated().to_string())
+            .or_else(|| settings.user_max_streams.get(&user_id.simple().to_string()))
+        {
+            return limit;
+        }
+        settings.max_concurrent_streams
+    }
 }
 
 fn _assert_object_safe(_: &dyn WebAccessPolicy) {}

@@ -170,6 +170,7 @@ async fn report_playback_start(
     JsonBody(mut info): JsonBody<PlaybackStartInfo>,
 ) -> Result<Response, ApiError> {
     let target_item_id = info.item_id;
+    crate::stream_limit::touch_video_playback(&state, &auth, target_item_id).await?;
     info.play_method =
         validate_play_method(&state, info.play_method, info.play_session_id.as_deref()).await?;
     info.session_id = Some(current_session_id(&state, &auth).await?);
@@ -319,6 +320,9 @@ async fn report_playback_progress(
     JsonBody(mut info): JsonBody<PlaybackProgressInfo>,
 ) -> Result<Response, ApiError> {
     let target_item_id = info.item_id;
+    if !info.is_paused {
+        crate::stream_limit::touch_video_playback(&state, &auth, target_item_id).await?;
+    }
     info.play_method =
         validate_play_method(&state, info.play_method, info.play_session_id.as_deref()).await?;
     info.session_id = Some(current_session_id(&state, &auth).await?);
@@ -394,6 +398,7 @@ async fn report_playback_stopped(
     JsonBody(mut info): JsonBody<PlaybackStopInfo>,
 ) -> Result<Response, ApiError> {
     let target_item_id = info.item_id;
+    crate::stream_limit::release_playback_device(&state, &auth, target_item_id);
     info.session_id = Some(current_session_id(&state, &auth).await?);
     // A stop report kills the session's live transcode and deletes its partial
     // files (C# PlaystateController → KillTranscodingJobs). Without it the job

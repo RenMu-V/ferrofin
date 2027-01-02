@@ -1,5 +1,6 @@
 //! Client access settings persisted in `FerrofinMeta`.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
@@ -11,6 +12,7 @@ use ferrofin_traits::client_access::{allows, classify_client};
 use ferrofin_traits::error::ServiceError;
 use ferrofin_traits::web_access::{ALLOW_WEB_LOGIN_META_KEY, WebAccessPolicy};
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
 const SETTINGS_KEY: &str = "client_access";
 
@@ -109,6 +111,23 @@ impl WebAccessPolicy for FerrofinWebAccessPolicy {
         mut settings: ClientAccessSettings,
     ) -> Result<ClientAccessSettings, ServiceError> {
         settings.allow_unknown = false;
+        if settings.max_concurrent_streams > 100 {
+            return Err(ServiceError::invalid_input(
+                "单账号同时播放路数上限不能超过 100",
+            ));
+        }
+        let mut normalized_users = BTreeMap::new();
+        for (raw_id, limit) in settings.user_max_streams {
+            let parsed = Uuid::parse_str(raw_id.trim())
+                .map_err(|_| ServiceError::invalid_input("单用户播放限制中的用户 ID 无效"))?;
+            if limit > 100 {
+                return Err(ServiceError::invalid_input(
+                    "单用户同时播放路数上限不能超过 100",
+                ));
+            }
+            normalized_users.insert(parsed.hyphenated().to_string(), limit);
+        }
+        settings.user_max_streams = normalized_users;
         for rules in [&mut settings.blacklist, &mut settings.whitelist] {
             if rules.len() > 100 {
                 return Err(ServiceError::invalid_input("每个名单最多可设置 100 条规则"));
@@ -133,6 +152,15 @@ impl WebAccessPolicy for FerrofinWebAccessPolicy {
         }
         let _update = self.updates.lock().await;
         self.persist(settings).await
+    }
+
+    fn effective_max_streams(&self, user_id: Uuid) -> u32 {
+        let settings = self.settings.read().expect("client access settings lock");
+        let hyphenated = user_id.hyphenated().to_string();
+        if let Some(&limit) = settings.user_max_streams.get(&hyphenated) {
+            return limit;
+        }
+        settings.max_concurrent_streams
     }
 }
 
@@ -222,5 +250,47 @@ mod tests {
             .unwrap();
         assert!(!saved.allow_unknown);
         assert!(!policy.allows_client("", "", ""));
+    }
+
+    #[tokio::test]
+    async fn persists_concurrent_stream_limits_and_per_user_overrides() {
+        let db = Database::connect_in_memory().await.unwrap();
+        db.run_migrations().await.unwrap();
+        let policy = FerrofinWebAccessPolicy::load(db.clone()).await.unwrap();
+
+        let vip = Uuid::new_v4();
+        let normal = Uuid::new_v4();
+        let capped = Uuid::new_v4();
+
+        let mut user_max_streams = BTreeMap::new();
+        user_max_streams.insert(vip.simple().to_string(), 0);
+        user_max_streams.insert(capped.hyphenated().to_string(), 3);
+
+        let saved = policy
+            .set_client_settings(ClientAccessSettings {
+                max_concurrent_streams: 1,
+                user_max_streams,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(saved.max_concurrent_streams, 1);
+        assert_eq!(policy.effective_max_streams(normal), 1);
+        assert_eq!(policy.effective_max_streams(vip), 0);
+        assert_eq!(policy.effective_max_streams(capped), 3);
+
+        let reloaded = FerrofinWebAccessPolicy::load(db).await.unwrap();
+        assert_eq!(reloaded.effective_max_streams(normal), 1);
+        assert_eq!(reloaded.effective_max_streams(vip), 0);
+        assert_eq!(reloaded.effective_max_streams(capped), 3);
+
+        let invalid = reloaded
+            .set_client_settings(ClientAccessSettings {
+                max_concurrent_streams: 101,
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(invalid, ServiceError::InvalidInput(_)));
     }
 }

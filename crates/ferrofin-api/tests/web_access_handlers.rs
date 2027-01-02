@@ -207,3 +207,68 @@ async fn client_rules_apply_to_existing_tokens_and_exempt_both_admin_credentials
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn concurrent_stream_limit_blocks_second_device_until_first_stops() {
+    let policy: Arc<dyn WebAccessPolicy> = Arc::new(MemoryPolicy::default());
+    policy
+        .set_client_settings(ClientAccessSettings {
+            max_concurrent_streams: 1,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let mut auth_a = authenticated_user_info();
+    auth_a.device_id = Some("device-a".to_owned());
+    let mut auth_b = auth_a.clone();
+    auth_b.device_id = Some("device-b".to_owned());
+
+    let shared_state = plugin_state_with_context(
+        Arc::new(DisabledPluginManager),
+        Arc::new(FixedAuth(auth_a.clone())),
+    )
+    .with_web_access(Arc::clone(&policy));
+    let shared_limiter = Arc::clone(&shared_state.stream_limiter);
+
+    let item_id = uuid::Uuid::parse_str("00112233-4455-6677-8899-aabbccddeeff").unwrap();
+    // Device A starts playback (equivalent to active video stream).
+    let lease_a = shared_limiter
+        .acquire_stream(&auth_a, None, item_id, 1)
+        .unwrap();
+    assert!(lease_a.is_some());
+
+    // Device B is strictly blocked while device A is playing.
+    assert!(
+        shared_limiter
+            .acquire_stream(&auth_b, None, item_id, 1)
+            .is_err()
+    );
+    // Device A stops playback -> slot freed immediately -> device B is admitted.
+    drop(lease_a);
+    shared_limiter.release_device(&auth_a, item_id);
+    assert!(
+        shared_limiter
+            .acquire_stream(&auth_b, None, item_id, 1)
+            .is_ok()
+    );
+
+    // Verify /Ferrofin/ClientAccess round-trips MaxConcurrentStreams.
+    let admin = create_router(
+        authed_state_with_plugins(Arc::new(DisabledPluginManager))
+            .with_web_access(Arc::clone(&policy)),
+    );
+    let resp = admin
+        .oneshot(
+            Request::get("/Ferrofin/ClientAccess")
+                .header("X-Emby-Token", "admin-tok")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = to_bytes(resp.into_body(), 4096).await.unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["MaxConcurrentStreams"], 1);
+}
