@@ -141,13 +141,9 @@ pub fn attach_stream_lease(response: Response, lease: Option<StreamLease>) -> Re
 /// Resolves the effective concurrent stream limit for `auth` (`0` = unlimited).
 #[must_use]
 pub(crate) fn effective_limit(state: &AppState, auth: &AuthorizationInfo) -> u32 {
-    if auth.is_api_key || auth.is_administrator() || !auth.is_authenticated {
+    let Some(user_id) = StreamLimiter::enforced_user(auth) else {
         return 0;
-    }
-    let user_id = auth.user_id();
-    if user_id.is_nil() {
-        return 0;
-    }
+    };
     state
         .web_access
         .as_ref()
@@ -172,7 +168,7 @@ pub(crate) fn acquire_video_stream(
     if limit == 0 {
         return Ok(None);
     }
-    let remote_ip = state.client_address_of(extensions, headers);
+    let remote_ip = Some(state.client_address_of(extensions, headers));
     if *method == Method::HEAD {
         state
             .stream_limiter
@@ -214,11 +210,7 @@ pub(crate) async fn touch_video_playback(
 }
 
 /// Immediately frees the caller device's playback slot on stop.
-pub(crate) fn release_playback_device(
-    state: &AppState,
-    auth: &AuthorizationInfo,
-    item_id: Uuid,
-) {
+pub(crate) fn release_playback_device(state: &AppState, auth: &AuthorizationInfo, item_id: Uuid) {
     state.stream_limiter.release_device(auth, item_id);
 }
 
@@ -257,7 +249,11 @@ impl StreamLimiter {
     /// Returns `None` when the caller is exempt (API key, administrator, or
     /// unauthenticated/zero user id); otherwise returns the target `user_id`.
     fn enforced_user(auth: &AuthorizationInfo) -> Option<Uuid> {
-        if auth.is_api_key || auth.is_administrator() || !auth.is_authenticated {
+        let is_admin = auth
+            .user_policy
+            .as_deref()
+            .is_some_and(|policy| policy.is_administrator);
+        if auth.is_api_key || is_admin || !auth.is_authenticated {
             return None;
         }
         let user_id = auth.user_id();
@@ -559,8 +555,18 @@ mod tests {
         let item = Uuid::new_v4();
         let admin_dev1 = user_auth(uid, Some("d1"), true);
         let admin_dev2 = user_auth(uid, Some("d2"), true);
-        assert!(limiter.acquire_stream(&admin_dev1, None, item, 1).unwrap().is_none());
-        assert!(limiter.acquire_stream(&admin_dev2, None, item, 1).unwrap().is_none());
+        assert!(
+            limiter
+                .acquire_stream(&admin_dev1, None, item, 1)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            limiter
+                .acquire_stream(&admin_dev2, None, item, 1)
+                .unwrap()
+                .is_none()
+        );
 
         let u1 = user_auth(uid, Some("d1"), false);
         let u2 = user_auth(uid, Some("d2"), false);
@@ -568,7 +574,12 @@ mod tests {
         let _l1 = limiter.acquire_stream(&u1, None, item, 2).unwrap();
         let _l2 = limiter.acquire_stream(&u2, None, item, 2).unwrap();
         assert!(limiter.acquire_stream(&u3, None, item, 2).is_err());
-        assert!(limiter.acquire_stream(&u3, None, item, 0).unwrap().is_none());
+        assert!(
+            limiter
+                .acquire_stream(&u3, None, item, 0)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

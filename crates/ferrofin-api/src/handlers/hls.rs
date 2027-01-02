@@ -47,8 +47,8 @@ use crate::extract::{
     pattern_complaint, route_container_complaint, validation_failure,
 };
 use crate::handlers::streaming::{opened_file_response, require_streamable_item};
-use crate::stream_limit::{acquire_video_stream, attach_stream_lease};
 use crate::state::AppState;
+use crate::stream_limit::{acquire_video_stream, attach_stream_lease};
 
 /// The MIME type for an HLS playlist (`.m3u8`), matching Jellyfin's
 /// `MimeTypes.GetMimeType("playlist.m3u8")`.
