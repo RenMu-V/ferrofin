@@ -492,21 +492,18 @@ mod tests {
     use super::*;
 
     fn user_auth(user_id: Uuid, device_id: Option<&str>, is_admin: bool) -> AuthorizationInfo {
-        AuthorizationInfo {
-            is_authenticated: true,
-            is_api_key: false,
-            device_id: device_id.map(ToOwned::to_owned),
-            user_policy: Some(Arc::new(UserPolicy {
-                is_administrator: is_admin,
-                ..UserPolicy::default()
-            })),
-            user: Some(Arc::new(ferrofin_db::entities::users::UserEntity {
-                id: user_id.hyphenated().to_string(),
-                username: "alice".to_owned(),
-                ..Default::default()
-            })),
-            ..AuthorizationInfo::default()
+        let mut auth = crate::test_support::authenticated_user_info();
+        auth.device_id = device_id.map(ToOwned::to_owned);
+        auth.user_policy = Some(Arc::new(UserPolicy {
+            is_administrator: is_admin,
+            ..UserPolicy::default()
+        }));
+        if let Some(existing) = auth.user.take() {
+            let mut user = (*existing).clone();
+            user.id = user_id.hyphenated().to_string();
+            auth.user = Some(Arc::new(user));
         }
+        auth
     }
 
     #[test]

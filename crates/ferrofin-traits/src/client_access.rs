@@ -541,15 +541,11 @@ fn is_other_tv_model_token(b: &[u8]) -> bool {
         return true;
     }
     // Samsung Smart TV: QA65S95C, QN55Q80C, UA55TU8000, UE55NU7100, UN55TU7000
-    if b.len() >= 6
+    b.len() >= 6
         && matches!(&b[..2], b"QA" | b"QN" | b"UA" | b"UE" | b"UN")
         && is_digits(&b[2..4])
         && b[4].is_ascii_uppercase()
         && is_alnum(&b[5..])
-    {
-        return true;
-    }
-    false
 }
 
 fn is_apple_mac_model_token(b: &[u8]) -> bool {
